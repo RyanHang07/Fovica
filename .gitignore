@@ -1,0 +1,34 @@
+# Node
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# Rust / Tauri
+target/
+shell/src-tauri/target/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Local library data — never committed
+library/
+.fovica/
+*.db
+*.db-wal
+*.db-shm
+
+# Corpus binaries are large and licensed per-asset; the manifest is committed
+corpus/files/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/
+.idea/

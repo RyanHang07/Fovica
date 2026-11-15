@@ -1,0 +1,189 @@
+{
+  "version": "2026-11-15.1",
+  "description": "Closed facet vocabulary for Fovica. The enrichment agent may only return these values. Changing a value invalidates prior enrichment, so the version is part of every cache key and hypothesis row.",
+  "rules": {
+    "cardinality": "Facets marked 'one' take exactly one value. 'technique' takes up to three.",
+    "null": "null means not assessed or not applicable.",
+    "unknown": "unknown means assessed but cannot be determined. Only 'unknown' counts against enrichment completeness.",
+    "evidence": "Every non-null value requires a visible feature in the evidence string.",
+    "no_compounds": "medium and role are separate axes. Never 'website-hero'."
+  },
+  "facets": {
+    "medium": {
+      "label": "Medium",
+      "cardinality": "one",
+      "values": {
+        "editorial": { "label": "Editorial", "aliases": ["magazine", "editorial spread", "spread", "zine"], "definition": "Published page or spread designed for reading." },
+        "poster": { "label": "Poster", "aliases": ["poster design", "billboard", "flyer", "placard"], "definition": "Single-sheet public announcement." },
+        "book_cover": { "label": "Book cover", "aliases": ["book jacket", "jacket", "cover design"], "definition": "Book jacket or cover artwork." },
+        "packaging": { "label": "Packaging", "aliases": ["package", "label", "box", "bottle"], "definition": "Product packaging or label." },
+        "website": { "label": "Website", "aliases": ["web", "webpage", "landing page", "site"], "definition": "A rendered web page." },
+        "app_ui": { "label": "App UI", "aliases": ["interface", "ui", "app screen", "software"], "definition": "Application interface, not a marketing page." },
+        "type_specimen": { "label": "Type specimen", "aliases": ["specimen", "type sample", "font specimen"], "definition": "A sheet showing a typeface's letters." },
+        "logo": { "label": "Logo", "aliases": ["mark", "wordmark", "identity", "logotype"], "definition": "A mark or wordmark presented on its own." },
+        "photograph": { "label": "Photograph", "aliases": ["photo", "photography", "image"], "definition": "A camera-made image." },
+        "illustration": { "label": "Illustration", "aliases": ["drawing", "artwork", "illustrated"], "definition": "A drawn or rendered image, not photographic." },
+        "signage": { "label": "Signage", "aliases": ["sign", "wayfinding", "environmental"], "definition": "Lettering in a physical environment." },
+        "print_ad": { "label": "Print ad", "aliases": ["advertisement", "ad", "campaign"], "definition": "Advertising artwork made for print." },
+        "other": { "label": "Other", "aliases": [], "definition": "None of the above; use sparingly." }
+      }
+    },
+    "role": {
+      "label": "Role",
+      "cardinality": "one",
+      "values": {
+        "hero": { "label": "Hero", "aliases": ["hero section", "above the fold", "banner"], "definition": "The dominant opening block of a page." },
+        "display": { "label": "Display", "aliases": ["headline", "display type", "title"], "definition": "Type set large for presence, not reading." },
+        "body": { "label": "Body", "aliases": ["body text", "running text", "copy"], "definition": "Text set for continuous reading." },
+        "caption": { "label": "Caption", "aliases": ["credit", "cutline", "small print"], "definition": "Small supporting text." },
+        "navigation": { "label": "Navigation", "aliases": ["nav", "menu", "header bar"], "definition": "Wayfinding or menu elements." },
+        "cover": { "label": "Cover", "aliases": ["front cover", "title page"], "definition": "The opening surface of a publication." },
+        "spread": { "label": "Spread", "aliases": ["double page", "two page", "facing pages"], "definition": "Two facing pages treated as one composition." },
+        "detail": { "label": "Detail", "aliases": ["close up", "crop", "macro"], "definition": "A crop or close view of a larger work." },
+        "full_bleed": { "label": "Full bleed", "aliases": ["edge to edge", "bleed"], "definition": "Imagery running off the edge of the page." },
+        "other": { "label": "Other", "aliases": [], "definition": "None of the above." }
+      }
+    },
+    "typography_class": {
+      "label": "Typography class",
+      "cardinality": "one",
+      "values": {
+        "serif_didone": { "label": "Didone", "aliases": ["didone", "modern serif", "bodoni", "didot", "high contrast serif"], "definition": "Vertical stress, hairline serifs, extreme stroke contrast." },
+        "serif_garalde": { "label": "Garalde", "aliases": ["garalde", "old style serif", "aldine", "venetian"], "definition": "Oblique stress, organic serifs, moderate contrast." },
+        "serif_transitional": { "label": "Transitional", "aliases": ["transitional", "times-like"], "definition": "Between Garalde and Didone in contrast and stress." },
+        "serif_slab": { "label": "Slab serif", "aliases": ["slab", "egyptian", "clarendon", "slab serif"], "definition": "Heavy, low-contrast serifs." },
+        "sans_grotesque": { "label": "Grotesque", "aliases": ["grotesque", "grotesk", "early sans"], "definition": "Nineteenth-century sans with irregular proportions." },
+        "sans_neo_grotesque": { "label": "Neo-grotesque", "aliases": ["neo grotesque", "neogrotesque", "helvetica-like", "swiss sans"], "definition": "Uniform, closed-aperture, twentieth-century sans." },
+        "sans_geometric": { "label": "Geometric sans", "aliases": ["geometric", "geometric sans", "futura-like"], "definition": "Built from circles and near-equal strokes." },
+        "sans_humanist": { "label": "Humanist sans", "aliases": ["humanist", "humanist sans"], "definition": "Calligraphic skeleton, open apertures." },
+        "script": { "label": "Script", "aliases": ["script", "handwriting", "calligraphy", "cursive"], "definition": "Connected or written letterforms." },
+        "blackletter": { "label": "Blackletter", "aliases": ["blackletter", "gothic", "fraktur", "textura"], "definition": "Angular, dense medieval letterforms." },
+        "monospace": { "label": "Monospace", "aliases": ["mono", "monospaced", "code font", "typewriter"], "definition": "Single-width letterforms." },
+        "display_decorative": { "label": "Decorative display", "aliases": ["decorative", "display face", "novelty"], "definition": "Letterforms made for one loud use." },
+        "none": { "label": "No type", "aliases": ["no type", "imagery only"], "definition": "No letterforms present." },
+        "unknown": { "label": "Unknown", "aliases": [], "definition": "Type present but unclassifiable." }
+      }
+    },
+    "typography_width": {
+      "label": "Typography width",
+      "cardinality": "one",
+      "values": {
+        "compressed": { "label": "Compressed", "aliases": ["compressed", "ultra condensed"], "definition": "Narrower than condensed." },
+        "condensed": { "label": "Condensed", "aliases": ["condensed", "narrow", "squeezed"], "definition": "Narrower than normal." },
+        "normal": { "label": "Normal", "aliases": ["normal width", "regular width"], "definition": "Standard proportion." },
+        "extended": { "label": "Extended", "aliases": ["extended", "expanded", "expanded width"], "definition": "Wider than normal." },
+        "wide": { "label": "Wide", "aliases": ["wide", "wide font", "broad", "stretched"], "definition": "Conspicuously wide; wide classification." },
+        "unknown": { "label": "Unknown", "aliases": [], "definition": "Cannot determine." }
+      }
+    },
+    "typography_weight": {
+      "label": "Typography weight",
+      "cardinality": "one",
+      "values": {
+        "light": { "label": "Light", "aliases": ["light", "thin", "hairline"], "definition": "Below regular." },
+        "regular": { "label": "Regular", "aliases": ["regular", "book", "normal weight"], "definition": "Standard text weight." },
+        "medium": { "label": "Medium", "aliases": ["medium", "semibold", "demi"], "definition": "Between regular and bold." },
+        "bold": { "label": "Bold", "aliases": ["bold", "heavy"], "definition": "Heavier than medium." },
+        "black": { "label": "Black", "aliases": ["black", "ultra", "extra bold"], "definition": "The heaviest cut in common use." },
+        "unknown": { "label": "Unknown", "aliases": [], "definition": "Cannot determine." }
+      }
+    },
+    "layout": {
+      "label": "Layout",
+      "cardinality": "one",
+      "values": {
+        "grid": { "label": "Grid", "aliases": ["grid", "column grid", "columns"], "definition": "Visible structural grid." },
+        "modular_grid": { "label": "Modular grid", "aliases": ["modular", "swiss grid", "modular grid"], "definition": "Grid of repeated modules." },
+        "asymmetric": { "label": "Asymmetric", "aliases": ["asymmetric", "off balance", "dynamic"], "definition": "Deliberately unbalanced composition." },
+        "centered": { "label": "Centered", "aliases": ["centered", "centred", "symmetrical"], "definition": "Axis-centred composition." },
+        "full_bleed": { "label": "Full bleed", "aliases": ["full bleed", "edge to edge"], "definition": "Imagery occupies the whole surface." },
+        "dense": { "label": "Dense", "aliases": ["dense", "busy", "packed"], "definition": "High information density." },
+        "minimal": { "label": "Minimal", "aliases": ["minimal", "sparse", "white space"], "definition": "Few elements, generous space." },
+        "collage": { "label": "Collage", "aliases": ["collage", "cut and paste", "montage"], "definition": "Assembled fragments." },
+        "layered": { "label": "Layered", "aliases": ["layered", "overlapping", "stacked"], "definition": "Elements overlap in depth." },
+        "unknown": { "label": "Unknown", "aliases": [], "definition": "Cannot determine." }
+      }
+    },
+    "color": {
+      "label": "Color",
+      "cardinality": "one",
+      "values": {
+        "monochrome": { "label": "Monochrome", "aliases": ["monochrome", "black and white", "b&w", "grayscale"], "definition": "One hue plus neutrals." },
+        "duotone": { "label": "Duotone", "aliases": ["duotone", "two colour", "two color"], "definition": "Two ink hues." },
+        "limited_palette": { "label": "Limited palette", "aliases": ["limited palette", "two colour", "three colour"], "definition": "Three or four deliberate hues." },
+        "neon": { "label": "Neon", "aliases": ["neon", "fluorescent", "acid"], "definition": "Saturated artificial brights." },
+        "pastel": { "label": "Pastel", "aliases": ["pastel", "soft colour", "pale"], "definition": "Low-saturation light hues." },
+        "earth": { "label": "Earth tones", "aliases": ["earth tones", "earthy", "ochre", "terracotta"], "definition": "Browns, ochres, greens." },
+        "high_contrast": { "label": "High contrast", "aliases": ["high contrast", "stark"], "definition": "Extreme light-dark separation." },
+        "muted": { "label": "Muted", "aliases": ["muted", "desaturated", "subdued"], "definition": "Low saturation overall." },
+        "vivid": { "label": "Vivid", "aliases": ["vivid", "saturated", "bright", "colorful"], "definition": "High saturation overall." }
+      }
+    },
+    "style": {
+      "label": "Style",
+      "cardinality": "one",
+      "values": {
+        "swiss": { "label": "Swiss / International", "aliases": ["swiss", "international style", "helvetica style"], "definition": "Grid, sans type, asymmetric clarity." },
+        "bauhaus": { "label": "Bauhaus", "aliases": ["bauhaus"], "definition": "Geometric primaries, functional form." },
+        "art_deco": { "label": "Art Deco", "aliases": ["art deco", "deco"], "definition": "Symmetry, stepped geometry, metallic sheen." },
+        "constructivist": { "label": "Constructivist", "aliases": ["constructivist", "constructivism", "russian avant garde"], "definition": "Diagonal, photographic, red-black agitation." },
+        "postmodern": { "label": "Postmodern", "aliases": ["postmodern", "pomo"], "definition": "Quotation, ornament, irony." },
+        "memphis": { "label": "Memphis", "aliases": ["memphis", "memphis group"], "definition": "Playful primaries, squiggles, pattern." },
+        "grunge": { "label": "Grunge", "aliases": ["grunge", "distressed"], "definition": "Texture, degradation, layered noise." },
+        "y2k": { "label": "Y2K", "aliases": ["y2k", "year 2000", "cyber"], "definition": "Chrome, gloss, early-digital optimism." },
+        "brutalist": { "label": "Brutalist", "aliases": ["brutalist", "brutalism", "web brutalism"], "definition": "Raw structure, default forms, confrontation." },
+        "editorial_minimal": { "label": "Editorial minimalism", "aliases": ["editorial minimal", "minimal editorial"], "definition": "Restrained palette, strong type hierarchy, air." },
+        "retro_futurist": { "label": "Retro-futurist", "aliases": ["retro futurist", "space age", "futurist"], "definition": "Past visions of the future." },
+        "none": { "label": "No style", "aliases": [], "definition": "No recognisable movement." }
+      }
+    },
+    "era": {
+      "label": "Era",
+      "cardinality": "one",
+      "values": {
+        "pre_1900": { "label": "Before 1900", "aliases": ["victorian", "19th century"], "definition": "Pre-industrial or early-industrial print." },
+        "1900_1945": { "label": "1900–1945", "aliases": ["early 20th century", "art deco era", "bauhaus era"], "definition": "Modernism's first wave." },
+        "1945_1970": { "label": "1945–1970", "aliases": ["postwar", "mid century", "fifties", "sixties"], "definition": "Postwar international style." },
+        "1970_1990": { "label": "1970–1990", "aliases": ["seventies", "eighties", "postmodern era"], "definition": "Late modern and postmodern." },
+        "1990_2010": { "label": "1990–2010", "aliases": ["nineties", "y2k era", "early web"], "definition": "Digital transition." },
+        "2010_now": { "label": "2010–now", "aliases": ["contemporary", "recent", "modern day"], "definition": "Contemporary work." },
+        "unknown": { "label": "Unknown", "aliases": [], "definition": "Cannot determine." }
+      }
+    },
+    "subject": {
+      "label": "Subject",
+      "cardinality": "one",
+      "values": {
+        "people": { "label": "People", "aliases": ["people", "portrait", "figure", "human"], "definition": "Humans are the subject." },
+        "product": { "label": "Product", "aliases": ["product", "object", "packshot"], "definition": "A made object is the subject." },
+        "architecture": { "label": "Architecture", "aliases": ["architecture", "building", "interior"], "definition": "Built environment." },
+        "nature": { "label": "Nature", "aliases": ["nature", "landscape", "plant", "animal"], "definition": "The natural world." },
+        "typography": { "label": "Typography", "aliases": ["typography", "type", "lettering"], "definition": "Letterforms are the subject." },
+        "abstract": { "label": "Abstract", "aliases": ["abstract", "non representational", "pattern"], "definition": "No depicted object." },
+        "none": { "label": "No subject", "aliases": [], "definition": "Not applicable." }
+      }
+    },
+    "technique": {
+      "label": "Technique",
+      "cardinality": "up_to_three",
+      "values": {
+        "dithering_ordered": { "label": "Ordered dithering", "aliases": ["dithering", "ordered dithering", "bayer", "bayer dither"], "definition": "Regular threshold matrix producing a lattice." },
+        "dithering_error_diffusion": { "label": "Error diffusion", "aliases": ["error diffusion", "floyd steinberg", "atkinson", "stucki"], "definition": "Quantisation error pushed to neighbours." },
+        "halftone": { "label": "Halftone", "aliases": ["halftone", "dot screen", "screened image"], "definition": "Dot lattice at a screen angle." },
+        "grain": { "label": "Grain", "aliases": ["grain", "film grain", "noise"], "definition": "Random fine texture." },
+        "screen_print": { "label": "Screen print", "aliases": ["screen print", "silkscreen", "serigraph"], "definition": "Ink pushed through a mesh." },
+        "risograph": { "label": "Risograph", "aliases": ["risograph", "riso"], "definition": "Soy-ink duplicator with misregistration." },
+        "photocopy": { "label": "Photocopy", "aliases": ["photocopy", "xerox", "copy art"], "definition": "Electrostatic copy artefacts." },
+        "collage": { "label": "Collage", "aliases": ["collage", "cut and paste", "montage"], "definition": "Cut fragments assembled on a surface." },
+        "cutout": { "label": "Cutout", "aliases": ["cutout", "cut out", "paper cut"], "definition": "Shapes cut from paper or masked hard." },
+        "double_exposure": { "label": "Double exposure", "aliases": ["double exposure", "multiple exposure"], "definition": "Two exposures on one frame." },
+        "glitch": { "label": "Glitch", "aliases": ["glitch", "datamosh", "corruption"], "definition": "Digital failure used as effect." },
+        "pixel_art": { "label": "Pixel art", "aliases": ["pixel art", "8 bit", "16 bit", "sprite"], "definition": "Hand-placed pixels at low resolution." },
+        "vector_flat": { "label": "Flat vector", "aliases": ["flat vector", "vector", "flat design"], "definition": "Solid fills, no continuous tone." },
+        "render_3d": { "label": "3D render", "aliases": ["3d render", "cgi", "ray traced"], "definition": "Synthetic three-dimensional image." },
+        "none": { "label": "None", "aliases": [], "definition": "No distinctive reproduction technique." },
+        "unknown": { "label": "Unknown", "aliases": [], "definition": "Cannot determine." }
+      }
+    }
+  }
+}
