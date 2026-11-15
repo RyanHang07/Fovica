@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://fovica.local/schema/enrichment.schema.json",
-  "title": "Fovica enrichment payload",
-  "description": "Structural validation only. Facet values are checked against facet-dictionary.json in a second pass; a structural pass does not imply a vocabulary pass.",
+  "title": "Fovica enrichment payload v2",
+  "description": "Structural validation only. Facet values are checked against facet-dictionary.json in a second pass; a structural pass does not imply a vocabulary pass. An empty facet array means 'not assessed'. A claim inside an array always carries a real value.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -13,12 +13,10 @@
     "abstain_reasons",
     "summary",
     "facets",
-    "technique",
-    "subject",
     "uncertain"
   ],
   "properties": {
-    "schema_version": { "const": "1.0" },
+    "schema_version": { "const": "2.0" },
     "facet_dict_version": {
       "type": "string",
       "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}\\.[0-9]+$"
@@ -38,50 +36,42 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "medium",
-        "role",
-        "typography_class",
-        "typography_width",
-        "typography_weight",
-        "layout",
-        "color",
-        "style",
-        "era"
+        "format",
+        "composition",
+        "type_class",
+        "type_style",
+        "hue",
+        "color_treatment",
+        "image_kind",
+        "technique",
+        "style"
       ],
       "properties": {
-        "medium": { "$ref": "#/$defs/claim" },
-        "role": { "$ref": "#/$defs/claim" },
-        "typography_class": { "$ref": "#/$defs/claim" },
-        "typography_width": { "$ref": "#/$defs/claim" },
-        "typography_weight": { "$ref": "#/$defs/claim" },
-        "layout": { "$ref": "#/$defs/claim" },
-        "color": { "$ref": "#/$defs/claim" },
-        "style": { "$ref": "#/$defs/claim" },
-        "era": { "$ref": "#/$defs/claim" }
+        "format": { "$ref": "#/$defs/one" },
+        "composition": { "$ref": "#/$defs/two" },
+        "type_class": { "$ref": "#/$defs/one" },
+        "type_style": { "$ref": "#/$defs/three" },
+        "hue": { "$ref": "#/$defs/three" },
+        "color_treatment": { "$ref": "#/$defs/two" },
+        "image_kind": { "$ref": "#/$defs/one" },
+        "technique": { "$ref": "#/$defs/two" },
+        "style": { "$ref": "#/$defs/one" }
       }
     },
-    "technique": {
-      "type": "array",
-      "maxItems": 3,
-      "items": { "$ref": "#/$defs/claim" }
-    },
-    "subject": { "$ref": "#/$defs/claim" },
     "uncertain": {
       "type": "array",
       "uniqueItems": true,
       "items": {
         "enum": [
-          "medium",
-          "role",
-          "typography_class",
-          "typography_width",
-          "typography_weight",
-          "layout",
-          "color",
-          "style",
-          "era",
-          "subject",
-          "technique"
+          "format",
+          "composition",
+          "type_class",
+          "type_style",
+          "hue",
+          "color_treatment",
+          "image_kind",
+          "technique",
+          "style"
         ]
       }
     },
@@ -93,37 +83,25 @@
       "additionalProperties": false,
       "required": ["value", "confidence", "evidence"],
       "properties": {
-        "value": { "type": ["string", "null"], "maxLength": 40 },
-        "confidence": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
-        "evidence": { "type": ["string", "null"], "maxLength": 140 }
-      },
-      "allOf": [
-        {
-          "if": {
-            "required": ["value"],
-            "properties": { "value": { "type": "null" } }
-          },
-          "then": {
-            "properties": {
-              "confidence": { "type": "null" },
-              "evidence": { "type": "null" }
-            }
-          }
-        },
-        {
-          "if": {
-            "required": ["value"],
-            "properties": { "value": { "type": "string" } }
-          },
-          "then": {
-            "required": ["confidence", "evidence"],
-            "properties": {
-              "confidence": { "type": "number" },
-              "evidence": { "type": "string", "minLength": 3 }
-            }
-          }
-        }
-      ]
+        "value": { "type": "string", "maxLength": 40, "minLength": 1 },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+        "evidence": { "type": "string", "minLength": 3, "maxLength": 140 }
+      }
+    },
+    "one": {
+      "type": "array",
+      "maxItems": 1,
+      "items": { "$ref": "#/$defs/claim" }
+    },
+    "two": {
+      "type": "array",
+      "maxItems": 2,
+      "items": { "$ref": "#/$defs/claim" }
+    },
+    "three": {
+      "type": "array",
+      "maxItems": 3,
+      "items": { "$ref": "#/$defs/claim" }
     }
   }
 }

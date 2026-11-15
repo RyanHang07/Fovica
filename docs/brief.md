@@ -16,7 +16,7 @@ The library is a field, not a list. Every reference is a point; points sit near 
 | Zoom | Unit | Middle of screen | Side column |
 |---|---|---|---|
 | **Library** | clusters | Named regions with counts; only the strongest edges | Overview: references, origins, what's thin |
-| **Region** | sub-groups | The evidence grid | The cluster card |
+| **Region** | sub-groups | Thumbnails grow in place; the region opens up | The cluster card |
 | **References** | assets | Thumbnails with citation lines | One asset: preview, origin, tags, palette |
 | **Detail** | one reference | Full image, crop, specimen | Editable facets, provenance, "would join this cluster" |
 

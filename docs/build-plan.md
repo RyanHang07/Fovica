@@ -16,7 +16,7 @@
 | Sidecar | Python 3.12 + FastAPI | fontTools, pypdfium2, Pillow, numpy all live here |
 | DB | SQLite (stdlib `sqlite3`, WAL) | Single file, trivially backed up |
 | Vectors | numpy, brute force | 120 assets; sqlite-vec is a Phase 1 concern |
-| Enrichment | OpenCode over MCP | No model shipped, no key stored |
+| Enrichment | OpenCode over a stdio MCP shim | No model shipped, no key stored, no config edits on restart |
 
 Tauri spawns the sidecar with `Command::new_sidecar`, passes a random port and token on argv, and kills it on exit. Python is bundled with PyInstaller `--onedir` at packaging time; during development it runs from `.venv`.
 
@@ -80,8 +80,11 @@ hypothesis(id, asset_id, facet, value, confidence, evidence,
 run(id, job_id, asset_id, model, agent, prompt_version, schema_version,
     facet_dict_version, raw_json, status, latency_ms, created_at)
 
-job(id, asset_id, priority, status, attempts, lease_until, last_error,
-    created_at, updated_at)
+batch(id, session_id, status, lease_expires_at, created_at)
+
+job(id, batch_id, asset_id, priority, status, attempts, lease_misses,
+    lease_until, last_error, created_at, updated_at)
+  -- lease expiry increments lease_misses, never attempts
 
 vector(asset_id, model, dim, blob)
 
@@ -137,9 +140,11 @@ Tauri window, React shell, FastAPI sidecar on a random loopback port, SQLite wit
 
 ### S3 — MCP enrichment loop
 
-Per the runtime agent spec: three tools, 15-minute leases, structural + vocabulary + conflict gates, hypothesis promotion, repair-once, provenance.
+**Spike first, one day.** A minimal stdio MCP server returns one text block plus six inline images; a scratch OpenCode agent with `codemode: false` must describe all six and their burned-in indices correctly. If six do not survive, fall back to three, then to a 3×2 contact sheet. Nothing else in this slice is built until it passes.
 
-**Accept:** agent processes 20 assets end to end; killing the agent mid-batch leaves no stuck leases after expiry; re-running a completed batch changes no rows; a deliberately invalid value rejects the whole payload and records `vocabulary_violation`.
+Then, per the runtime agent spec: stdio shim, three tools, 15-minute leases with `lease_misses` separate from `attempts`, structural + vocabulary + conflict gates, per-asset rejection, hypothesis promotion, repair-once, declared provenance.
+
+**Accept:** agent processes 20 assets end to end; killing the agent mid-batch leaves no stuck leases after expiry; re-running a completed batch changes no rows; one invalid value rejects that asset only and records `vocabulary_violation`; no filesystem path appears in any tool result.
 
 ### S4 — Cluster engine
 
@@ -147,10 +152,12 @@ Per the runtime agent spec: three tools, 15-minute leases, structural + vocabula
 
 | Slot | Example | Handling |
 |---|---|---|
-| facet value | `wide font` → `typography_width=wide` | exact vocabulary match |
-| media/role pair | `website heroes` → `medium=website` + `role=hero` | two slots, one candidate each |
-| colour | `red` → nearest palette entry in LAB | distance, not equality |
+| facet value | `wide font` → `type_style=extended` | exact or alias match |
+| format + composition | `website heroes` → `format=website` + `composition=hero` | two slots, one candidate each |
+| colour | `red` → `hue=red`, then palette proximity in LAB | vocabulary match first, distance second |
 | free text | anything left | TF-IDF match against `summary` |
+
+Parent terms expand through `query_expansions` in the dictionary — `serif` → the three serif classes, `cover` → the three cover formats, `warm` → four hues.
 
 **Candidate set.** Assets matching *any* slot, scored by slot coverage. Soft, never a hard AND — that is where dead ends come from.
 
@@ -158,7 +165,7 @@ Per the runtime agent spec: three tools, 15-minute leases, structural + vocabula
 
 **Score.** Weighted geometric mean, weights `support .15, strength .25, cohesion .20, specificity .20, evidence .10, distinctiveness .10`. Component definitions as §17 of the decision log. Cohesion uses a **provisional floor of 0.35 cosine** — uncalibrated, recorded as debt, revisited when the real vectoriser lands.
 
-**Conjunction (one pair only).** For `Didone × editorial`, build three candidate sets: A, B, A∩B. Score all three, take the max. The card names what it beat. If A∩B has fewer than 2 assets, the state is **thin conjunction** and the card shows A and B separately with "no single reference shows both."
+**Conjunction (one pair only).** For `Didone × editorial` — `type_class=serif_didone` × `format=editorial_page` — build three candidate sets: A, B, A∩B. Score all three, take the max. The card names what it beat. If A∩B has fewer than 2 assets, the state is **thin conjunction** and the card shows A and B separately with "no single reference shows both."
 
 **Never-empty chain.** Top cluster (strong/emerging/thin) → if no cluster of size ≥2, best single asset plus its 3 nearest as a thin card → if nothing matches, nearest facet values by summed confidence + capture action.
 
@@ -166,7 +173,7 @@ Per the runtime agent spec: three tools, 15-minute leases, structural + vocabula
 
 ### S5 — Map surface
 
-The primary surface. One canvas, one camera transform, one force simulation.
+The primary surface. One canvas, one camera transform, one force model — but the simulation never runs on the paint path.
 
 **Attraction.** For every pair:
 
@@ -175,21 +182,27 @@ a       = 0.65 · cosine(i, j) + 0.35 · traits(i, j)
 traits  = min(1, Σ_shared log(1 + N / df_v) / 3)
 ```
 
-Cosine comes from the Phase 0 TF-IDF vector, negative values clipped to 0. Trait weight follows rarity, so sharing `serif_didone` pulls harder than sharing `limited_palette`. An edge is drawn when `a ≥ 0.55`; opacity follows `a`.
+Cosine comes from the Phase 0 TF-IDF vector, negative values clipped to 0. Trait weight follows rarity, so sharing `serif_didone` pulls harder than sharing `pink`. An edge is drawn when `a ≥ 0.55`; opacity follows `a`. Likeness is solid, shared traits only is dashed; a pair with both lists both reasons in the edge tooltip.
 
-**Layout.** `d3-force`: many-body repulsion, one spring per edge whose rest length shortens as `a` rises, weak centering, collision radius 18px. Positions are seeded from `mulberry32(hash(asset_id))`, so the same library always produces the same home arrangement. Positions persist to `layout`; a relaunch resumes rather than reshuffles.
+**Compute, then animate.** Cold layout: 300 fixed `d3-force` ticks off-screen. Insertion: a pinned 2-hop sub-simulation, 52 ticks, non-boundary displacement capped at 40 units. Query: 85 ticks with lens forces. Each produces a target array; the renderer tweens to it over 550–900 ms. Frame rate can never change the outcome, and clearing a query lands exactly on the stored home coordinates.
 
-**Query lens.** Setting a query re-heats the simulation (`alpha = 0.5`). Matched nodes gain attraction to the query centroid in proportion to their match; unmatched nodes lose centering and dim to 0.25. It settles in ≤1.5 s, then stays put. Clearing the query restores the home forces and the field returns to its stored positions.
+Forces: charge −900 (θ 0.9, cut at 1,800), one spring per edge with rest length 220→76 as `a` rises 0.55→1.0 and strength 0.10→0.40, top-6 springs per node plus a top-3 floor so nothing is springless, centring 0.0012, collision radius 34–74, velocity decay 0.45, max step 12 units. Mean-field repulsion between region centroids (κ 45,000) keeps regions apart without a second integrator. **Never `forceCenter`** — it translates the field and destroys persistence.
 
-**Semantic zoom.** Camera scale decides what a node *is*: a labelled dot below 0.4, a thumbnail at 0.4–1.2, the asset above 1.2. Region labels appear only at library zoom. The edge threshold tightens as you zoom out — at library zoom only the strongest 5% are drawn. That is the difference between a map and a hairball.
+**No simulation on launch.** Positions load from `layout` and are used as-is. Seeded from `mulberry32(hash(asset_id))`; a force-constant change bumps `layout_version` and triggers one explicit full relayout with a notice.
 
-**Hit testing.** Pointer hover resolves against a spatial grid, never the DOM. No node is an HTML element.
+**Query lens.** Matched nodes gain a pull toward the winning cluster's centroid; unmatched nodes lose centring, dim to 0.25, and drift outward by at most 120 units. The tween is staggered — far nodes start late and travel fast, which reads as a gathering wave rather than a zoom. The camera moves only if the winner is mostly off-screen, and only after 300 ms.
 
-**Accept:** 120 nodes settle in ≤1.5 s; identical library + seed yields identical positions to the pixel; clearing a query returns within 2 px of home; no zoom level draws more than 400 edges on the 120 corpus; clicking an edge opens the traits behind it.
+**Semantic zoom.** Dot below 0.4, thumbnail 0.4–1.2, full asset above 1.2. **The field stays a field at every zoom** — thumbnails grow in place, and nodes push apart radially inside the selected region so they do not overlap. The evidence grid lives in the right column and never replaces the map. Edge budgets: ≤120 at library zoom, ≤24 at region and references, ≤6 at detail.
+
+**Region boundary.** A 3% ink radial tint always; a 1px hairline hull only on the selected region. Hulls everywhere would imply crisp membership the data does not have.
+
+**Hit testing.** Pointer resolves against a world-space grid (cell 128 units), edges sampled every 24 units, tolerance constant at 8 screen pixels. No node is an HTML element.
+
+**Accept:** 120 nodes settle in ≤1.5 s; identical library + seed yields identical positions to the pixel; clearing a query restores exact home coordinates; no zoom level exceeds its edge budget; clicking an edge opens the traits behind it; no DOM node exists per item.
 
 ### S6 — Cluster card and inspector
 
-The card lives in the right column, not on a page of its own. Evidence grid, facet chips, source count that opens origins, confidence sentence, runner-up with its loss reason, near-miss list, and the five state banners. Clicking a node swaps the column to the asset inspector; clicking empty space or a region returns to the card.
+The card lives in the right column, not on a page of its own. Evidence grid, facet chips, source count that opens origins, confidence sentence, near-miss list, and the five state banners. **The runner-up is pinned in the footer**, so it is visible at every scroll position — that is the trust rule, not a layout preference. Clicking a node swaps the column to the asset inspector; clicking empty space or a region returns to the card.
 
 **Accept:** all five states render from fixtures without touching the engine; every number and edge on the card links to real rows.
 
@@ -208,13 +221,13 @@ Only uncertain fields: `uncertain` entries, confidence < 0.5, conflicts, and `fa
 | # | Query | Role |
 |---|---|---|
 | 1 | `dithering` | technique, thin risk |
-| 2 | `red` | colour, palette path |
-| 3 | `wide font` | font attribute |
+| 2 | `red` | hue axis, palette proximity |
+| 3 | `wide font` | `type_style.extended` |
 | 4 | `halftone` | near-miss twin of 1 |
-| 5 | `website heroes` | medium + role |
-| 6 | `editorial spreads` | medium + role |
-| 7 | `didone` | font class |
-| 8 | `grotesque` | font class, near-miss twin of 7 |
+| 5 | `website heroes` | `format.website` + `composition.hero` |
+| 6 | `editorial spreads` | `format.editorial_page` |
+| 7 | `didone` | type class |
+| 8 | `grotesque` | type class, near-miss twin of 7 |
 | 9 | `didone editorial` | conjunction, expect strong |
 | 10 | `didone poster` | conjunction, expect thin conjunction |
 | 11 | `editorial` | control: single anchor must beat the pair |
@@ -244,7 +257,7 @@ S1 ──▶ S2 ──▶ S3 ──▶ S4 ──▶ S5 ──▶ S6 ──▶ S7
 
 S0 must finish before S4's real corpus run, but nothing else waits on it. S4 can be built against 20 hand-labelled fixtures from S0.
 
-Enrich **60 assets first** (the ones the 12 queries need), run the gate, then finish the other 60.
+Enrich **60 assets first** (the ones the 12 queries need) — two agent sessions at ten batches each — then run the gate, then finish the other 60.
 
 ---
 
@@ -263,9 +276,11 @@ Each has a reason to exist later. None of them is on the path to the gate.
 | Cohesion floor 0.35 is a guess | No calibrated model yet; the gate is comparative, not absolute | When the real vectoriser is chosen |
 | TF-IDF instead of embeddings | 120 assets, closed vocabulary; fast and deterministic | After 20 real queries show where it fails |
 | Brute-force vectors | 120 × ~400 dims is microseconds | Above ~5k assets |
-| Force layout is O(n²) per frame | 120 nodes is 7,140 pairs, trivial at 60fps | Above ~800 nodes, switch to Barnes-Hut |
+| All-pairs similarity matrix is O(n²) | 120² is 14k pairs, ~1 ms in numpy; d3's own forces are already quadtree-approximated | Above ~2,000 assets, return a sparse top-8 list from the sidecar |
 | The 2D projection distorts distance | Scoring happens in full space; the map shows, the card argues | When the field passes ~1k assets |
 | Live relayout costs spatial memory | Deterministic seed plus persisted home positions make it recoverable | Watch in the first usability test |
+| Region labels may not match visible blobs | Words come from vector clusters, placement from geometry; a density-derived label could not be clicked through to a card | Revisit if users point at a blob and get a different card |
+| Model provenance is declared, not observed | The MCP server cannot see which model OpenCode runs | When OpenCode exposes it |
 | One conjunction pair | Proves the mechanic without the general scorer | Phase 1 |
 | No demo library | User chose personal-only for now | Phase 1 |
 | No font classifier | Metadata is exact for font files; images stay unclassified | Phase 1 |
