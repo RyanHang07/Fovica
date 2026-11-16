@@ -4,7 +4,7 @@ A private, local library for visual references that answers short design questio
 
 Ask `dithering`, `red`, `wide font`, `website heroes`. Get the tightest group of references that proves it — exemplars, independent-source count, clickable evidence, the runner-up and why it lost, the near-misses it excluded, and one honest sentence about confidence. When the evidence is thin, it says so at the top. It never returns nothing.
 
-**Status:** pre-build. Phase 0 plan complete, implementation starting.
+**Status:** Phase 0 in build. The 120-asset corpus is assembled and verified; the map prototype is verified; the React component surface is being assembled from the component contract in `docs/components/`.
 
 ## Principles
 
@@ -32,6 +32,16 @@ evals/      labeled queries and the Phase 0 harness
 docs/       brief, runtime agent spec, build plan
 ```
 
+## Run the app
+
+```powershell
+cd app
+npm install
+npm run dev
+```
+
+The browser build uses a deterministic synthetic fixture until the sidecar client lands. `npm run build` must pass before a component is considered done.
+
 ## The single gate
 
 > On 12 labeled queries, the cluster card beats a good filtered grid on time-to-first-useful-reference — and never dead-ends.
@@ -43,3 +53,5 @@ Nothing else is built until that holds.
 - [`docs/brief.md`](docs/brief.md) — product brief
 - [`docs/agent-spec.md`](docs/agent-spec.md) — enrichment loop, schema, promotion rules
 - [`docs/build-plan.md`](docs/build-plan.md) — slices, database, eval
+- [`docs/components/`](docs/components/) — canonical component specs and multi-agent build contract
+- [`app/README.md`](app/README.md) — app stack, component ownership, fixture states

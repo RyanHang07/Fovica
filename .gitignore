@@ -32,3 +32,6 @@ Thumbs.db
 # Editor
 .vscode/
 .idea/
+
+# Local planning exports (session dumps, not source)
+docs/planning-visual-design-knowledge-graph.json

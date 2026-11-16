@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fovica — synthetic map prototype</title>
+  <meta name="description" content="A self-contained visual prototype of Fovica's reference map. All references are synthetic.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter+Tight:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-line">
+        <h1 class="brand-name">Fovica</h1>
+        <span class="synthetic-tag">Synthetic map prototype</span>
+      </div>
+      <p class="brand-sub">A field of references</p>
+    </div>
+
+    <div class="search-zone">
+      <form id="query-form" class="query-form" role="search" novalidate>
+        <label class="sr-only" for="query-input">Ask the field</label>
+        <svg class="search-glyph" aria-hidden="true" viewBox="0 0 16 16" width="15" height="15" fill="none">
+          <circle cx="7" cy="7" r="4.6" stroke="currentColor" stroke-width="1.1"/>
+          <path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>
+        </svg>
+        <input id="query-input" name="q" type="search" autocomplete="off" spellcheck="false"
+               placeholder="Ask the field — dithering, red, wide font"
+               aria-describedby="query-hint">
+        <button class="query-submit" type="submit">Find</button>
+      </form>
+      <div class="sample-queries" aria-label="Sample queries">
+        <span class="sample-label">Try</span>
+        <button type="button" class="sample-query" data-query="dithering">dithering</button>
+        <span class="sample-dot" aria-hidden="true">·</span>
+        <button type="button" class="sample-query" data-query="red">red</button>
+        <span class="sample-dot" aria-hidden="true">·</span>
+        <button type="button" class="sample-query" data-query="wide font">wide font</button>
+        <span class="sample-dot" aria-hidden="true">·</span>
+        <button type="button" class="sample-query" data-query="website heroes">website heroes</button>
+        <span class="sample-dot" aria-hidden="true">·</span>
+        <button type="button" class="sample-query" data-query="didone editorial">didone editorial</button>
+        <span class="sample-dot" aria-hidden="true">·</span>
+        <button type="button" class="sample-query" data-query="diagonal gradient mesh">diagonal gradient mesh</button>
+      </div>
+      <p id="query-hint" class="sr-only">Press slash to focus the query. Escape clears it.</p>
+    </div>
+
+    <div class="top-actions">
+      <span class="header-note" id="header-note">120 refs · 10 regions</span>
+      <button id="reset-view" class="reset-button" type="button">
+        <svg aria-hidden="true" viewBox="0 0 16 16" width="13" height="13" fill="none">
+          <circle cx="8" cy="8" r="4.4" stroke="currentColor" stroke-width="1.1"/>
+          <path d="M8 1.2v2.1M8 12.7v2.1M1.2 8h2.1M12.7 8h2.1" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>
+        </svg>
+        Reset view
+      </button>
+    </div>
+  </header>
+
+  <main class="stage">
+    <canvas id="map" role="img" tabindex="0" aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight Escape" aria-labelledby="canvas-title" aria-describedby="map-summary">
+      A reference map with 120 synthetic points arranged in ten regions. Query the field or select a point for a text summary.
+    </canvas>
+    <h2 id="canvas-title" class="sr-only">Fovica reference field</h2>
+    <p id="map-summary" class="sr-only" aria-live="polite">Library view. 120 synthetic references in 10 regions.</p>
+
+    <div id="tooltip" class="map-tooltip" role="tooltip" hidden></div>
+
+    <section class="legend" aria-label="Map legend and status">
+      <div class="legend-head">
+        <span id="zoom-mode" class="legend-mode">Library</span>
+        <span id="zoom-scale" class="legend-scale">0.34×</span>
+      </div>
+      <div class="legend-row">
+        <span class="edge-sample edge-sample-solid" aria-hidden="true"></span>
+        <span>Likeness</span>
+        <span class="legend-threshold">a ≥ .55</span>
+      </div>
+      <div class="legend-row">
+        <span class="edge-sample edge-sample-dashed" aria-hidden="true"></span>
+        <span>Shared traits only</span>
+      </div>
+      <p id="map-status" class="legend-status">120 nodes · 0 edges visible</p>
+    </section>
+
+    <aside id="panel" class="panel" aria-label="Result and inspector">
+      <div id="panel-content" class="panel-content"></div>
+    </aside>
+
+    <div id="live" class="sr-only" role="status" aria-live="polite"></div>
+  </main>
+
+  <noscript>
+    <p class="noscript">This prototype needs JavaScript. It runs entirely from your computer; no data leaves the page.</p>
+  </noscript>
+
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

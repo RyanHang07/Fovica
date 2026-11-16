@@ -1,0 +1,484 @@
+{
+  "version": "0.1",
+  "description": "Curated Phase 0 corpus. Files are fetched by corpus/build.py; this manifest records what exists and why. Every source is open-licence or public domain. AIC metadata is cached in sources/aic_metadata.json and Wikimedia metadata in sources/commons_metadata.json.",
+  "counts": {
+    "images": 40,
+    "font_specimens": 40,
+    "pdf_pages": 20,
+    "website_screenshots": 20
+  },
+  "fonts": [
+    {
+      "key": "bodonimoda",
+      "path": "ofl/bodonimoda/BodoniModa[opsz,wght].ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "serif_didone",
+      "layout": "didone",
+      "axes": { "wght": 700, "opsz": 96 },
+      "tags": ["didone", "serif"]
+    },
+    {
+      "key": "playfairdisplay",
+      "path": "ofl/playfairdisplay/PlayfairDisplay[wght].ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "serif_didone",
+      "layout": "didone",
+      "axes": { "wght": 800 },
+      "tags": ["didone", "serif"]
+    },
+    {
+      "key": "librebodoni",
+      "path": "ofl/librebodoni/LibreBodoni[wght].ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "serif_didone",
+      "layout": "didone",
+      "axes": { "wght": 700 },
+      "tags": ["didone", "serif"]
+    },
+    {
+      "key": "dmserifdisplay",
+      "path": "ofl/dmserifdisplay/DMSerifDisplay-Regular.ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "serif_didone",
+      "layout": "didone",
+      "axes": {},
+      "tags": ["didone", "serif"]
+    },
+    {
+      "key": "abrilfatface",
+      "path": "ofl/abrilfatface/AbrilFatface-Regular.ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "serif_didone",
+      "layout": "didone",
+      "axes": {},
+      "tags": ["didone", "serif"]
+    },
+    {
+      "key": "prata",
+      "path": "ofl/prata/Prata-Regular.ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "serif_didone",
+      "layout": "didone",
+      "axes": {},
+      "tags": ["didone", "serif"]
+    },
+    {
+      "key": "gfsdidot",
+      "path": "ofl/gfsdidot/GFSDidot-Regular.ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "serif_didone",
+      "layout": "didone",
+      "axes": {},
+      "tags": ["didone", "serif"]
+    },
+    {
+      "key": "instrumentserif",
+      "path": "ofl/instrumentserif/InstrumentSerif-Regular.ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "serif_didone",
+      "layout": "didone",
+      "axes": {},
+      "tags": ["didone", "serif"]
+    },
+    {
+      "key": "ebgaramond",
+      "path": "ofl/ebgaramond/EBGaramond[wght].ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "serif_old_style",
+      "layout": "serif",
+      "axes": { "wght": 600 },
+      "tags": ["serif", "old-style"]
+    },
+    {
+      "key": "cormorantgaramond",
+      "path": "ofl/cormorantgaramond/CormorantGaramond[wght].ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "serif_old_style",
+      "layout": "serif",
+      "axes": { "wght": 600 },
+      "tags": ["serif", "old-style"]
+    },
+    {
+      "key": "cardo",
+      "path": "ofl/cardo/Cardo-Regular.ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "serif_old_style",
+      "layout": "serif",
+      "axes": {},
+      "tags": ["serif", "old-style"]
+    },
+    {
+      "key": "bitter",
+      "path": "ofl/bitter/Bitter[wght].ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "serif_slab",
+      "layout": "slab",
+      "axes": { "wght": 700 },
+      "tags": ["serif", "slab"]
+    },
+    {
+      "key": "robotoslab",
+      "path": "apache/robotoslab/RobotoSlab[wght].ttf",
+      "license": "Apache License 2.0",
+      "type_class": "serif_slab",
+      "layout": "slab",
+      "axes": { "wght": 700 },
+      "tags": ["serif", "slab"]
+    },
+    {
+      "key": "zillaslab",
+      "path": "ofl/zillaslab/ZillaSlab-Regular.ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "serif_slab",
+      "layout": "slab",
+      "axes": {},
+      "tags": ["serif", "slab"]
+    },
+    {
+      "key": "inter",
+      "path": "ofl/inter/Inter[opsz,wght].ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "sans_grotesque",
+      "layout": "grotesque",
+      "axes": { "wght": 700, "opsz": 32 },
+      "tags": ["grotesque", "sans"]
+    },
+    {
+      "key": "roboto",
+      "path": "ofl/roboto/Roboto[wdth,wght].ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "sans_grotesque",
+      "layout": "grotesque",
+      "axes": { "wght": 700, "wdth": 100 },
+      "tags": ["grotesque", "sans"]
+    },
+    {
+      "key": "worksans",
+      "path": "ofl/worksans/WorkSans[wght].ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "sans_grotesque",
+      "layout": "grotesque",
+      "axes": { "wght": 700 },
+      "tags": ["grotesque", "sans"]
+    },
+    {
+      "key": "spacegrotesk",
+      "path": "ofl/spacegrotesk/SpaceGrotesk[wght].ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "sans_grotesque",
+      "layout": "grotesque",
+      "axes": { "wght": 700 },
+      "tags": ["grotesque", "sans"]
+    },
+    {
+      "key": "publicsans",
+      "path": "ofl/publicsans/PublicSans[wght].ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "sans_grotesque",
+      "layout": "grotesque",
+      "axes": { "wght": 700 },
+      "tags": ["grotesque", "sans"]
+    },
+    {
+      "key": "schibstedgrotesk",
+      "path": "ofl/schibstedgrotesk/SchibstedGrotesk[wght].ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "sans_grotesque",
+      "layout": "grotesque",
+      "axes": { "wght": 700 },
+      "tags": ["grotesque", "sans"]
+    },
+    {
+      "key": "outfit",
+      "path": "ofl/outfit/Outfit[wght].ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "sans_geometric",
+      "layout": "geometric",
+      "axes": { "wght": 700 },
+      "tags": ["geometric", "sans"]
+    },
+    {
+      "key": "josefinsans",
+      "path": "ofl/josefinsans/JosefinSans[wght].ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "sans_geometric",
+      "layout": "geometric",
+      "axes": { "wght": 700 },
+      "tags": ["geometric", "sans"]
+    },
+    {
+      "key": "sourcesans3",
+      "path": "ofl/sourcesans3/SourceSans3[wght].ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "sans_humanist",
+      "layout": "humanist",
+      "axes": { "wght": 700 },
+      "tags": ["humanist", "sans"]
+    },
+    {
+      "key": "lato",
+      "path": "ofl/lato/Lato-Regular.ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "sans_humanist",
+      "layout": "humanist",
+      "axes": {},
+      "tags": ["humanist", "sans"]
+    },
+    {
+      "key": "archivo",
+      "path": "ofl/archivo/Archivo[wdth,wght].ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "sans_grotesque",
+      "layout": "wide",
+      "axes": { "wght": 800, "wdth": 125 },
+      "tags": ["wide", "grotesque", "sans"]
+    },
+    {
+      "key": "robotoflex",
+      "path": "ofl/robotoflex/RobotoFlex[GRAD,XOPQ,XTRA,YOPQ,YTAS,YTDE,YTFI,YTLC,YTUC,opsz,slnt,wdth,wght].ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "sans_grotesque",
+      "layout": "wide",
+      "axes": { "wght": 800, "wdth": 151, "opsz": 100 },
+      "tags": ["wide", "grotesque", "sans"]
+    },
+    {
+      "key": "encodesans",
+      "path": "ofl/encodesans/EncodeSans[wdth,wght].ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "sans_grotesque",
+      "layout": "wide",
+      "axes": { "wght": 800, "wdth": 125 },
+      "tags": ["wide", "grotesque", "sans"]
+    },
+    {
+      "key": "saira",
+      "path": "ofl/saira/Saira[wdth,wght].ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "sans_grotesque",
+      "layout": "wide",
+      "axes": { "wght": 800, "wdth": 125 },
+      "tags": ["wide", "grotesque", "sans"]
+    },
+    {
+      "key": "anybody",
+      "path": "ofl/anybody/Anybody[wdth,wght].ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "sans_grotesque",
+      "layout": "wide",
+      "axes": { "wght": 800, "wdth": 150 },
+      "tags": ["wide", "grotesque", "sans"]
+    },
+    {
+      "key": "aneklatin",
+      "path": "ofl/aneklatin/AnekLatin[wdth,wght].ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "sans_humanist",
+      "layout": "wide",
+      "axes": { "wght": 800, "wdth": 125 },
+      "tags": ["wide", "humanist", "sans"]
+    },
+    {
+      "key": "pacifico",
+      "path": "ofl/pacifico/Pacifico-Regular.ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "script",
+      "layout": "script",
+      "axes": {},
+      "tags": ["script"]
+    },
+    {
+      "key": "dancingscript",
+      "path": "ofl/dancingscript/DancingScript[wght].ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "script",
+      "layout": "script",
+      "axes": { "wght": 700 },
+      "tags": ["script"]
+    },
+    {
+      "key": "greatvibes",
+      "path": "ofl/greatvibes/GreatVibes-Regular.ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "script",
+      "layout": "script",
+      "axes": {},
+      "tags": ["script"]
+    },
+    {
+      "key": "bebasneue",
+      "path": "ofl/bebasneue/BebasNeue-Regular.ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "display",
+      "layout": "display",
+      "axes": {},
+      "tags": ["display"]
+    },
+    {
+      "key": "anton",
+      "path": "ofl/anton/Anton-Regular.ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "display",
+      "layout": "display",
+      "axes": {},
+      "tags": ["display"]
+    },
+    {
+      "key": "righteous",
+      "path": "ofl/righteous/Righteous-Regular.ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "display",
+      "layout": "display",
+      "axes": {},
+      "tags": ["display"]
+    },
+    {
+      "key": "monoton",
+      "path": "ofl/monoton/Monoton-Regular.ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "display",
+      "layout": "display",
+      "axes": {},
+      "tags": ["display"]
+    },
+    {
+      "key": "jetbrainsmono",
+      "path": "ofl/jetbrainsmono/JetBrainsMono[wght].ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "monospace",
+      "layout": "mono",
+      "axes": { "wght": 600 },
+      "tags": ["monospace"]
+    },
+    {
+      "key": "pirataone",
+      "path": "ofl/pirataone/PirataOne-Regular.ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "blackletter",
+      "layout": "blackletter",
+      "axes": {},
+      "tags": ["blackletter"]
+    },
+    {
+      "key": "archivoblack",
+      "path": "ofl/archivoblack/ArchivoBlack-Regular.ttf",
+      "license": "SIL Open Font License 1.1",
+      "type_class": "display",
+      "layout": "display",
+      "axes": {},
+      "tags": ["display", "grotesque"]
+    }
+  ],
+  "aic_images": [
+    { "id": 111986, "tags": ["poster", "lithograph", "art-nouveau"] },
+    { "id": 82287, "tags": ["poster", "lithograph", "red", "art-nouveau"] },
+    { "id": 13598, "tags": ["poster", "lithograph", "red"] },
+    { "id": 13606, "tags": ["poster", "lithograph", "red", "art-nouveau"] },
+    { "id": 88629, "tags": ["poster", "lithograph", "red", "art-nouveau"] },
+    { "id": 13602, "tags": ["poster", "lithograph", "yellow"] },
+    { "id": 63620, "tags": ["poster", "lithograph", "red"] },
+    { "id": 7945, "tags": ["poster", "lithograph", "monochrome"] },
+    { "id": 67181, "tags": ["poster", "lithograph", "red"] },
+    { "id": 67166, "tags": ["poster", "lithograph", "black"] },
+    { "id": 105719, "tags": ["poster", "lithograph", "red"] },
+    { "id": 4500, "tags": ["book-cover", "pattern"] },
+    { "id": 25287, "tags": ["book-cover", "pattern"] },
+    { "id": 121955, "tags": ["book-cover", "pattern"] },
+    { "id": 88255, "tags": ["book-cover", "red"] },
+    { "id": 12227, "tags": ["book-page", "illustration"] },
+    { "id": 8617, "tags": ["cover", "pattern"] },
+    { "id": 77617, "tags": ["lithograph", "monochrome"] },
+    { "id": 110715, "tags": ["lithograph", "illustration"] },
+    { "id": 79756, "tags": ["lithograph", "monochrome"] },
+    { "id": 79755, "tags": ["lithograph", "monochrome"] },
+    { "id": 79760, "tags": ["lithograph", "monochrome"] },
+    { "id": 9484, "tags": ["lithograph", "monochrome"] },
+    { "id": 10933, "tags": ["lithograph", "monochrome"] },
+    { "id": 11106, "tags": ["lithograph", "monochrome"] },
+    { "id": 766, "tags": ["pattern", "textile"] },
+    { "id": 1890, "tags": ["pattern", "textile", "red"] },
+    { "id": 1908, "tags": ["pattern", "textile", "green"] },
+    { "id": 1871, "tags": ["pattern", "textile", "red"] },
+    { "id": 1885, "tags": ["pattern", "textile", "red"] },
+    { "id": 215528, "tags": ["photograph", "advertising", "halftone"] },
+    { "id": 143683, "tags": ["advertising", "red", "pattern"] },
+    { "id": 31707, "tags": ["photograph", "portrait", "monochrome"] },
+    { "id": 160160, "tags": ["photograph", "textile", "pattern"] },
+    { "id": 197668, "tags": ["photograph", "stereograph", "orange"] }
+  ],
+  "commons_images": [
+    { "key": "wikimedia_boston_herald", "tags": ["poster", "halftone", "editorial", "red"] },
+    { "key": "wikimedia_psycho", "tags": ["poster", "halftone", "monochrome"] },
+    { "key": "wikimedia_halftone_screen", "tags": ["halftone", "process"] },
+    { "key": "wikimedia_riso_posters", "tags": ["risograph", "poster", "process"] },
+    { "key": "wikimedia_parrot_dither", "tags": ["dithering", "pixel-art", "process"] }
+  ],
+  "pdfs": [
+    {
+      "key": "harpers_1852",
+      "identifier": "sim_harpers-magazine_1852-04_4_23",
+      "title": "Harper's New Monthly Magazine, April 1852",
+      "publication": "Harper's New Monthly Magazine",
+      "creator": "Harper & Brothers",
+      "date": "1852-04",
+      "license": "Public domain",
+      "pages": [2, 7, 24, 135, 144],
+      "didone_pages": [2, 24]
+    },
+    {
+      "key": "harpers_weekly_1857",
+      "identifier": "sim_harpers-weekly_1857-03-07_1_10",
+      "title": "Harper's Weekly, 7 March 1857",
+      "publication": "Harper's Weekly",
+      "creator": "Harper & Brothers",
+      "date": "1857-03-07",
+      "license": "Public domain",
+      "pages": [4, 8, 12, 13, 16],
+      "didone_pages": [4, 12, 16]
+    },
+    {
+      "key": "poster_1896",
+      "identifier": "poster115clem",
+      "title": "The Poster, 1896",
+      "publication": "The Poster",
+      "creator": "The Poster",
+      "date": "1896",
+      "license": "Public domain",
+      "pages": [23, 31, 39, 45, 59],
+      "didone_pages": [31, 39]
+    },
+    {
+      "key": "century_1870",
+      "identifier": "centuryillustra00projgoog",
+      "title": "The Century Illustrated Monthly Magazine, 1870",
+      "publication": "The Century Illustrated Monthly Magazine",
+      "creator": "The Century Company",
+      "date": "1870",
+      "license": "Public domain",
+      "pages": [49, 137, 233, 273, 313],
+      "didone_pages": [137, 233, 273, 313]
+    }
+  ],
+  "urls": [
+    { "key": "massively", "name": "Massively", "slug": "massively" },
+    { "key": "dimension", "name": "Dimension", "slug": "dimension" },
+    { "key": "editorial", "name": "Editorial", "slug": "editorial" },
+    { "key": "paradigm-shift", "name": "Paradigm Shift", "slug": "paradigm-shift" },
+    { "key": "story", "name": "Story", "slug": "story" },
+    { "key": "ethereal", "name": "Ethereal", "slug": "ethereal" },
+    { "key": "astral", "name": "Astral", "slug": "astral" },
+    { "key": "big-picture", "name": "Big Picture", "slug": "big-picture" },
+    { "key": "lens", "name": "Lens", "slug": "lens" },
+    { "key": "highlights", "name": "Highlights", "slug": "highlights" },
+    { "key": "hyperspace", "name": "Hyperspace", "slug": "hyperspace" },
+    { "key": "photon", "name": "Photon", "slug": "photon" },
+    { "key": "spectral", "name": "Spectral", "slug": "spectral" },
+    { "key": "stellar", "name": "Stellar", "slug": "stellar" },
+    { "key": "multiverse", "name": "Multiverse", "slug": "multiverse" },
+    { "key": "parallelism", "name": "Parallelism", "slug": "parallelism" },
+    { "key": "solid-state", "name": "Solid State", "slug": "solid-state" },
+    { "key": "tessellate", "name": "Tessellate", "slug": "tessellate" },
+    { "key": "fractal", "name": "Fractal", "slug": "fractal" },
+    { "key": "verti", "name": "Verti", "slug": "verti" }
+  ]
+}
