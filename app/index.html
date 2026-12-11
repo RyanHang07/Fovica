@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0f0e0c" />
+    <meta
+      name="description"
+      content="Fovica is a private field of design references that answers short questions with a cluster and its receipts."
+    />
+    <title>Fovica</title>
+    <script>
+      // Apply the saved theme before first paint (no light flash on a dark app).
+      // Mirrors SETTINGS_KEY and the darkMode default in src/state/MapState.tsx.
+      try {
+        var saved = JSON.parse(localStorage.getItem('fovica.settings.v1') || '{}')
+        document.documentElement.dataset.theme = saved.darkMode === false ? 'light' : 'dark'
+      } catch (_) {
+        document.documentElement.dataset.theme = 'dark'
+      }
+    </script>
+    <style>
+      html[data-theme='dark'] { background: #0f0e0c; color-scheme: dark; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,1173 @@
+/* The field shell: one canvas and one right-hand library window. The window
+   owns the brand, search, navbar pages and the open reference detail; there is
+   no second floating panel and no left-hand menu. */
+
+.fv-app--field {
+  display: block;
+  position: relative;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.fld-main {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.fld-canvas-host {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.fld-canvas-host[data-dragging='true'] {
+  cursor: grabbing;
+}
+
+.fld-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.fld-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 82% 76% at 38% 46%,
+    transparent 34%,
+    color-mix(in srgb, var(--bg) 62%, transparent) 100%
+  );
+}
+
+/* ---- panel header -------------------------------------------------------- */
+
+.fld-panel-header {
+  flex: 0 0 auto;
+  padding: 15px 18px 0;
+}
+
+.fld-panel-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 0 7px;
+}
+
+.fld-wordmark {
+  font-family: var(--font-display);
+  font-size: var(--text-11);
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.24em;
+  color: var(--ink);
+}
+
+.fld-menu-anchor {
+  position: relative;
+}
+
+.fld-menu-button {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--ink-2);
+  font-family: var(--font-ui);
+  font-size: var(--text-11);
+  transition:
+    color var(--dur-micro) var(--ease-out),
+    border-color var(--dur-micro) var(--ease-out);
+}
+
+.fld-menu-button:hover,
+.fld-menu-button[aria-expanded='true'] {
+  border-color: var(--line-control);
+  color: var(--ink);
+}
+
+.fld-menu-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+}
+
+.fld-menu {
+  position: absolute;
+  top: calc(100% + 7px);
+  right: 0;
+  z-index: 2;
+  min-width: 176px;
+  padding: 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface-2);
+  box-shadow: var(--field-shadow);
+}
+
+.fld-menu-item {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-2);
+  font-family: var(--font-ui);
+  font-size: var(--text-12);
+  text-align: left;
+  transition:
+    background var(--dur-micro) var(--ease-out),
+    color var(--dur-micro) var(--ease-out);
+}
+
+.fld-menu-item:hover,
+.fld-menu-item:focus-visible {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  color: var(--ink);
+}
+
+.fld-menu-item[aria-current='page'] {
+  color: var(--ink);
+}
+
+.fld-menu-count {
+  font-family: var(--font-display);
+  font-size: var(--text-11);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+}
+
+.fld-menu-rule {
+  display: block;
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--line);
+}
+
+.fld-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.fld-dev-anchor {
+  position: relative;
+}
+
+.fld-dev-button {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--ink-3);
+  font-family: var(--font-ui);
+  font-size: var(--text-11);
+  letter-spacing: 0.06em;
+  text-transform: lowercase;
+  transition:
+    color var(--dur-micro) var(--ease-out),
+    border-color var(--dur-micro) var(--ease-out);
+}
+
+.fld-dev-button:hover,
+.fld-dev-button[aria-expanded='true'] {
+  border-color: var(--line-control);
+  color: var(--ink);
+}
+
+.fld-dev-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ink-3);
+}
+
+.fld-dev-dot.is-ready {
+  background: #74c69d;
+}
+
+.fld-dev-dot.is-starting {
+  background: #d8b26a;
+}
+
+.fld-dev-dot.is-failed {
+  background: #d97373;
+}
+
+.fld-dev-menu {
+  position: absolute;
+  top: calc(100% + 7px);
+  right: 0;
+  z-index: 2;
+  width: 310px;
+  padding: 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface-2);
+  box-shadow: var(--field-shadow);
+}
+
+.fld-dev-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 5px 7px;
+  font-family: var(--font-ui);
+  font-size: var(--text-11);
+  color: var(--ink-3);
+}
+
+.fld-dev-value {
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.fld-dev-value.is-ready {
+  color: #74c69d;
+}
+
+.fld-dev-value.is-failed {
+  color: #d97373;
+}
+
+.fld-dev-path {
+  align-items: flex-start;
+}
+
+.fld-dev-row code {
+  max-width: 200px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-11);
+}
+
+.fld-dev-error {
+  margin: 5px 7px;
+  color: #d97373;
+  font-family: var(--font-ui);
+  font-size: var(--text-11);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.fld-dev-menu .fld-menu-item {
+  margin-top: 4px;
+}
+
+.fld-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 16px;
+  margin: 0;
+  color: var(--ink-3);
+  font-size: var(--text-11);
+  line-height: 1.3;
+}
+
+.fld-status-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ink-3);
+  transition:
+    background var(--dur-enter) var(--ease-out),
+    box-shadow var(--dur-enter) var(--ease-out);
+}
+
+.fld-status-dot.is-lit {
+  background: var(--signal-hi);
+  box-shadow: 0 0 10px var(--signal-glow);
+}
+
+.fld-status-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-2);
+  font-family: var(--font-display);
+  font-size: var(--text-12);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fld-status-count {
+  font-family: var(--font-display);
+  font-variant-numeric: tabular-nums;
+}
+
+.fld-status-grade {
+  margin-left: auto;
+  flex: 0 0 auto;
+  color: var(--ink-3);
+  font-size: var(--text-11);
+  white-space: nowrap;
+}
+
+/* ---- library window ------------------------------------------------------ */
+
+.fld-panel {
+  position: absolute;
+  top: 20px;
+  right: 20px;
+  bottom: 20px;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  width: clamp(560px, 42vw, 720px);
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--surface-2) 93%, transparent);
+  box-shadow: var(--field-shadow);
+  backdrop-filter: blur(18px) saturate(1.15);
+}
+
+.fld-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px 10px;
+}
+
+.fld-panel-heading {
+  min-width: 0;
+}
+
+.fld-panel-title {
+  font-family: var(--font-display);
+  font-size: var(--text-14);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+
+.fld-panel-sub {
+  margin-top: 4px;
+  color: var(--ink-3);
+  font-size: var(--text-11);
+  line-height: 1.3;
+}
+
+.fld-panel-word {
+  color: var(--ink-2);
+}
+
+.fld-shuffle {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--ink-3);
+  transition:
+    color var(--dur-micro) var(--ease-out),
+    border-color var(--dur-micro) var(--ease-out);
+}
+
+.fld-shuffle svg {
+  transition: transform var(--dur-enter) var(--ease-out);
+}
+
+.fld-shuffle:hover {
+  border-color: var(--line-control);
+  color: var(--ink);
+}
+
+.fld-shuffle:hover svg {
+  transform: rotate(90deg);
+}
+
+.fld-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 6px;
+  padding: 0 18px 12px;
+  overflow: visible;
+}
+
+.fld-filters::-webkit-scrollbar {
+  display: none;
+}
+
+.fld-filter {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  height: 27px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--ink-2);
+  font-family: var(--font-ui);
+  font-size: var(--text-11);
+  white-space: nowrap;
+  transition:
+    background var(--dur-micro) var(--ease-out),
+    border-color var(--dur-micro) var(--ease-out),
+    color var(--dur-micro) var(--ease-out);
+}
+
+.fld-filter:hover {
+  border-color: var(--line-control);
+  color: var(--ink);
+}
+
+.fld-filter[aria-pressed='true'] {
+  border-color: transparent;
+  background: var(--ink);
+  color: var(--bg);
+}
+
+.fld-panel-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0 18px 18px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+.fld-panel-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+
+.fld-panel-scroll::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: var(--radius-pill);
+  background: var(--line-strong);
+  background-clip: content-box;
+}
+
+.fld-panel-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.fld-grid {
+  /* Measured masonry (Mosaic.tsx): flex lanes, each tile placed in the
+     shortest lane so the reading order runs across the rows. */
+  --mosaic-gap: 6px;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--mosaic-gap);
+}
+
+.fld-grid-col {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: var(--mosaic-gap);
+  min-width: 0;
+}
+
+.fld-tile {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-tile);
+  background: var(--surface-2);
+  cursor: pointer;
+  isolation: isolate;
+}
+
+.fld-grid--wide .fld-tile {
+  border-radius: 10px;
+}
+
+.fld-tile-fallback {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--ink-3);
+  font-family: var(--font-display);
+  font-size: 16px;
+  line-height: 1;
+}
+
+.fld-tile.is-fallback {
+  border: 1px solid var(--line);
+  background: linear-gradient(
+    155deg,
+    color-mix(in srgb, var(--ink) 7%, var(--surface-2)),
+    var(--surface-2)
+  );
+}
+
+.fld-tile.is-fallback .fld-tile-fallback {
+  font-size: 21px;
+  color: color-mix(in srgb, var(--ink) 42%, transparent);
+}
+
+.fld-tile.is-fallback[data-kind='font'] {
+  background: #efece4;
+}
+
+.fld-tile.is-fallback[data-kind='font'] .fld-tile-fallback {
+  color: #26242b;
+}
+
+/* The tile's aspect ratio sets its size; the image fills it. Loading images
+   fade in over the placeholder instead of popping. */
+.fld-tile img {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transform: scale(1.001);
+  transition:
+    opacity 260ms var(--ease-out),
+    transform 420ms var(--ease-out);
+}
+
+.fld-tile.is-loaded img {
+  opacity: 1;
+}
+
+.fld-tile:hover img,
+.fld-tile:focus-visible img {
+  transform: scale(1.035);
+}
+
+.fld-tile-label {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 2;
+  padding: 18px 8px 6px;
+  overflow: hidden;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.72), rgba(0, 0, 0, 0));
+  color: #fff;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  line-height: 1.25;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateY(4px);
+  transition:
+    opacity var(--dur-micro) var(--ease-out),
+    transform var(--dur-micro) var(--ease-out);
+}
+
+.fld-grid--wide .fld-tile-label {
+  padding: 28px 12px 10px;
+  font-size: 12px;
+}
+
+.fld-tile:hover .fld-tile-label,
+.fld-tile:focus-visible .fld-tile-label {
+  opacity: 1;
+  transform: none;
+}
+
+.fld-tile.is-selected {
+  outline: 2px solid var(--signal-hi);
+  outline-offset: 2px;
+}
+
+.fld-tile:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fld-tile img,
+  .fld-tile-label {
+    transition: none;
+  }
+
+  .fld-tile:hover img {
+    transform: none;
+  }
+}
+
+.fld-panel-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 56px 16px;
+  color: var(--ink-3);
+  font-size: var(--text-12);
+  text-align: center;
+}
+
+.fld-panel-empty button {
+  appearance: none;
+  padding: 6px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: var(--text-11);
+}
+
+.fld-panel-empty button:hover {
+  border-color: var(--signal);
+  color: var(--ink);
+}
+
+/* ---- right UI navbar ------------------------------------------------------ */
+
+.fld-nav {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 6px 18px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.fld-nav-search {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-chip);
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  transition:
+    border-color var(--dur-micro) var(--ease-out),
+    background var(--dur-micro) var(--ease-out);
+}
+
+.fld-nav-search:focus-within {
+  border-color: color-mix(in srgb, var(--signal) 60%, transparent);
+  background: var(--bg);
+}
+
+.fld-nav-search > svg {
+  flex: 0 0 auto;
+  color: var(--ink-3);
+}
+
+.fld-nav-search-input {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: var(--text-13);
+}
+
+.fld-nav-search-input:focus {
+  outline: none;
+}
+
+.fld-nav-search-input::placeholder {
+  color: var(--ink-3);
+}
+
+.fld-nav-search-clear {
+  appearance: none;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.fld-nav-search-clear:hover {
+  background: color-mix(in srgb, var(--ink) 16%, transparent);
+  color: var(--ink);
+}
+
+.fld-nav-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.fld-nav-tab {
+  appearance: none;
+  height: 27px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--ink-2);
+  font-family: var(--font-ui);
+  font-size: var(--text-11);
+  cursor: pointer;
+  transition:
+    border-color var(--dur-micro) var(--ease-out),
+    color var(--dur-micro) var(--ease-out),
+    background var(--dur-micro) var(--ease-out);
+}
+
+.fld-nav-tab:hover {
+  border-color: var(--line-control);
+  color: var(--ink);
+}
+
+.fld-nav-tab.is-active {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--bg);
+}
+
+/* ---- pages --------------------------------------------------------------- */
+
+/* Body of a takeover page. Pages that scroll put their own scroller inside. */
+.fld-panel-page {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  padding: 18px 24px 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.fld-page {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.fld-page-title {
+  margin: 0 0 14px;
+  font-family: var(--font-display);
+  font-size: var(--text-20);
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+}
+
+.fld-page-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding-bottom: 24px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+/* Library: filter row on the left, count in the middle, sort on the right. */
+.fld-page-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin-bottom: 14px;
+}
+
+.fld-page-bar .fld-filters {
+  padding: 0;
+}
+
+.fld-page-status {
+  padding: 0;
+  margin: -4px 0 12px;
+}
+
+.fld-page-count {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: var(--text-12);
+  font-variant-numeric: tabular-nums;
+}
+
+.fld-sort {
+  display: flex;
+  gap: 5px;
+}
+
+/* Clusters: one section per group, PebbloScope "community" style. */
+.fld-cluster {
+  padding: 14px 0 18px;
+  border-top: 1px solid var(--line);
+}
+
+.fld-cluster:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.fld-cluster-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.fld-cluster-name {
+  appearance: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: var(--text-16);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.fld-cluster-name:hover,
+.fld-cluster.is-lit .fld-cluster-name {
+  color: var(--signal);
+}
+
+.fld-cluster-rename {
+  min-width: 220px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-chip);
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: var(--text-16);
+  font-weight: 600;
+}
+
+.fld-cluster-count {
+  color: var(--ink-3);
+  font-size: var(--text-12);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Audit */
+.fld-audit-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 160px));
+  gap: 6px 24px;
+  margin: 0 0 18px;
+}
+
+.fld-audit-stats dt {
+  color: var(--ink-3);
+  font-size: var(--text-11);
+}
+
+.fld-audit-stats dd {
+  margin: 2px 0 0;
+  font-family: var(--font-display);
+  font-size: var(--text-20);
+  font-variant-numeric: tabular-nums;
+}
+
+.fld-audit-edges {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 0 24px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fld-audit-edge {
+  appearance: none;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 0;
+  border: 0;
+  border-bottom: 1px dashed var(--line);
+  background: none;
+  color: var(--ink-2);
+  font-family: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+.fld-audit-edge:hover {
+  border-bottom-color: var(--line-control);
+  color: var(--ink);
+}
+
+.fld-audit-edge-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-12);
+}
+
+.fld-audit-edge-strength {
+  flex: 0 0 auto;
+  color: var(--ink-3);
+  font-size: var(--text-11);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- takeover ------------------------------------------------------------ */
+
+/* The window and the map are the two moving parts of the takeover. The view
+   transition snapshots both, morphs their boxes, and cross-fades the rest. */
+.fld-panel {
+  view-transition-name: fld-panel;
+}
+
+.fld-main {
+  view-transition-name: fld-map;
+}
+
+::view-transition-group(fld-panel),
+::view-transition-group(fld-map) {
+  animation-duration: 480ms;
+  animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+
+::view-transition-old(fld-panel),
+::view-transition-new(fld-panel) {
+  /* Content changes inside the window: fade the old body out quickly and the
+     new one in over the move, instead of stretching one into the other. */
+  height: 100%;
+  object-fit: cover;
+  object-position: top left;
+}
+
+::view-transition-old(fld-panel) {
+  animation: fld-vt-out 160ms ease-out both;
+}
+
+::view-transition-new(fld-panel) {
+  animation: fld-vt-in 300ms 120ms ease-out both;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 200ms;
+}
+
+@keyframes fld-vt-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes fld-vt-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Expanded: the window takes the screen; the map becomes a live corner
+   preview that returns home when clicked. */
+.fv-app--field.is-expanded .fld-panel {
+  left: 20px;
+  width: auto;
+}
+
+.fv-app--field.is-expanded .fld-main {
+  inset: auto auto 20px 20px;
+  background: var(--bg);
+  z-index: 30;
+  width: 280px;
+  height: 180px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  box-shadow: var(--field-shadow);
+}
+
+.fv-app--field.is-expanded .fld-vignette {
+  display: none;
+}
+
+/* The page body keeps clear of the corner preview. */
+.fv-app--field.is-expanded .fld-page-scroll {
+  padding-bottom: 210px;
+}
+
+.fld-preview-return {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-out;
+}
+
+.fld-preview-return:hover {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+
+/* Expanded navbar: one row, Cosmos-style. Back on the left, the tabs in the
+   middle, search on the right. */
+.fld-panel.is-expanded .fld-nav {
+  flex-direction: row;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 24px 14px;
+}
+
+.fld-panel.is-expanded .fld-nav-tabs {
+  flex: 1 1 auto;
+  justify-content: center;
+}
+
+.fld-panel.is-expanded .fld-nav-search {
+  flex: 0 1 360px;
+  min-width: 200px;
+  width: auto;
+}
+
+/* A narrow takeover stacks the navbar: Back and tabs, then search. */
+@media (max-width: 1100px) {
+  .fld-panel.is-expanded .fld-nav {
+    flex-wrap: wrap;
+  }
+
+  .fld-panel.is-expanded .fld-nav-tabs {
+    justify-content: flex-start;
+  }
+
+  .fld-panel.is-expanded .fld-nav-search {
+    flex: 1 1 100%;
+  }
+}
+
+.fld-back {
+  appearance: none;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--ink-2);
+  font-family: var(--font-ui);
+  font-size: var(--text-12);
+  cursor: pointer;
+}
+
+.fld-back:hover {
+  border-color: var(--line-control);
+  color: var(--ink);
+}
+
+/* ---- field hud ----------------------------------------------------------- */
+
+.fld-hud {
+  position: absolute;
+  left: 20px;
+  bottom: 20px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink-3);
+  font-size: var(--text-11);
+}
+
+.fld-hud button {
+  appearance: none;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--surface) 68%, transparent);
+  color: var(--ink-2);
+  font-family: var(--font-ui);
+  font-size: var(--text-11);
+  backdrop-filter: blur(12px);
+  transition:
+    color var(--dur-micro) var(--ease-out),
+    border-color var(--dur-micro) var(--ease-out);
+}
+
+.fld-hud button:hover {
+  border-color: var(--line-control);
+  color: var(--ink);
+}
+
+.fld-hud-hint {
+  opacity: 0.8;
+}
+
+@media (max-width: 1180px) {
+  .fld-hud-hint {
+    display: none;
+  }
+}
+
+/* Narrow windows keep the library: it shrinks rather than disappearing, and
+   the scene centres the cloud in whatever space is left. */
+@media (max-width: 1080px) {
+  .fld-panel {
+    width: clamp(380px, 48vw, 560px);
+  }
+}
+
+@media (max-height: 720px) {
+  .fld-panel {
+    top: 12px;
+    right: 12px;
+    bottom: 12px;
+  }
+
+  .fld-hud {
+    bottom: 12px;
+    left: 12px;
+  }
+}

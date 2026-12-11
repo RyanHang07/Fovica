@@ -35,3 +35,6 @@ Thumbs.db
 
 # Local planning exports (session dumps, not source)
 docs/planning-visual-design-knowledge-graph.json
+
+# Graphify's local knowledge-graph output (regenerate with `graphify extract`)
+graphify-out/

@@ -1,0 +1,537 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
+import { FACET_DEFS } from './data/mock'
+import { useMapState } from './state/MapState'
+import { ReviewQueue } from './review/ReviewQueue'
+import { CaptureInbox } from './capture/CaptureInbox'
+import { Settings } from './settings/Settings'
+import { AssetDetail } from './asset/AssetDetail'
+import { FieldCanvas } from './field/FieldCanvas'
+import { Controller } from './field/Controller'
+import { FieldPanel } from './field/FieldPanel'
+import {
+  AuditPage,
+  ClustersPage,
+  LibraryPage,
+  isExpandedPage,
+  type LibrarySort,
+  type LibraryStatus,
+  type NavPage,
+} from './field/Pages'
+import { assetKind, countKinds, shuffleRank, type KindFilter } from './field/kind'
+import { buildSearchIndex, searchAssets } from './field/search'
+import type { IngestResponse } from './data/client'
+import { isTauri } from './lib/platform'
+import './field/field.css'
+
+function describeImport(result: IngestResponse): string {
+  const parts: string[] = []
+  if (result.assets.length) parts.push(`${result.assets.length} imported`)
+  if (result.duplicates.length) parts.push(`${result.duplicates.length} already here`)
+  if (result.failed.length) parts.push(`${result.failed.length} failed`)
+  return parts.join(' · ') || 'Nothing to import'
+}
+
+/** Pages where typing filters in place instead of returning to Search. */
+const SEARCHABLE_PAGES = new Set<NavPage>(['search', 'library', 'clusters'])
+
+function Shell() {
+  const {
+    allAssets,
+    layout,
+    edges,
+    regions,
+    query,
+    result,
+    selectedId,
+    hoveredId,
+    settings,
+    reviewItems,
+    captures,
+    runQuery,
+    clearQuery,
+    selectNode,
+    hoverNode,
+    renameRegion,
+    setSettings,
+    acceptReview,
+    rejectReview,
+    acceptAllAbove,
+    rejectAllBelow,
+    retryCapture,
+    importPaths,
+    captureUrl,
+  } = useMapState()
+
+  const [draft, setDraft] = useState(query)
+  const [toast, setToast] = useState<string | null>(null)
+  const [detailAssetId, setDetailAssetId] = useState<string | null>(null)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [kind, setKind] = useState<KindFilter>('all')
+  const [libraryStatus, setLibraryStatus] = useState<LibraryStatus>('all')
+  const [shuffleSeed, setShuffleSeed] = useState(0)
+  const [resetKey, setResetKey] = useState(0)
+  const [navPage, setNavPage] = useState<NavPage>('search')
+  const [librarySort, setLibrarySort] = useState<LibrarySort>('relevant')
+  const [panelInset, setPanelInset] = useState(0)
+  const panelSlotRef = useRef<HTMLDivElement>(null)
+  // Read by handlers that run outside React's render (Escape, search typing).
+  const navPageRef = useRef(navPage)
+  useLayoutEffect(() => {
+    navPageRef.current = navPage
+  }, [navPage])
+
+  const expanded = isExpandedPage(navPage)
+
+  useEffect(() => {
+    setDraft(query)
+  }, [query])
+
+  // Search is live: the field lights as the word settles. The local engine
+  // answers immediately, and the sidecar replaces it in the same slot.
+  useEffect(() => {
+    const text = draft.trim()
+    if (text === query.trim()) return
+    const timer = window.setTimeout(() => {
+      if (text) runQuery(text)
+      else clearQuery()
+    }, 320)
+    return () => window.clearTimeout(timer)
+  }, [draft, query, runQuery, clearQuery])
+
+  useEffect(() => {
+    if (!toast) return
+    const timer = window.setTimeout(() => setToast(null), 2800)
+    return () => window.clearTimeout(timer)
+  }, [toast])
+
+  // The scene centres the cloud in the space the window leaves free, so it
+  // needs the window's real width rather than a copy of the CSS clamp.
+  useEffect(() => {
+    const slot = panelSlotRef.current
+    if (!slot) return
+    const measure = () => {
+      const panel = slot.querySelector('.fld-panel')
+      if (!panel || getComputedStyle(panel).display === 'none') {
+        setPanelInset(0)
+        return
+      }
+      setPanelInset(Math.max(0, Math.round(window.innerWidth - panel.getBoundingClientRect().left)))
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    const panel = slot.querySelector('.fld-panel')
+    if (panel) observer.observe(panel)
+    window.addEventListener('resize', measure)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', measure)
+    }
+  }, [])
+
+  /**
+   * Change page. When the change crosses between the side window and a
+   * takeover page, the DOM swap runs inside a view transition so the browser
+   * morphs the window across the screen and the map into its corner. Content
+   * renders once in its final layout; nothing reflows per frame.
+   */
+  const goToPage = useCallback(
+    (page: NavPage) => {
+      const apply = () => {
+        setDetailAssetId(null)
+        setMenuOpen(false)
+        setNavPage(page)
+      }
+      const crosses = isExpandedPage(page) !== isExpandedPage(navPageRef.current)
+      const canAnimate =
+        crosses &&
+        !settings.reducedMotion &&
+        typeof document.startViewTransition === 'function' &&
+        !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      if (!canAnimate) {
+        apply()
+        return
+      }
+      document.startViewTransition(() => flushSync(apply))
+    },
+    [settings.reducedMotion],
+  )
+
+  // Escape steps back one level: the menu, an open reference, then a takeover page.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (menuOpen) {
+        setMenuOpen(false)
+        return
+      }
+      // An open reference handles its own Escape (it also cancels an edit).
+      if (detailAssetId) return
+      if (isExpandedPage(navPageRef.current)) goToPage('search')
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [menuOpen, detailAssetId, goToPage])
+
+  const pendingReview = reviewItems.filter((item) => item.state === 'pending').length
+  const inboxCount = captures.filter(
+    (item) => item.status === 'needs-review' || item.status === 'failed',
+  ).length
+  const detailAsset = allAssets.find((asset) => asset.id === detailAssetId) ?? null
+
+  const kindCounts = useMemo(() => countKinds(allAssets), [allAssets])
+
+  // Local search across names, summaries, regions and facet values: the query
+  // is the intersection of the per-word inverted index, so matches surface in
+  // the panel and the field at once.
+  const searchIndex = useMemo(() => buildSearchIndex(allAssets), [allAssets])
+  const matches = useMemo(() => {
+    const text = query.trim()
+    const found = text ? searchAssets(searchIndex, text) : allAssets
+    return found.filter((asset) => kind === 'all' || assetKind(asset) === kind)
+  }, [allAssets, searchIndex, kind, query])
+
+  // Side window: a stable shuffle so the mosaic doesn't read as a ranking.
+  const panelAssets = useMemo(
+    () =>
+      matches
+        .map((asset) => ({ asset, rank: shuffleRank(asset.id, shuffleSeed) }))
+        .sort((l, r) => l.rank - r.rank || (l.asset.id < r.asset.id ? -1 : 1))
+        .map((entry) => entry.asset),
+    [matches, shuffleSeed],
+  )
+
+  const statusCounts = useMemo(() => {
+    const counts: Record<LibraryStatus, number> = {
+      all: matches.length,
+      new: 0,
+      enriched: 0,
+      review: 0,
+      failed: 0,
+    }
+    for (const asset of matches) counts[asset.status ?? 'new'] += 1
+    return counts
+  }, [matches])
+
+  // Library page: the user picks the order and can narrow by import status.
+  const libraryAssets = useMemo(() => {
+    const filtered =
+      libraryStatus === 'all'
+        ? matches
+        : matches.filter((asset) => (asset.status ?? 'new') === libraryStatus)
+    if (librarySort === 'shuffled') {
+      const allowed = new Set(filtered)
+      return panelAssets.filter((asset) => allowed.has(asset))
+    }
+    if (librarySort === 'recent') return [...filtered].sort((l, r) => r.index - l.index)
+    return filtered
+  }, [libraryStatus, librarySort, matches, panelAssets])
+
+  const litIds = useMemo(() => {
+    const ids = result?.memberIds?.length
+      ? result.memberIds
+      : (result?.evidence.map((item) => item.assetId) ?? [])
+    return new Set(ids)
+  }, [result])
+
+  // Clicking a reference opens its detail in the window, on whatever page is
+  // showing, and selects it on the map.
+  const selectItem = useCallback(
+    (assetId: string | null) => {
+      selectNode(assetId)
+      setDetailAssetId(assetId)
+    },
+    [selectNode],
+  )
+
+  const handleSearch = useCallback(
+    (value: string) => {
+      setDraft(value)
+      setDetailAssetId(null)
+      if (!SEARCHABLE_PAGES.has(navPageRef.current)) goToPage('search')
+    },
+    [goToPage],
+  )
+
+  const clearSearch = useCallback(() => {
+    setDraft('')
+    setDetailAssetId(null)
+    clearQuery()
+  }, [clearQuery])
+
+  const browseFiles = async () => {
+    try {
+      const { open } = await import('@tauri-apps/plugin-dialog')
+      const selected = await open({
+        multiple: true,
+        filters: [
+          { name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'tiff', 'bmp'] },
+          { name: 'Fonts', extensions: ['ttf', 'otf', 'woff', 'woff2'] },
+          { name: 'PDFs', extensions: ['pdf'] },
+        ],
+      })
+      if (!selected) return
+      const paths = Array.isArray(selected) ? selected : [selected]
+      const result = await importPaths(paths)
+      setToast(describeImport(result))
+    } catch (e) {
+      setToast(`Import failed: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+
+  // Desktop drop and clipboard. Tauri hands us real paths; the browser build
+  // still supports the same paste flow for paths and URLs.
+  useEffect(() => {
+    let unlisten: (() => void) | undefined
+    let disposed = false
+
+    const setup = async () => {
+      if (!isTauri()) return
+      try {
+        const { getCurrentWebview } = await import('@tauri-apps/api/webview')
+        const stop = await getCurrentWebview().onDragDropEvent((event) => {
+          if (event.payload.type !== 'drop') return
+          const paths = event.payload.paths ?? []
+          if (!paths.length) return
+          void importPaths(paths).then((result) => setToast(describeImport(result)))
+        })
+        if (disposed) stop()
+        else unlisten = stop
+      } catch {
+        // No drag-drop bridge outside the desktop shell.
+      }
+    }
+    void setup()
+
+    const onPaste = (event: ClipboardEvent) => {
+      const target = event.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+      ) {
+        return
+      }
+      const files = Array.from(event.clipboardData?.files ?? [])
+      const paths = files
+        .map((file) => (file as File & { path?: string }).path)
+        .filter((path): path is string => Boolean(path))
+      if (paths.length) {
+        event.preventDefault()
+        void importPaths(paths).then((result) => setToast(describeImport(result)))
+        return
+      }
+      const text = event.clipboardData?.getData('text/plain')?.trim() ?? ''
+      if (!text) return
+      if (/^https?:\/\//i.test(text)) {
+        event.preventDefault()
+        void captureUrl(text)
+        return
+      }
+      const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+      if (
+        lines.length &&
+        lines.every((line) =>
+          /\.(png|jpe?g|webp|gif|tiff?|bmp|pdf|ttf|otf|woff2?)$/i.test(line),
+        )
+      ) {
+        event.preventDefault()
+        void importPaths(lines).then((result) => setToast(describeImport(result)))
+      }
+    }
+
+    window.addEventListener('paste', onPaste)
+    return () => {
+      disposed = true
+      unlisten?.()
+      window.removeEventListener('paste', onPaste)
+    }
+  }, [importPaths, captureUrl])
+
+  const exportBackup = () => {
+    const payload = {
+      app: 'Fovica',
+      exportedAt: new Date().toISOString(),
+      settings,
+      counts: {
+        references: allAssets.length,
+        review: reviewItems.length,
+        captures: captures.length,
+      },
+    }
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = 'fovica-backup.json'
+    anchor.click()
+    URL.revokeObjectURL(url)
+    setToast('Backup exported')
+  }
+
+  const tiles = { selectedId, onSelect: selectItem, onHover: hoverNode }
+
+  const page =
+    navPage === 'library' ? (
+      <LibraryPage
+        assets={libraryAssets}
+        total={allAssets.length}
+        kind={kind}
+        counts={kindCounts}
+        onKind={setKind}
+        status={libraryStatus}
+        statusCounts={statusCounts}
+        onStatus={setLibraryStatus}
+        sort={librarySort}
+        onSort={setLibrarySort}
+        searchText={query}
+        onClearSearch={clearSearch}
+        {...tiles}
+      />
+    ) : navPage === 'clusters' ? (
+      <ClustersPage
+        regions={regions}
+        assets={matches}
+        litRegion={result?.winnerRegion ?? null}
+        onAsk={(name) => setDraft(name)}
+        onRename={renameRegion}
+        {...tiles}
+      />
+    ) : navPage === 'upload' ? (
+      <CaptureInbox
+        captures={captures}
+        onRetry={retryCapture}
+        onCaptureUrl={(url) => {
+          void captureUrl(url)
+          setToast('Capturing URL')
+        }}
+        onBrowse={browseFiles}
+      />
+    ) : navPage === 'approve' ? (
+      <ReviewQueue
+        items={reviewItems}
+        onAccept={acceptReview}
+        onReject={rejectReview}
+        onAcceptAllAbove={acceptAllAbove}
+        onRejectAllBelow={rejectAllBelow}
+        onOpen={(assetId) => setDetailAssetId(assetId)}
+      />
+    ) : navPage === 'audit' ? (
+      <AuditPage assets={allAssets} edges={edges} onSelect={selectItem} />
+    ) : navPage === 'settings' ? (
+      <Settings settings={settings} facets={FACET_DEFS} onChange={setSettings} onExport={exportBackup} />
+    ) : null
+
+  return (
+    <div className={`fv-app fv-app--field${expanded ? ' is-expanded' : ''}`}>
+      <a className="fv-skip-link" href="#fovica-main">
+        Skip to the field
+      </a>
+
+      <main className="fld-main" id="fovica-main">
+        <FieldCanvas
+          assets={allAssets}
+          layout={layout}
+          edges={edges}
+          litIds={litIds}
+          selectedId={selectedId}
+          hoveredId={hoveredId}
+          reducedMotion={settings.reducedMotion}
+          darkMode={settings.darkMode}
+          onSelect={selectItem}
+          onHover={hoverNode}
+          resetKey={resetKey}
+          compact={expanded}
+          insetRight={panelInset}
+        />
+        <div className="fld-vignette" aria-hidden="true" />
+        {expanded ? (
+          <button
+            type="button"
+            className="fld-preview-return"
+            aria-label="Back to the map"
+            title="Back to the map"
+            onClick={() => goToPage('search')}
+          />
+        ) : null}
+      </main>
+
+      <div ref={panelSlotRef} className="fld-panel-slot">
+        <FieldPanel
+          header={
+            <Controller
+              total={allAssets.length}
+              groups={regions.length}
+              result={result}
+              menuOpen={menuOpen}
+              onMenuOpen={setMenuOpen}
+              navPage={navPage}
+              onNavPage={goToPage}
+              inboxCount={inboxCount}
+              reviewCount={pendingReview}
+              onImport={browseFiles}
+              darkMode={settings.darkMode}
+              onTheme={() => setSettings({ darkMode: !settings.darkMode })}
+            />
+          }
+          navPage={navPage}
+          onNavPage={goToPage}
+          expanded={expanded}
+          onBack={() => goToPage('search')}
+          searchValue={draft}
+          onSearch={handleSearch}
+          onClearSearch={clearSearch}
+          detail={
+            detailAsset ? (
+              <AssetDetail
+                asset={detailAsset}
+                onClose={() => setDetailAssetId(null)}
+                onFindSimilar={async () => {
+                  setDetailAssetId(null)
+                  selectNode(detailAsset.id)
+                  try {
+                    const { fetchSimilar } = await import('./data/client')
+                    const similar = await fetchSimilar(detailAsset.label, 20)
+                    setToast(`Found ${similar.items.length} visually similar references`)
+                  } catch {
+                    setToast(`${detailAsset.label} selected. Its nearest edges explain the likeness.`)
+                  }
+                }}
+                onReanalyze={() => setToast('Queued for the next agent batch')}
+                onAcceptConcept={() => setToast('Concept accepted')}
+                onRejectConcept={() => setToast('Concept rejected. It will not return.')}
+              />
+            ) : null
+          }
+          page={page}
+          assets={panelAssets}
+          total={allAssets.length}
+          kind={kind}
+          counts={kindCounts}
+          onKind={setKind}
+          onShuffle={() => setShuffleSeed((value) => value + 1)}
+          searchText={query}
+          {...tiles}
+        />
+      </div>
+
+      {!expanded ? (
+        <div className="fld-hud">
+          <button type="button" onClick={() => setResetKey((value) => value + 1)}>
+            Fit
+          </button>
+          <span className="fld-hud-hint">Drag to orbit · Scroll to zoom · Click a node · Double-click to focus</span>
+        </div>
+      ) : null}
+
+      {toast ? (
+        <div className="fv-toast" role="status" aria-live="polite">
+          {toast}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+export default function App() {
+  return <Shell />
+}

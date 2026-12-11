@@ -1,0 +1,60 @@
+"""Fovica sidecar entry point."""
+import argparse
+import json
+import threading
+import time
+
+import uvicorn
+
+from .config import load_config
+from .api.app import create_app
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="fovica-sidecar")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=0)
+    parser.add_argument("--token", default="")
+    parser.add_argument("--db", required=True)
+    parser.add_argument("--library", required=True)
+    parser.add_argument("--corpus", default="", help="Path to corpus directory for seeding")
+    parser.add_argument("--dev", action="store_true")
+    args = parser.parse_args()
+
+    cfg = load_config(args)
+    app = create_app(cfg)
+
+    # When port 0, pick a free loopback port before uvicorn binds it.
+    if args.port == 0:
+        import socket
+
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        args.port = port
+
+    server = uvicorn.Server(
+        uvicorn.Config(app, host=args.host, port=args.port, log_level="info")
+    )
+    thread = threading.Thread(target=server.run, name="fovica-uvicorn", daemon=True)
+    thread.start()
+
+    # Print the handoff only once the socket accepts requests, so the webview
+    # never races the first fetch against server startup.
+    while not server.started and thread.is_alive():
+        time.sleep(0.02)
+    if not thread.is_alive() and not server.started:
+        raise SystemExit("sidecar failed to start")
+
+    print(json.dumps({"status": "ready", "host": args.host, "port": args.port}), flush=True)
+
+    try:
+        while thread.is_alive():
+            thread.join(0.5)
+    except KeyboardInterrupt:
+        server.should_exit = True
+        thread.join()
+
+
+if __name__ == "__main__":
+    main()

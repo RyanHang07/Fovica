@@ -1,0 +1,129 @@
+/* Fovica design tokens.
+   One world: near-black, warm white, and a single bluish purple. Purple means
+   exactly one thing: this reference, edge, or group is the answer, is selected,
+   or is related. Everything else is greyscale. See DESIGN.md. */
+
+:root {
+  color-scheme: light;
+
+  --bg: #f3f2f0;
+  --surface: #ffffff;
+  --surface-2: #e9e7e3;
+  --ink: #101014;
+  --ink-2: #4b4a52;
+  --ink-3: #77757f;
+  --line: rgba(0, 0, 0, 0.1);
+  --line-strong: rgba(0, 0, 0, 0.18);
+  --line-control: rgba(0, 0, 0, 0.22);
+
+  --signal: #5b3df5;
+  --signal-hi: #7c5cff;
+  --signal-soft: rgba(91, 61, 245, 0.1);
+  --signal-glow: rgba(124, 92, 255, 0.32);
+  --accent: var(--signal);
+  --accent-2: var(--signal);
+  --accent-soft: var(--signal-soft);
+  --accent-2-soft: var(--signal-soft);
+  --focus: var(--signal);
+
+  --scrim: rgba(16, 16, 20, 0.32);
+  --shadow-card: none;
+  --shadow-elevated: 0 18px 44px rgba(16, 16, 20, 0.16);
+  --field-shadow: 0 24px 72px rgba(16, 16, 20, 0.16);
+
+  /* Facets are words, not colours. Kept defined so legacy surfaces resolve. */
+  --facet-format: var(--ink-3);
+  --facet-composition: var(--ink-3);
+  --facet-type_class: var(--ink-3);
+  --facet-type_style: var(--ink-3);
+  --facet-hue: var(--ink-3);
+  --facet-color_treatment: var(--ink-3);
+  --facet-image_kind: var(--ink-3);
+  --facet-technique: var(--ink-3);
+  --facet-style: var(--ink-3);
+
+  /* One colour means relation: edges, lit references, query hulls. */
+  --edge-likeness: var(--signal);
+  --edge-active: var(--signal-hi);
+
+  --font-display: 'Sora', 'Segoe UI', system-ui, sans-serif;
+  --font-ui: 'Noto Sans', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'Sora', 'Noto Sans', system-ui, sans-serif;
+
+  --text-11: 0.6875rem;
+  --text-12: 0.75rem;
+  --text-13: 0.8125rem;
+  --text-14: 0.875rem;
+  --text-16: 1rem;
+  --text-20: 1.25rem;
+  --text-28: 1.75rem;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  --radius-tile: 2px;
+  --radius-card: 2px;
+  --radius-chip: 2px;
+  --radius-pill: 9999px;
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --dur-micro: 150ms;
+  --dur-enter: 300ms;
+  --dur-exit: 200ms;
+
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg: #070708;
+  --surface: #0c0c0e;
+  --surface-2: #141417;
+  --ink: #f2f1f4;
+  --ink-2: #a6a4ae;
+  --ink-3: #6e6c78;
+  --line: rgba(255, 255, 255, 0.1);
+  --line-strong: rgba(255, 255, 255, 0.18);
+  --line-control: rgba(255, 255, 255, 0.24);
+
+  --signal: #7c5cff;
+  --signal-hi: #a78bfa;
+  --signal-soft: rgba(124, 92, 255, 0.14);
+  --signal-glow: rgba(167, 139, 250, 0.4);
+
+  --scrim: rgba(0, 0, 0, 0.62);
+  --shadow-elevated: 0 24px 60px rgba(0, 0, 0, 0.56);
+  --field-shadow: 0 28px 90px rgba(0, 0, 0, 0.58);
+}
+
+:root[data-contrast='high'] {
+  --ink-2: #2f2e35;
+  --ink-3: #4b4a52;
+  --line: rgba(0, 0, 0, 0.22);
+  --line-strong: rgba(0, 0, 0, 0.36);
+}
+
+:root[data-theme='dark'][data-contrast='high'] {
+  --ink-2: #d4d2da;
+  --ink-3: #a6a4ae;
+  --line: rgba(255, 255, 255, 0.24);
+  --line-strong: rgba(255, 255, 255, 0.4);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}

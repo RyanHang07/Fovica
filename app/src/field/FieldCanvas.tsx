@@ -1,0 +1,113 @@
+import { useEffect, useRef, useState } from 'react'
+import type { Asset, Edge, LayoutRow } from '../types'
+import { FieldScene } from './scene'
+
+export interface FieldCanvasProps {
+  assets: Asset[]
+  layout: LayoutRow[]
+  edges: Edge[]
+  litIds: Set<string>
+  selectedId: string | null
+  hoveredId: string | null
+  reducedMotion: boolean
+  darkMode: boolean
+  onSelect: (assetId: string | null) => void
+  onHover: (assetId: string | null) => void
+  /** Bump to fly back to the fitted view. */
+  resetKey: number
+  /** Corner preview while a page has taken over the screen. */
+  compact: boolean
+  /** Width of the library window on the right, so the cloud centres beside it. */
+  insetRight: number
+}
+
+export function FieldCanvas({
+  assets,
+  layout,
+  edges,
+  litIds,
+  selectedId,
+  hoveredId,
+  reducedMotion,
+  darkMode,
+  onSelect,
+  onHover,
+  resetKey,
+  compact,
+  insetRight,
+}: FieldCanvasProps) {
+  const hostRef = useRef<HTMLDivElement>(null)
+  const sceneRef = useRef<FieldScene | null>(null)
+  const [ready, setReady] = useState(false)
+  const selectRef = useRef(onSelect)
+  const hoverRef = useRef(onHover)
+  selectRef.current = onSelect
+  hoverRef.current = onHover
+
+  useEffect(() => {
+    const host = hostRef.current
+    if (!host) return
+    let cancelled = false
+    const scene = new FieldScene(
+      host,
+      { reducedMotion: false, darkMode: true },
+      {
+        onSelect: (id) => selectRef.current(id),
+        onHover: (id) => hoverRef.current(id),
+      },
+    )
+    sceneRef.current = scene
+    if (import.meta.env.DEV) {
+      ;(window as unknown as { __fieldScene?: FieldScene }).__fieldScene = scene
+    }
+    void scene.init().then(() => {
+      if (cancelled) return
+      setReady(true)
+    })
+    return () => {
+      cancelled = true
+      sceneRef.current = null
+      if (import.meta.env.DEV) {
+        delete (window as unknown as { __fieldScene?: FieldScene }).__fieldScene
+      }
+      scene.destroy()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!ready) return
+    sceneRef.current?.setData({ assets, layout, edges })
+  }, [ready, assets, layout, edges])
+
+  useEffect(() => {
+    if (!ready) return
+    sceneRef.current?.setHighlight(litIds, selectedId, hoveredId)
+  }, [ready, litIds, selectedId, hoveredId])
+
+  useEffect(() => {
+    if (!ready) return
+    sceneRef.current?.setTheme(darkMode)
+  }, [ready, darkMode])
+
+  useEffect(() => {
+    if (!ready) return
+    sceneRef.current?.setReducedMotion(reducedMotion)
+  }, [ready, reducedMotion])
+
+  useEffect(() => {
+    if (!ready) return
+    const scene = sceneRef.current
+    if (!scene) return
+    scene.setCompact(compact)
+    scene.setInsets(
+      compact ? { right: 0, top: 8, bottom: 8 } : { right: insetRight, top: 118, bottom: 48 },
+    )
+  }, [ready, compact, insetRight])
+
+  useEffect(() => {
+    if (!ready || resetKey === 0) return
+    sceneRef.current?.fit(true)
+  }, [ready, resetKey])
+
+  return <div ref={hostRef} className="fld-canvas-host" aria-hidden="true" />
+}

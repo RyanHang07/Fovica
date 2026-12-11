@@ -1,0 +1,293 @@
+import { useState } from 'react'
+import type { Asset, Edge } from '../types'
+import { KIND_FILTERS, type KindFilter } from './kind'
+import { Mosaic } from './Mosaic'
+
+export type NavPage =
+  | 'search'
+  | 'library'
+  | 'clusters'
+  | 'upload'
+  | 'approve'
+  | 'audit'
+  | 'settings'
+
+/** Navbar tabs. Settings is reached from the header menu, not a tab. */
+export const NAV_TABS: Array<{ id: NavPage; label: string }> = [
+  { id: 'search', label: 'Search' },
+  { id: 'library', label: 'Library' },
+  { id: 'clusters', label: 'Clusters' },
+  { id: 'upload', label: 'Upload' },
+  { id: 'approve', label: 'Approve' },
+  { id: 'audit', label: 'Audit' },
+]
+
+/** Search stays a side window beside the map; every other page takes over the
+ *  screen and the map shrinks to a live corner preview. */
+export function isExpandedPage(page: NavPage): boolean {
+  return page !== 'search'
+}
+
+export const PAGE_TITLE: Record<NavPage, string> = {
+  search: 'References',
+  library: 'Library',
+  clusters: 'Clusters',
+  upload: 'Upload',
+  approve: 'Approve',
+  audit: 'Audit',
+  settings: 'Settings',
+}
+
+export type LibrarySort = 'relevant' | 'shuffled' | 'recent'
+
+export type LibraryStatus = 'all' | 'new' | 'enriched' | 'review' | 'failed'
+
+const SORTS: Array<{ id: LibrarySort; label: string }> = [
+  { id: 'relevant', label: 'Relevant' },
+  { id: 'shuffled', label: 'Shuffled' },
+  { id: 'recent', label: 'Recent' },
+]
+
+const STATUS_FILTERS: Array<{ id: LibraryStatus; label: string }> = [
+  { id: 'all', label: 'All status' },
+  { id: 'new', label: 'New' },
+  { id: 'enriched', label: 'Enriched' },
+  { id: 'review', label: 'Review' },
+  { id: 'failed', label: 'Failed' },
+]
+
+interface TileHandlers {
+  selectedId: string | null
+  onSelect: (assetId: string) => void
+  onHover: (assetId: string | null) => void
+}
+
+/** Library: the whole collection as a wide masonry, Cosmos-style. */
+export function LibraryPage({
+  assets,
+  total,
+  kind,
+  counts,
+  onKind,
+  status,
+  statusCounts,
+  onStatus,
+  sort,
+  onSort,
+  searchText,
+  onClearSearch,
+  ...tiles
+}: TileHandlers & {
+  assets: Asset[]
+  total: number
+  kind: KindFilter
+  counts: Record<KindFilter, number>
+  onKind: (kind: KindFilter) => void
+  status: LibraryStatus
+  statusCounts: Record<LibraryStatus, number>
+  onStatus: (status: LibraryStatus) => void
+  sort: LibrarySort
+  onSort: (sort: LibrarySort) => void
+  searchText: string
+  onClearSearch: () => void
+}) {
+  return (
+    <section className="fld-page fld-page--library" aria-label="Library">
+      <div className="fld-page-bar">
+        <div className="fld-filters" role="group" aria-label="Filter references by type">
+          {KIND_FILTERS.map((filter) => (
+            <button
+              key={filter.id}
+              type="button"
+              className="fld-filter"
+              aria-pressed={kind === filter.id}
+              onClick={() => onKind(filter.id)}
+              title={`${counts[filter.id]} ${filter.label.toLowerCase()}`}
+            >
+              {filter.label}
+            </button>
+          ))}
+        </div>
+        <p className="fld-page-count">
+          {searchText ? (
+            <>
+              <span className="fld-panel-word">{searchText}</span> ·{' '}
+            </>
+          ) : null}
+          {assets.length} of {total}
+        </p>
+        <div className="fld-sort" role="group" aria-label="Sort references">
+          {SORTS.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              className="fld-filter"
+              aria-pressed={sort === option.id}
+              onClick={() => onSort(option.id)}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="fld-filters fld-page-status" role="group" aria-label="Filter references by status">
+        {STATUS_FILTERS.map((filter) => (
+          <button
+            key={filter.id}
+            type="button"
+            className="fld-filter"
+            aria-pressed={status === filter.id}
+            onClick={() => onStatus(filter.id)}
+            title={`${statusCounts[filter.id]} ${filter.label.toLowerCase()}`}
+          >
+            {filter.label}
+          </button>
+        ))}
+      </div>
+      <div className="fld-page-scroll">
+        {assets.length ? (
+          <Mosaic assets={assets} density="wide" {...tiles} />
+        ) : (
+          <div className="fld-panel-empty">
+            <p>Nothing in this type matches that word.</p>
+            <button type="button" onClick={onClearSearch}>
+              Clear search
+            </button>
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}
+
+/** Clusters: one section per group, PebbloScope "community" style. Clicking a
+ *  name lights that cluster on the map; double-clicking renames it. */
+export function ClustersPage({
+  regions,
+  assets,
+  litRegion,
+  onAsk,
+  onRename,
+  ...tiles
+}: TileHandlers & {
+  regions: Array<{ id: string; name: string; count: number }>
+  assets: Asset[]
+  litRegion: string | null
+  onAsk: (name: string) => void
+  onRename: (id: string, name: string) => void
+}) {
+  const [editing, setEditing] = useState<string | null>(null)
+  return (
+    <section className="fld-page fld-page--clusters" aria-label="Clusters">
+      <div className="fld-page-scroll">
+        {regions.map((region) => {
+          const members = assets.filter((asset) => asset.region === region.id)
+          return (
+            <section
+              key={region.id}
+              className={`fld-cluster${litRegion === region.id ? ' is-lit' : ''}`}
+              aria-label={region.name}
+            >
+              <header className="fld-cluster-head">
+                {editing === region.id ? (
+                  <input
+                    className="fld-cluster-rename"
+                    defaultValue={region.name}
+                    aria-label={`Rename ${region.name}`}
+                    autoFocus
+                    onBlur={(event) => {
+                      onRename(region.id, event.currentTarget.value)
+                      setEditing(null)
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') event.currentTarget.blur()
+                      if (event.key === 'Escape') {
+                        event.stopPropagation()
+                        setEditing(null)
+                      }
+                    }}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    className="fld-cluster-name"
+                    onClick={() => onAsk(region.name)}
+                    onDoubleClick={() => setEditing(region.id)}
+                    title="Show on the map · double-click to rename"
+                  >
+                    {region.name}
+                  </button>
+                )}
+                <span className="fld-cluster-count">{region.count}</span>
+              </header>
+              <Mosaic assets={members} density="strip" {...tiles} />
+            </section>
+          )
+        })}
+      </div>
+    </section>
+  )
+}
+
+/** Audit: how healthy the field is. Clicking a weak link selects its source so
+ *  the map shows where it sits. */
+export function AuditPage({
+  assets,
+  edges,
+  onSelect,
+}: {
+  assets: Asset[]
+  edges: Edge[]
+  onSelect: (assetId: string) => void
+}) {
+  const weakAll = edges.filter((edge) => edge.a < 0.5)
+  const weak = weakAll.slice(0, 40)
+  const byId = new Map(assets.map((asset) => [asset.id, asset]))
+  return (
+    <section className="fld-page fld-page--audit" aria-label="Library audit">
+      <div className="fld-page-scroll">
+        <dl className="fld-audit-stats">
+          <div>
+            <dt>Assets</dt>
+            <dd>{assets.length}</dd>
+          </div>
+          <div>
+            <dt>Edges</dt>
+            <dd>{edges.length}</dd>
+          </div>
+          <div>
+            <dt>Weak links</dt>
+            <dd>{weakAll.length}</dd>
+          </div>
+          <div>
+            <dt>Sourced</dt>
+            <dd>{assets.filter((asset) => asset.sources.length > 0).length}</dd>
+          </div>
+        </dl>
+        {weak.length ? (
+          <ul className="fld-audit-edges">
+            {weak.map((edge) => {
+              const source = byId.get(edge.source)?.label ?? edge.source
+              const target = byId.get(edge.target)?.label ?? edge.target
+              return (
+                <li key={edge.id}>
+                  <button
+                    type="button"
+                    className="fld-audit-edge"
+                    onClick={() => onSelect(edge.source)}
+                    title={`${source} ↔ ${target}`}
+                  >
+                    <span className="fld-audit-edge-label">
+                      {source} → {target}
+                    </span>
+                    <span className="fld-audit-edge-strength">{edge.a.toFixed(2)}</span>
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        ) : null}
+      </div>
+    </section>
+  )
+}

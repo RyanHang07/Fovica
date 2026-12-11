@@ -1,0 +1,355 @@
+# Fovica — current state and next slices
+
+Updated 2026-12-09. This file records what the working tree actually does, then
+breaks the remaining work into slices. It supersedes older status claims where
+they disagree.
+
+The repository is still Phase 0. The map and its window are built and tested
+against a synthetic fixture. The real library spine, deterministic fact store,
+enrichment loop, answer card, review persistence and eval harness are not.
+
+---
+
+## 1. Verified in this pass
+
+| Check | Result |
+|---|---|
+| `npx tsc -b` | Pass |
+| `npm run build` | Pass (Vite chunk-size / ineffective-dynamic-import warnings only) |
+| Playwright `field.spec.ts` + `viewports.spec.ts` | **53 of 53 pass** in 2.4 min |
+| `graphify update . --no-cluster` | Pass; 2,871 nodes / 5,610 edges, AST-only |
+| `python -m compileall sidecar/fovica` | Pass |
+| Sidecar unit tests (`python -m pytest tests -q`) | **12 pass** (facts, palette, private URL, restart, API, plus the five library tests) |
+| `fovica.backfill --facts` on the real DB | 120 assets / 4,082 facts; 40/40 font families, weights and widths match the manifest; palette + dHash on 80 rasters |
+
+The suite passes against the synthetic fixture: it runs at `localhost:5173`
+with no sidecar on `127.0.0.1:8765`. Starting the sidecar switches the app to
+the real corpus, whose seeded sources are all `local/corpus`; the fixture-tuned
+`didone` count and grade therefore differ. Run the e2e suite Vite-only.
+
+`graphify` was refreshed with `--no-cluster`, which re-extracts code through the
+local AST and does not call an LLM or analyse documents. Two scratch files,
+`sidecar/reorder.py` and `sidecar/reorder2.py`, fail AST extraction and should
+be removed or ignored.
+
+---
+
+## 2. What is built
+
+### Shell and surface
+
+- One screen: full-bleed PixiJS field on the left, one library window on the
+  right. No second panel, no floating left controller.
+- Search is the side-window page. Library, Clusters, Upload, Approve, Audit and
+  Settings take over the screen; the map shrinks to a 280×180 live corner
+  preview and returns home on click or Escape.
+- Page changes run inside `document.startViewTransition` and respect reduced
+  motion.
+- Persistent search sits under the navbar on every page. Typing from another
+  page returns to Search.
+- Detail opens inside the same window on any page.
+- Navbar: Search, Library, Clusters, Upload, Approve, Audit. Settings is in the
+  header menu.
+
+### Field
+
+- Pixi 3D field; world positions come from sidecar `layout_rows` (`x`, `y`, `z`
+  in `[-1, 1]`). `scene.ts` maps layout `z` to 260 world units.
+- Sidecar distributes group centres through a spherical volume and fills 3D
+  lobes; the renderer packs node pairs across x/y/z with `MIN_GAP = 40`.
+- Perspective camera, orbit, wheel zoom, click select, double-click focus, Fit.
+- Crisp dot texture; only the selected node glows. Decorative dust was removed.
+- Edge web capped at the strongest 480 links; local links are stronger than
+  cross-group links.
+- Lit subgraph comes from `ClusterResult.memberIds`.
+
+### Window and pages
+
+- Reference mosaic with kind filters, stable shuffle, Library sort options and
+  detail-in-window.
+- Clusters page: one strip per group, click to light the group on the map,
+  double-click to rename. Names persist in local storage.
+- Audit page: asset/edge/weak-link/source counts and a weak-edge list.
+- Approve page: review queue with keyboard-first accept/reject and batch actions.
+- Upload page: drag/drop, URL field and file picker shell.
+- Settings page: local-only framing, provider/budget/depth/taxonomy/backup
+  sections. Settings persist in local storage.
+- Desktop-only: no accounts, sync, sharing or mobile layout.
+
+### Sidecar
+
+FastAPI on `127.0.0.1`, SQLite with WAL. Endpoints:
+
+- `/api/v1/health`
+- `/api/v1/assets`, `/assets/{id}`, `/similar`, `/thumbnails/{id}`
+- `/api/v1/layout`, `/layout/recompute`
+- `/api/v1/query`
+- `/api/v1/edges`, `/edges/{a}/{b}/explain` (explain returns empty data)
+- `/api/v1/ingest/images`, `/fonts`, `/pdfs`, `/urls`
+
+Ingest pipelines:
+
+- Images: SHA-256, copy into `library/originals/aa/…`, 512 px WebP preview,
+  dimensions, quantised dominant colour, LAB k-means palette, 64-bit dHash,
+  CLIP embedding.
+- Fonts: `fontTools` family/subfamily/weight/width/axes/glyphs/licence plus a
+  Pillow specimen preview.
+- PDFs: `pypdfium2` render at 150 DPI, first 50 pages, text extraction, page
+  facts and the rendered page's palette/dHash.
+- URLs: scheme and private-IP checks, Playwright bundled Chromium capture at
+  1440×900 (viewport + page clipped to three screens), title/meta/h1 styles,
+  palette and dHash. A private host or capture failure rejects the import.
+
+Cluster engine is ported to Python (`sidecar/fovica/cluster/engine.py`) and
+mirrored by `app/src/lib/query.ts`. Both implement the five grades
+(`strong`, `emerging`, `thin`, `thin-conjunction`, `nothing`) and the
+never-empty chain. A local engine answers immediately, then the sidecar
+replaces it when available.
+
+### Corpus and vocabulary
+
+- 120 manifest rows: 40 images, 40 font specimens, 20 PDF pages, 20 URL
+  captures. Open licences only.
+- Closed facet dictionary v2: 9 facets / 84 values with aliases, rules and
+  query expansions.
+- Groups and facets are derived from curated manifest `demo_tags` and
+  deterministic `facts` (`sidecar/fovica/taxonomy.py`), not from an enrichment
+  agent.
+
+---
+
+## 3. Slice status against S0–S9
+
+| Slice | Status | What exists | What is missing / acceptance gap |
+|---|---|---|---|
+| **S0** Corpus + dictionary | **Partial** | 120 rows, source metadata, dictionary v2, verify script | No hand-labelled 20-asset gold set; the 12 eval queries are not verified by hand |
+| **S1** Library spine | **Partial** | Tauri 2 shell, React, FastAPI, SQLite/WAL, file picker, ingest endpoints; Tauri spawns/stops the Python sidecar on a per-launch loopback port with a fixed `dev` token and app-data DB/library; SHA-256 document dedupe, picker + drag-drop + clipboard import, URL field, persisted status badge and Library status filter | Sidecar is not yet bundled/frozen; assets are still keyed per page, not by `assets.sha256` unique (dedupe lives in `documents`) |
+| **S2** Deterministic facts | **Done** | `fact` table (one row per measurement, multi-value ordinals); image LAB k-means palette (k=5), 64-bit dHash and dominant colour; fontTools family/weight/width/licence; per-page PDF facts; Playwright 1440×900 viewport + 3-screen capture with private-host blocking; facts returned by `/assets` and shown in AssetDetail; `python -m fovica.backfill --facts` fills seeded rows | Facts are local; the MCP enrichment loop does not read them yet (N5) |
+| **S3** MCP enrichment | **Missing** | `schema/enrichment.schema.json` and `docs/agent-spec.md` only | No stdio shim, tools, jobs, batches, leases, gates, hypothesis promotion, repair or provenance; facets are curated tags |
+| **S4** Cluster engine | **Partial** | Python engine + TS fallback; five grades; never-empty chain; evidence, runner-up, near-misses and facet chips in the result type | No 12-query acceptance run; local engine uses `MOCK_REGIONS`; no parity test between the Python and TS engines |
+| **S5** Map surface | **Partial** | 3D layout, camera, depth sort, packing, edge cap, selected-only glow, click/hover, fit | No semantic-zoom tiers or per-tier edge budgets (120/24/6); no edge explain/tooltip; hit test is linear screen-space, not the planned world grid; exact home-restore and query-lens tween are not verified |
+| **S6** Cluster card + inspector | **Partial** | Asset inspector in the window; lit map group; status line names winner and grade | The card is not rendered: no evidence list, runner-up footer, near-misses, facet chips, source-count drilldown or confidence sentence; Clusters page is only group strips |
+| **S7** Review | **Partial** | Review queue UI with accept/reject and batch actions | Items are mock and in memory; no corrections, no conflict/failed queues, no restart persistence, no removal from clusters |
+| **S8** Eval harness | **Missing** | None | `evals/` does not exist; no 12-query proxy run or human pass |
+| **S9** Shell + first run | **Partial** | Shell, menu, empty search state | No three-step first run, no OpenCode command, no anatomy figure, no honest empty-library path; fixture supplies 120 rows even with no library |
+
+---
+
+## 4. Cross-cutting gaps
+
+1. **The desktop runtime is now wired.** Tauri spawns `python -m fovica` on a
+   free loopback port, reads the ready JSON, hands base URL + token to the
+   webview, and kills the child on exit. `sidecarBase()` follows the chosen port;
+   thumbnail URLs are relative and prefixed by the renderer. Dev uses a fixed
+   `dev` token (random per-launch tokens are still a release task) with DB and
+   library under `%APPDATA%\com.fovica.app`.
+2. **The fixture no longer masks integration by default.** With a sidecar and a
+   seeded library the app renders the real 120 assets; the fixture remains only
+   as the no-sidecar fallback. There is still no automated integration test
+   against the live sidecar.
+3. **The answer has no receipts.** `ClusterResult` already carries evidence,
+   runner-up, near-misses, facet chips and a confidence sentence, but the window
+   renders only the status line. This is the product's central promise and it is
+   missing from the UI.
+4. **Facets are curated, not enriched.** `taxonomy.facets_for()` reads
+   `demo_tags` from the manifest. There is no `fact`, `hypothesis`, `run`,
+   `batch`, `job`, `correction` or `conflict` table, and no enrichment agent.
+5. **Review is a demo.** Mock review rows change state in React memory only.
+6. **No evaluation.** There is no `evals/` directory and no record of the 12
+   query outcomes against the real corpus.
+7. **Housekeeping.** Scratch files (`app/e2e/probe.spec.ts`,
+   `sidecar/reorder.py`, `reorder2.py`) are removed. The thumbnail concurrency
+   error (`sqlite3.InterfaceError`) is fixed with one SQLite connection per
+   thread; 120 concurrent thumbnail requests now all return 200.
+8. **Dependency manifest drift.** `sidecar/pyproject.toml` now declares
+   `numpy`, `pypdfium2` and `playwright` alongside FastAPI, Uvicorn, Pydantic,
+   Pillow and fontTools. The CLIP path still imports `torch`/`transformers`,
+   which `requirements.txt` covers but `pyproject.toml` does not. A fresh install
+   from `pyproject.toml` can run facts, PDF and URL capture but not embeddings
+   until those two are declared.
+
+---
+
+## 5. Next slices
+
+IDs are new (`N1`–`N10`) so they do not collide with the original build plan.
+Each slice ends in something visible or checkable.
+
+### N1 — Desktop runtime truth (unblocks the rest) — **Done (dev)**
+
+- Tauri spawns `python -m fovica` on a free loopback port, reads the ready JSON,
+  hands base URL + token to the webview, and kills the child on exit. `FOVICA_PYTHON`,
+  `FOVICA_SIDECAR_DIR`, `FOVICA_DB`, `FOVICA_LIBRARY` and `FOVICA_SEED_CORPUS`
+  override the defaults for testing.
+- Fixed `dev` token in dev; DB and library live under `%APPDATA%\com.fovica.app`.
+  A Tauri-only header panel shows status, port, pid, paths and a restart action.
+- Sidecar starts in <1s (lazy heavy imports), persists CLIP embeddings during seed
+  (likeness edges now populate: 88 on the 120-asset corpus), and uses one SQLite
+  connection per thread (no more `InterfaceError` under concurrency).
+- **Verified:** cold `tauri dev` spawns the sidecar; health reports the real port;
+  all 120 thumbnails return 200 under concurrent load; `didone` query returns
+  `thin / 19 refs`; closing the app leaves no sidecar process.
+- **Still open:** bundle/freeze the Python sidecar and its dependencies; use a
+  random per-launch token; add an automated live-sidecar integration test.
+
+### N2 — Library spine and dedupe — **Done**
+
+- A `documents` table keyed by SHA-256 represents one imported file or URL. An
+  image or font is one asset pointing at its document; every page of a PDF is an
+  asset pointing at the same document row, so a multi-page file cannot be
+  imported twice. Dedupe is a pre-extraction hash check in `fovica.library`.
+  (The plan named `assets.sha256` unique; a page-level asset cannot be unique by
+  document hash, so the hash lives on `documents` and `assets.document_sha`
+  links to it.)
+- The picker, Tauri drag-drop and clipboard paths/URLs all post to the four
+  ingest endpoints. A duplicate merges a new `asset_sources` row and keeps the
+  original metadata. URL import stores metadata plus a best-effort OpenGraph
+  thumbnail; full Playwright capture remains N3.
+- `assets.status` is surfaced as a badge in the detail view and as a status
+  filter on the Library page.
+- Seeded rows are backfilled from the manifest hash on startup and by
+  `python -m fovica.backfill`; the migration adds `document_sha` before creating
+  its index, so an old dev database migrates in place.
+- **Verified:** `sidecar/tests` 5 pass (image dedupe + source merge, reopen
+  persistence, PDF pages share one document, legacy-DB migration, seeded
+  backfill). The real app-data DB migrated to 120 documents with all 120 assets
+  linked; re-importing a corpus image returned a duplicate and added no asset.
+  Playwright 53/53 passes against Vite alone (the synthetic fixture is the
+  canonical e2e source; with the sidecar running the same query answers from the
+  real corpus and its single `local/corpus` origin, so the fixture-calibrated
+  counts differ).
+
+### N3 — Deterministic facts, persisted — **Done**
+
+- `fact` is one row per measurement: `asset_id`, `name`, `value`, `unit`,
+  `source`, `confidence`, `version`, `ordinal`, `created_at`. Palette entries
+  and variable-font axes share a name and use `ordinal`, so a palette rebuilds
+  exactly. `AssetRepo.replace_facts` makes re-extraction idempotent.
+- Image: deterministic LAB k-means (k=5, farthest-point init, Lloyd, ties to the
+  lowest index) with a representative hex, LAB centroid and share; a 64-bit
+  dHash; the old 16-bin dominant colour is kept alongside. Owned by
+  Pillow/numpy.
+- Font: `read_font` reads family/subfamily/weight/width/axes/licence/designer
+  from the file. A font with no name table has no family fact; the display label
+  may fall back to the filename, the fact never does.
+- PDF: per-page number/count/DPI/px, text character and word counts, has-text,
+  plus the rendered page's palette and dHash. URL: Playwright bundled Chromium at
+  1440×900, a viewport PNG, the full page clipped to 2700 px, title/meta/canonical,
+  computed h1 styles, palette and dHash. Private/loopback hosts are refused
+  before launch and re-checked for redirects and subresources.
+- `python -m fovica.backfill --db <db> --corpus <corpus> --facts` measures the
+  real files, runs migrations first, and writes facts for seeded rows.
+- `/assets` and `/assets/{id}` return `facts`; AssetDetail renders a measured
+  block (family/weight/width, pixels, dHash, page/text, palette swatches). The
+  synthetic fixture has no facts, so the block is dormant in Vite-only e2e.
+- **Verified:** `sidecar/tests` 12 pass. All 40 font specimens report the
+  manifest's family, weight and width; a name-stripped font yields no family
+  fact; palette/dHash are byte-identical across runs; `127.0.0.1`, `localhost`
+  and `[::1]` URLs raise before a browser starts; facts survive close/reopen and
+  a duplicate import adds no rows. The real DB holds 4,082 facts for 120 assets
+  (font 1,043 / image 1,520 / PDF 780 / web 739), 0 font mismatches, and palette
+  + dHash on 80 rasters. Live captures of `example.com` and `python.org`
+  succeeded (python.org clipped to 2700 px with h1 styles). The API returned
+  facts for all 120 rows. Playwright remains 53/53 Vite-only.
+- **Open:** robots.txt is not consulted; a site that allows the request is
+  captured. Bundled Chromium must be installed once with
+  `python -m playwright install chromium` (the dependency is declared).
+
+### N4 — Answer surface (cluster card)
+
+- Render the cluster card in the right window on Search: grade banner, evidence
+  rows with reasons, runner-up pinned in the footer, near-misses, facet chips,
+  source count, and the confidence sentence.
+- For `nothing`, show nearest values and an honest closest-reference note; never
+  an empty panel.
+- Clicking evidence selects the node and opens its detail; map lit set stays
+  equal to `memberIds`.
+- Replace `MOCK_REGIONS` in the local engine with the real region list.
+- **Accept:** all five states render from fixtures without the engine; every
+  number links to a real row; the runner-up is visible at every scroll; the
+  `didone` 19/18 mismatch is resolved.
+
+### N5 — Enrichment loop (MCP)
+
+- Build the stdio shim and three tools from `docs/agent-spec.md`.
+- Add `job`, `batch`, `hypothesis`, `run`, `conflict` tables; 15-minute leases;
+  `lease_misses` separate from `attempts`.
+- Structural, vocabulary and conflict gates; per-asset rejection; repair-once;
+  hypothesis promotion; declared provenance.
+- **Accept:** the S3 acceptance line (20 assets end to end, no stuck leases,
+  idempotent rerun, one bad value rejects only that asset, no path leakage).
+
+### N6 — Review corrections
+
+- Persist review items and a `correction` table. Rejecting a facet writes a
+  correction, removes the asset from that cluster, and survives restart.
+- Add uncertain, conflict and `failed_permanent` queues.
+- **Accept:** rejecting a field changes the next query; restart preserves it;
+  re-running the agent does not resurrect it.
+
+### N7 — Map acceptance pass
+
+- Semantic zoom tiers (dot < 0.4, thumbnail 0.4–1.2, asset > 1.2) and the
+  120/24/6 edge budgets.
+- Edge explain/tooltip with the traits behind a link; world-grid hit testing.
+- Query lens tween and exact home restore from `layout_rows`.
+- Region 3% tint and selected-only hull.
+- **Accept:** the S5 acceptance line, with a test for each budget and restore.
+
+### N8 — Eval harness
+
+- `evals/run.py` → `report.md`; the 12 queries; `first_good_rank`,
+  `state_correct`, `field_stable`, `dead_end`.
+- Run against the real corpus and sidecar, not the fixture.
+- **Accept:** mean rank ≤ 3.0, state correct ≥ 10/12, stable 12/12, no dead end.
+
+### N9 — First run and honesty
+
+- Empty library path with the three steps: add references, enrich (with the
+  exact OpenCode command to copy), ask. Labelled anatomy of a cluster card.
+- No sample rows pretending to be real. Every page has an empty state.
+- **Accept:** a fresh install with no corpus is usable and honest; the fixture
+  never appears in a packaged build.
+
+### N10 — Cleanup and stability
+
+- **Done:** thumbnail `sqlite3.InterfaceError` fixed (one SQLite connection per
+  thread); `probe.spec.ts` and `scratch reorder*.py` removed.
+- Address the chunk-size warning (split Pixi) and the ineffective dynamic
+  imports.
+- Keep this file, `build-plan.md`, `field-design.md` and `field-rebuild-todo.md`
+  in sync.
+- **Accept:** one clean test run; no known crash; docs match the tree.
+
+---
+
+## 6. Recommended order
+
+```
+N1  desktop runtime
+ ├─ N2  library + dedupe
+ │   └─ N3  facts
+ │       └─ N5  enrichment
+ │           └─ N6  review
+ ├─ N4  answer card          (can start now on the fixture)
+ └─ N7  map acceptance       (can start now on the fixture)
+        N8  eval             (after N4 + N5)
+        N9  first run        (after N1 + N2)
+        N10 cleanup          (last, or alongside)
+```
+
+N4 is the highest visible value and does not depend on the sidecar work, so run
+it in parallel with N1–N3. N8 is the gate that proves the product promise;
+nothing after it should be treated as done before it passes.
+
+---
+
+## 7. Working-tree notes
+
+- Last commit: `e882a8c`. Only `.gitignore` is modified; `app/`, `sidecar/`,
+  `docs/` and the planning files are untracked. Nothing was committed for this
+  audit.
+- The Playwright project uses system Edge (`channel: 'msedge'`) and expects a
+  Vite server on `http://localhost:5173`.
+- The sidecar expects `--db`, `--library` and optionally `--corpus`; with
+  `--port 0` it prints `{"status":"ready","host":…,"port":…}` before serving.

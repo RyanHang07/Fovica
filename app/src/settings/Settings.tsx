@@ -1,0 +1,742 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Brain,
+  Check,
+  CheckCircle,
+  CloudSlash,
+  DownloadSimple,
+  HardDrives,
+  Info,
+  LockSimple,
+  MagnifyingGlass,
+  ShieldCheck,
+  SlidersHorizontal,
+  TreeStructure,
+  Wallet,
+  X,
+} from '@phosphor-icons/react'
+import type { AppSettings, FacetDef } from '../types'
+import './Settings.css'
+
+export interface SettingsProps {
+  settings: AppSettings
+  facets: FacetDef[]
+  onChange: (next: Partial<AppSettings>) => void
+  onExport: () => void
+}
+
+type SectionId = 'model' | 'budget' | 'privacy' | 'depth' | 'taxonomy' | 'backup' | 'local'
+
+const SECTIONS: { id: SectionId; label: string; Icon: typeof SlidersHorizontal }[] = [
+  { id: 'model', label: 'Model and provider', Icon: SlidersHorizontal },
+  { id: 'budget', label: 'Budget', Icon: Wallet },
+  { id: 'privacy', label: 'Privacy', Icon: ShieldCheck },
+  { id: 'depth', label: 'Analysis depth', Icon: Brain },
+  { id: 'taxonomy', label: 'Taxonomy', Icon: TreeStructure },
+  { id: 'backup', label: 'Export and backup', Icon: DownloadSimple },
+  { id: 'local', label: 'Local-only mode', Icon: LockSimple },
+]
+
+const SECTION_COPY: Record<SectionId, { kicker: string; title: string; lede: string }> = {
+  model: {
+    kicker: 'Settings / 01',
+    title: 'Model and provider',
+    lede: 'Choose the local runtime that receives a batch. Nothing connects from this page.',
+  },
+  budget: {
+    kicker: 'Settings / 02',
+    title: 'Budget',
+    lede: 'A soft cap on agent work. The record of spend stays on this device.',
+  },
+  privacy: {
+    kicker: 'Settings / 03',
+    title: 'Privacy',
+    lede: 'A library with no account and no cloud workspace. The local copy is the library.',
+  },
+  depth: {
+    kicker: 'Settings / 04',
+    title: 'Analysis depth',
+    lede: 'Decide how much the agent reads per asset. Depth never changes the original file.',
+  },
+  taxonomy: {
+    kicker: 'Settings / 05',
+    title: 'Taxonomy',
+    lede: 'The vocabulary behind every filter and cluster. Values are read only in this fixture.',
+  },
+  backup: {
+    kicker: 'Settings / 06',
+    title: 'Export and backup',
+    lede: 'A plain JSON file for your records. No cloud copy is made.',
+  },
+  local: {
+    kicker: 'Settings / 07',
+    title: 'Local-only mode',
+    lede: 'The switch that stops every agent call. Enrichment waits until you turn it off.',
+  },
+}
+
+const PROVIDERS = [
+  { value: 'OpenCode', label: 'OpenCode', hint: 'Local agent runner for image reading.' },
+  { value: 'Ollama', label: 'Ollama', hint: 'Local model server on this machine.' },
+  { value: 'LM Studio', label: 'LM Studio', hint: 'Local desktop model server.' },
+]
+
+const MODELS: Record<string, { value: string; label: string }[]> = {
+  OpenCode: [
+    { value: 'vision-agent', label: 'vision-agent' },
+    { value: 'vision-agent-mini', label: 'vision-agent mini' },
+  ],
+  Ollama: [
+    { value: 'qwen2.5-vl', label: 'Qwen 2.5 VL' },
+    { value: 'llava', label: 'LLaVA' },
+  ],
+  'LM Studio': [
+    { value: 'local-vision-7b', label: 'Local vision 7B' },
+    { value: 'local-vision-32b', label: 'Local vision 32B' },
+  ],
+}
+
+const DEPTH_OPTIONS: Array<{
+  id: AppSettings['analysisDepth']
+  label: string
+  tag: string
+  description: string
+}> = [
+  {
+    id: 'facts',
+    label: 'Facts',
+    tag: 'Fastest',
+    description: 'Read the facets and palette. No prose.',
+  },
+  {
+    id: 'standard',
+    label: 'Standard',
+    tag: 'Balanced',
+    description: 'Read facets, palette, and a short description.',
+  },
+  {
+    id: 'deep',
+    label: 'Deep',
+    tag: 'Slowest',
+    description: 'Read facets, crops, palette, and up to 12 concepts.',
+  },
+]
+
+function modelOptionsFor(provider: string, currentModel: string) {
+  const options = MODELS[provider] ?? []
+  if (options.some((option) => option.value === currentModel)) return options
+  return currentModel ? [{ value: currentModel, label: currentModel }, ...options] : options
+}
+
+export function Settings({ settings, facets, onChange, onExport }: SettingsProps) {
+  const [active, setActive] = useState<SectionId>('model')
+  const [saveNote, setSaveNote] = useState('')
+  const [budgetDraft, setBudgetDraft] = useState(String(settings.budget))
+  const [budgetError, setBudgetError] = useState<string | null>(null)
+  const [taxonomyQuery, setTaxonomyQuery] = useState('')
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const saveTimer = useRef<number | null>(null)
+  const firstSaveEffect = useRef(true)
+  const firstFocusEffect = useRef(true)
+
+  const copy = SECTION_COPY[active]
+  const modelOptions = modelOptionsFor(settings.provider, settings.model)
+  const providerHelper =
+    PROVIDERS.find((provider) => provider.value === settings.provider)?.hint ??
+    'A local runtime on this machine.'
+  const remaining = Math.max(0, settings.budget - settings.spent)
+  const budgetPercent =
+    settings.budget > 0 ? Math.min(100, (settings.spent / settings.budget) * 100) : 0
+  const totalTaxonomyValues = useMemo(
+    () => facets.reduce((total, facet) => total + facet.values.length, 0),
+    [facets],
+  )
+
+  const filteredTaxonomy = useMemo(() => {
+    const query = taxonomyQuery.trim().toLowerCase()
+    let matchedValues = 0
+    const groups = facets
+      .map((facet) => {
+        const facetHit =
+          !query ||
+          facet.label.toLowerCase().includes(query) ||
+          facet.name.toLowerCase().includes(query) ||
+          facet.badge.toLowerCase().includes(query)
+        const values =
+          !query || facetHit
+            ? facet.values
+            : facet.values.filter((value) =>
+                `${value.label} ${value.value}`.toLowerCase().includes(query),
+              )
+        matchedValues += values.length
+        return { facet, values }
+      })
+      .filter((group) => group.values.length > 0)
+    return { groups, matchedValues }
+  }, [facets, taxonomyQuery])
+
+  const flashSave = (message: string) => {
+    setSaveNote(message)
+    if (saveTimer.current) window.clearTimeout(saveTimer.current)
+    saveTimer.current = window.setTimeout(() => setSaveNote(''), 2600)
+  }
+
+  useEffect(() => {
+    if (firstSaveEffect.current) {
+      firstSaveEffect.current = false
+      return
+    }
+    flashSave('Saved on this device.')
+  }, [settings])
+
+  useEffect(
+    () => () => {
+      if (saveTimer.current) window.clearTimeout(saveTimer.current)
+    },
+    [],
+  )
+
+  useEffect(() => {
+    if (firstFocusEffect.current) {
+      firstFocusEffect.current = false
+      return
+    }
+    headingRef.current?.focus()
+  }, [active])
+
+  useEffect(() => {
+    setBudgetDraft(String(settings.budget))
+  }, [settings.budget])
+
+  const commitBudget = () => {
+    const raw = budgetDraft.trim()
+    if (!raw) {
+      setBudgetError('Enter a monthly budget.')
+      return
+    }
+    const value = Number(raw)
+    if (!Number.isFinite(value) || value < 0 || !Number.isInteger(value)) {
+      setBudgetError('Use a whole number of dollars, 0 or more.')
+      return
+    }
+    setBudgetError(null)
+    if (value !== settings.budget) onChange({ budget: value })
+  }
+
+  const changeProvider = (provider: string) => {
+    const options = MODELS[provider] ?? []
+    const nextModel = options.some((option) => option.value === settings.model)
+      ? settings.model
+      : (options[0]?.value ?? settings.model)
+    onChange({ provider, model: nextModel })
+  }
+
+  const handleExport = () => {
+    onExport()
+    flashSave('Backup exported.')
+  }
+
+  const openLocalSettings = () => setActive('local')
+
+  const renderSection = () => {
+    if (active === 'model') {
+      return (
+        <>
+          <div className="settings-form-grid">
+            <div className="settings-field">
+              <label className="settings-label" htmlFor="settings-provider">
+                Provider
+              </label>
+              <select
+                id="settings-provider"
+                className="settings-select"
+                value={settings.provider}
+                onChange={(event) => changeProvider(event.target.value)}
+              >
+                {PROVIDERS.map((provider) => (
+                  <option key={provider.value} value={provider.value}>
+                    {provider.label}
+                  </option>
+                ))}
+              </select>
+              <p className="settings-helper">{providerHelper}</p>
+            </div>
+
+            <div className="settings-field">
+              <label className="settings-label" htmlFor="settings-model">
+                Model
+              </label>
+              <select
+                id="settings-model"
+                className="settings-select"
+                value={settings.model}
+                onChange={(event) => onChange({ model: event.target.value })}
+              >
+                {modelOptions.map((model) => (
+                  <option key={model.value} value={model.value}>
+                    {model.label}
+                  </option>
+                ))}
+              </select>
+              <p className="settings-helper">Used for image reading and concept proposals.</p>
+            </div>
+          </div>
+
+          <div className="settings-callout" data-tone={settings.localOnly ? 'calm' : 'attention'}>
+            {settings.localOnly ? (
+              <LockSimple size={17} aria-hidden="true" />
+            ) : (
+              <CloudSlash size={17} aria-hidden="true" />
+            )}
+            <div>
+              <p className="settings-callout-title">
+                {settings.localOnly ? 'Agent calls are off' : 'Agent calls wait for a batch'}
+              </p>
+              <p>
+                {settings.localOnly
+                  ? 'Local-only mode is on. Changing the provider does not start anything.'
+                  : 'The agent may run only when you start a batch. Nothing runs in the background.'}
+              </p>
+            </div>
+            <button type="button" className="settings-link" onClick={openLocalSettings}>
+              Review
+            </button>
+          </div>
+
+        </>
+      )
+    }
+
+    if (active === 'budget') {
+      return (
+        <>
+          <div className="settings-field settings-field--narrow">
+            <label className="settings-label" htmlFor="settings-budget">
+              Monthly budget
+            </label>
+            <div className="settings-input-prefix">
+              <span aria-hidden="true">$</span>
+              <input
+                id="settings-budget"
+                className="settings-input"
+                type="number"
+                min={0}
+                step={1}
+                inputMode="numeric"
+                value={budgetDraft}
+                aria-invalid={Boolean(budgetError)}
+                aria-describedby={
+                  budgetError ? 'settings-budget-help settings-budget-error' : 'settings-budget-help'
+                }
+                onChange={(event) => {
+                  setBudgetDraft(event.target.value)
+                  if (budgetError) setBudgetError(null)
+                }}
+                onBlur={commitBudget}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault()
+                    event.currentTarget.blur()
+                  } else if (event.key === 'Escape') {
+                    setBudgetDraft(String(settings.budget))
+                    setBudgetError(null)
+                    event.currentTarget.blur()
+                  }
+                }}
+              />
+            </div>
+            <p className="settings-helper" id="settings-budget-help">
+              A soft cap for agent batches. Set 0 to pause paid work. Saved when you leave the
+              field.
+            </p>
+            {budgetError ? (
+              <p className="settings-error" id="settings-budget-error" role="alert">
+                {budgetError}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="settings-budget-summary">
+            <div className="settings-budget-top">
+              <span>This month</span>
+              <span className="settings-mono">
+                ${settings.spent} of ${settings.budget}
+              </span>
+            </div>
+            <div
+              className="settings-meter"
+              role="progressbar"
+              aria-label="Monthly budget used"
+              aria-valuemin={0}
+              aria-valuemax={Math.max(settings.budget, 1)}
+              aria-valuenow={settings.spent}
+            >
+              <span style={{ width: `${budgetPercent}%` }} />
+            </div>
+            <div className="settings-budget-legend">
+              <span>{settings.budget === 0 ? 'Agent batches paused.' : `$${remaining} remaining`}</span>
+              <span>Resets on the first of the month.</span>
+            </div>
+          </div>
+
+          <p className="settings-fineprint">
+            <Info size={12} aria-hidden="true" />
+            Spend is fixture data. The budget persists on this device.
+          </p>
+        </>
+      )
+    }
+
+    if (active === 'privacy') {
+      return (
+        <>
+          <dl className="settings-privacy-list">
+            <div>
+              <dt>Library</dt>
+              <dd>Index, previews, and review decisions stay on this device.</dd>
+            </div>
+            <div>
+              <dt>Account</dt>
+              <dd>None. There is no sign in and no cloud workspace.</dd>
+            </div>
+            <div>
+              <dt>Network</dt>
+              <dd>No network request starts from this screen.</dd>
+            </div>
+            <div>
+              <dt>Agent input</dt>
+              <dd>
+                A batch runs only after you start it. With local-only on, nothing is sent.
+              </dd>
+            </div>
+          </dl>
+
+          <div className="settings-callout" data-tone="calm">
+            <LockSimple size={17} aria-hidden="true" />
+            <div>
+              <p className="settings-callout-title">
+                {settings.localOnly ? 'Local-only mode is on' : 'Local-only mode is off'}
+              </p>
+              <p>
+                {settings.localOnly
+                  ? 'Every agent call is refused until you turn it off.'
+                  : 'Batches can run when you start them. No background work is scheduled.'}
+              </p>
+            </div>
+            <button type="button" className="settings-link" onClick={openLocalSettings}>
+              {settings.localOnly ? 'Review' : 'Change'}
+            </button>
+          </div>
+
+          <p className="settings-fineprint">
+            <Info size={12} aria-hidden="true" />
+            This is a local fixture. No provider is connected in this build.
+          </p>
+        </>
+      )
+    }
+
+    if (active === 'depth') {
+      return (
+        <>
+          <fieldset className="settings-fieldset">
+            <legend className="settings-label">Depth per asset</legend>
+            <div className="settings-radio-list">
+              {DEPTH_OPTIONS.map((option) => {
+                const checked = settings.analysisDepth === option.id
+                return (
+                  <label
+                    key={option.id}
+                    className="settings-radio-card"
+                    data-checked={checked ? 'true' : undefined}
+                  >
+                    <input
+                      className="settings-radio-input"
+                      type="radio"
+                      name="settings-analysis-depth"
+                      value={option.id}
+                      checked={checked}
+                      onChange={() => onChange({ analysisDepth: option.id })}
+                    />
+                    <span className="settings-radio-copy">
+                      <span className="settings-radio-top">
+                        <span className="settings-radio-title">{option.label}</span>
+                        <span className="settings-radio-tag">{option.tag}</span>
+                      </span>
+                      <span className="settings-radio-description">{option.description}</span>
+                    </span>
+                  </label>
+                )
+              })}
+            </div>
+          </fieldset>
+          <p className="settings-helper">
+            Standard is the best default for a mixed library. Deep costs more per asset and
+            takes longer. The original file is never altered.
+          </p>
+        </>
+      )
+    }
+
+    if (active === 'taxonomy') {
+      return (
+        <>
+          <div className="settings-taxonomy-toolbar">
+            <div className="settings-search-field">
+              <label className="settings-label" htmlFor="settings-taxonomy-search">
+                Find a value
+              </label>
+              <div className="settings-search-control">
+                <MagnifyingGlass size={14} aria-hidden="true" />
+                <input
+                  id="settings-taxonomy-search"
+                  className="settings-search-input"
+                  type="search"
+                  value={taxonomyQuery}
+                  placeholder="Facet, value, or slug"
+                  onChange={(event) => setTaxonomyQuery(event.target.value)}
+                />
+                {taxonomyQuery ? (
+                  <button
+                    type="button"
+                    className="settings-search-clear"
+                    aria-label="Clear taxonomy search"
+                    onClick={() => setTaxonomyQuery('')}
+                  >
+                    <X size={12} aria-hidden="true" />
+                  </button>
+                ) : null}
+              </div>
+              <p className="settings-helper">
+                {taxonomyQuery
+                  ? `${filteredTaxonomy.matchedValues} of ${totalTaxonomyValues} values match.`
+                  : `${facets.length} facets and ${totalTaxonomyValues} values.`}
+              </p>
+            </div>
+            <span className="settings-readonly">Read only</span>
+          </div>
+
+          <div className="settings-taxonomy-list">
+            {filteredTaxonomy.groups.map(({ facet, values }) => (
+              <section className="settings-facet" key={facet.name} aria-labelledby={`facet-${facet.name}`}>
+                <header className="settings-facet-head">
+                  <div className="settings-facet-title">
+                    <span
+                      className="settings-facet-swatch"
+                      style={{ background: facet.hue }}
+                      aria-hidden="true"
+                    />
+                    <span className="settings-facet-badge">{facet.badge}</span>
+                    <h3 id={`facet-${facet.name}`}>{facet.label}</h3>
+                  </div>
+                  <span className="settings-facet-count">
+                    {values.length} {values.length === 1 ? 'value' : 'values'}
+                  </span>
+                </header>
+                <ul className="settings-value-list">
+                  {values.map((value) => (
+                    <li className="settings-value" key={value.value}>
+                      <span className="settings-value-label">{value.label}</span>
+                      <code className="settings-value-slug">{value.value}</code>
+                      <span className="settings-value-count">
+                        {value.count ?? 0}
+                        <span className="fv-sr-only"> references</span>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))}
+          </div>
+
+          {!filteredTaxonomy.groups.length ? (
+            <div className="settings-taxonomy-empty">
+              <p>No values match “{taxonomyQuery}”.</p>
+              <button type="button" className="settings-link" onClick={() => setTaxonomyQuery('')}>
+                Clear search
+              </button>
+            </div>
+          ) : null}
+
+          <p className="settings-fineprint">
+            <Info size={12} aria-hidden="true" />
+            Values come from the fixture vocabulary. The production editor rejects duplicate
+            slugs.
+          </p>
+        </>
+      )
+    }
+
+    if (active === 'backup') {
+      return (
+        <>
+          <div className="settings-backup-card">
+            <div className="settings-backup-head">
+              <span className="settings-backup-icon" aria-hidden="true">
+                <HardDrives size={22} weight="light" />
+              </span>
+              <div>
+                <h3>Fovica backup</h3>
+                <p>A plain JSON file with your settings and library counts.</p>
+              </div>
+            </div>
+
+            <ul className="settings-backup-list">
+              <li>
+                <Check size={12} weight="bold" aria-hidden="true" />
+                Settings and preferences
+              </li>
+              <li>
+                <Check size={12} weight="bold" aria-hidden="true" />
+                Library counts for this device
+              </li>
+              <li data-excluded="true">
+                <X size={12} aria-hidden="true" />
+                Original files and preview images
+              </li>
+            </ul>
+
+            <button type="button" className="settings-button settings-button--primary" onClick={handleExport}>
+              <DownloadSimple size={14} aria-hidden="true" />
+              Export backup
+            </button>
+            <p className="settings-helper">
+              The browser writes the file to this machine. No upload is involved.
+            </p>
+          </div>
+
+          <p className="settings-fineprint">
+            <Info size={12} aria-hidden="true" />
+            Keep the JSON with your local library. It is the only backup this build produces.
+          </p>
+        </>
+      )
+    }
+
+    return (
+      <>
+        <div className="settings-switch-row">
+          <div className="settings-switch-copy">
+            <h3 id="settings-local-toggle-label">Local-only mode</h3>
+            <p id="settings-local-description">
+              {settings.localOnly
+                ? 'No agent calls, no network requests. New work waits until you turn this off.'
+                : 'The agent may run only when you start a batch. Nothing runs in the background.'}
+            </p>
+          </div>
+          <div className="settings-switch-control">
+            <button
+              type="button"
+              className="settings-switch"
+              role="switch"
+              aria-checked={settings.localOnly}
+              aria-labelledby="settings-local-toggle-label"
+              aria-describedby="settings-local-description"
+              onClick={() => onChange({ localOnly: !settings.localOnly })}
+            >
+              <span className="settings-switch-track" aria-hidden="true">
+                <span className="settings-switch-thumb" />
+              </span>
+            </button>
+            <span className="settings-switch-state" aria-hidden="true">
+              {settings.localOnly ? 'On' : 'Off'}
+            </span>
+          </div>
+        </div>
+
+        <dl className="settings-local-effects">
+          <div>
+            <dt>
+              <LockSimple size={14} aria-hidden="true" />
+              Agent calls
+            </dt>
+            <dd>{settings.localOnly ? 'Off' : 'Allowed for batches you start'}</dd>
+          </div>
+          <div>
+            <dt>
+              <CloudSlash size={14} aria-hidden="true" />
+              Network
+            </dt>
+            <dd>{settings.localOnly ? 'No requests' : 'Only when you start a batch'}</dd>
+          </div>
+        </dl>
+
+        <p className="settings-body-copy">
+          When local-only is on, Fovica refuses every agent call and queues new work locally.
+          Turning it off does not start anything. It only allows a batch when you start one.
+        </p>
+
+        <p className="settings-fineprint">
+          <Info size={12} aria-hidden="true" />
+          This build records the preference only. It does not contact a provider.
+        </p>
+      </>
+    )
+  }
+
+  return (
+    <div className="settings-shell">
+      <aside className="settings-sidebar">
+        <nav aria-label="Settings sections">
+          <ul className="settings-nav-list">
+            {SECTIONS.map((section) => {
+              const Icon = section.Icon
+              return (
+                <li key={section.id}>
+                  <button
+                    type="button"
+                    className="settings-nav-button"
+                    aria-current={active === section.id ? 'true' : undefined}
+                    onClick={() => setActive(section.id)}
+                  >
+                    <Icon
+                      size={15}
+                      weight={active === section.id ? 'fill' : 'regular'}
+                      aria-hidden="true"
+                    />
+                    <span>{section.label}</span>
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        </nav>
+
+        <button type="button" className="settings-side-status" onClick={openLocalSettings}>
+          {settings.localOnly ? (
+            <LockSimple size={15} aria-hidden="true" />
+          ) : (
+            <CloudSlash size={15} aria-hidden="true" />
+          )}
+          <span>
+            <span className="settings-side-status-label">Agent calls</span>
+            <strong>{settings.localOnly ? 'Off' : 'Allowed'}</strong>
+          </span>
+        </button>
+      </aside>
+
+      <div className="settings-panel">
+        <section className="settings-section" key={active} aria-labelledby="settings-section-title">
+          <div className="settings-section-head">
+            <div className="settings-section-heading">
+              <h2 className="settings-title" id="settings-section-title" ref={headingRef} tabIndex={-1}>
+                {copy.title}
+              </h2>
+              <p className="settings-lede">{copy.lede}</p>
+            </div>
+            <p className="settings-save" role="status" aria-live="polite">
+              {saveNote ? (
+                <>
+                  <CheckCircle size={13} weight="fill" aria-hidden="true" />
+                  {saveNote}
+                </>
+              ) : null}
+            </p>
+          </div>
+
+          <div className="settings-section-body">{renderSection()}</div>
+        </section>
+      </div>
+    </div>
+  )
+}

@@ -1,0 +1,448 @@
+import { expect, test, type Page } from '@playwright/test'
+
+/** The scene lives on the dev build (`window.__fieldScene`). */
+async function scene(page: Page) {
+  return page.evaluate(() => (window as unknown as { __fieldScene: any }).__fieldScene)
+}
+
+/** The map is ready when the controller shows the default status and all 120 nodes exist. */
+async function waitForMap(page: Page) {
+  await expect(page.locator('.fld-status-name')).toHaveText('120 references', { timeout: 20000 })
+  await page.waitForFunction(
+    () => {
+      const field = (window as unknown as { __fieldScene?: { nodes: Map<string, unknown> } })
+        .__fieldScene
+      return field ? field.nodes.size === 120 : false
+    },
+    null,
+    { timeout: 20000 },
+  )
+}
+
+test('map shell: status, fit, type filters, field nodes, navbar', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+
+  await expect(page.getByRole('searchbox', { name: 'Search the library' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Fit' })).toBeVisible()
+  for (const label of ['Images', 'Fonts', 'PDFs', 'Links']) {
+    await expect(page.getByRole('button', { name: label })).toBeVisible()
+  }
+  await expect(page.locator('.fld-panel-header')).toBeVisible()
+  await expect(page.locator('.fld-nav-tab.is-active')).toHaveText('Search')
+  await expect(page.locator('.fld-tile')).toHaveCount(120)
+  await expect(page.locator('.fld-controller')).toHaveCount(0)
+  expect(
+    await page.locator('.fld-panel').evaluate((el) => el.getBoundingClientRect().width),
+  ).toBeGreaterThanOrEqual(560)
+
+  const sceneOf = await scene(page)
+  expect(sceneOf.edges.length).toBeGreaterThan(0)
+})
+
+test('navbar: search is the default page', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+
+  await expect(page.locator('.fld-nav-tab')).toHaveText([
+    'Search',
+    'Library',
+    'Clusters',
+    'Upload',
+    'Approve',
+    'Audit',
+  ])
+  await expect(page.locator('.fld-nav-tab.is-active')).toHaveText('Search')
+  await expect(page.locator('.fv-app.is-expanded')).toHaveCount(0)
+  await expect(page.locator('.fld-tile')).toHaveCount(120)
+})
+
+/** Width of an element's box. */
+async function widthOf(page: Page, selector: string) {
+  return page.locator(selector).evaluate((el) => el.getBoundingClientRect().width)
+}
+
+for (const tab of ['Library', 'Clusters', 'Upload', 'Approve', 'Audit']) {
+  test(`takeover: ${tab} expands the window and shrinks the map to the corner`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/')
+    await waitForMap(page)
+    const home = await widthOf(page, '.fld-panel')
+
+    await page.getByRole('tab', { name: tab }).click()
+    await expect(page.locator('.fv-app.is-expanded')).toHaveCount(1)
+    await expect(page.locator('.fld-nav-tab.is-active')).toHaveText(tab)
+    // The window spans the screen less its gutters; the map is the preview.
+    await expect.poll(() => widthOf(page, '.fld-panel')).toBeGreaterThan(1380)
+    expect(home).toBeLessThan(800)
+    const map = await page.locator('.fld-main').evaluate((el) => {
+      const r = el.getBoundingClientRect()
+      return { w: r.width, h: r.height, left: r.left, bottom: window.innerHeight - r.bottom }
+    })
+    expect(Math.abs(map.w - 280)).toBeLessThan(4)
+    expect(Math.abs(map.h - 180)).toBeLessThan(4)
+    expect(map.left).toBeLessThan(40)
+    expect(map.bottom).toBeLessThan(40)
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth === document.documentElement.clientWidth,
+      ),
+    ).toBe(true)
+  })
+}
+
+test('takeover: Back, Escape and the corner preview each return to the map', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+
+  await page.getByRole('tab', { name: 'Library' }).click()
+  await expect(page.locator('.fv-app.is-expanded')).toHaveCount(1)
+  await page.locator('.fld-back').click()
+  await expect(page.locator('.fv-app.is-expanded')).toHaveCount(0)
+  await expect(page.locator('.fld-nav-tab.is-active')).toHaveText('Search')
+
+  await page.getByRole('tab', { name: 'Audit' }).click()
+  await expect(page.locator('.fv-app.is-expanded')).toHaveCount(1)
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.fv-app.is-expanded')).toHaveCount(0)
+
+  await page.getByRole('tab', { name: 'Clusters' }).click()
+  await expect(page.locator('.fv-app.is-expanded')).toHaveCount(1)
+  await page.locator('.fld-preview-return').click()
+  await expect(page.locator('.fv-app.is-expanded')).toHaveCount(0)
+})
+
+test('takeover: reduced motion switches pages without a view transition', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto('/')
+  await waitForMap(page)
+  await page.evaluate(() => {
+    const w = window as unknown as { __vt: number }
+    w.__vt = 0
+    const original = document.startViewTransition?.bind(document)
+    if (original) {
+      document.startViewTransition = ((cb: () => void) => {
+        w.__vt += 1
+        return original(cb)
+      }) as typeof document.startViewTransition
+    }
+  })
+  await page.getByRole('tab', { name: 'Library' }).click()
+  await expect(page.locator('.fv-app.is-expanded')).toHaveCount(1)
+  expect(await page.evaluate(() => (window as unknown as { __vt: number }).__vt)).toBe(0)
+})
+
+test('takeover: with motion on, the switch runs inside a view transition', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.goto('/')
+  await waitForMap(page)
+  const supported = await page.evaluate(() => typeof document.startViewTransition === 'function')
+  test.skip(!supported, 'View Transitions API unavailable in this browser')
+  await page.evaluate(() => {
+    const w = window as unknown as { __vt: number }
+    w.__vt = 0
+    const original = document.startViewTransition.bind(document)
+    document.startViewTransition = ((cb: () => void) => {
+      w.__vt += 1
+      return original(cb)
+    }) as typeof document.startViewTransition
+  })
+  await page.getByRole('tab', { name: 'Library' }).click()
+  await expect(page.locator('.fv-app.is-expanded')).toHaveCount(1)
+  // Library -> Clusters stays expanded: no second transition.
+  await page.getByRole('tab', { name: 'Clusters' }).click()
+  expect(await page.evaluate(() => (window as unknown as { __vt: number }).__vt)).toBe(1)
+})
+
+test('library: sort and type filters re-order and narrow the wide mosaic', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+
+  await page.getByRole('tab', { name: 'Library' }).click()
+  const tiles = page.locator('.fld-grid--wide .fld-tile')
+  await expect(tiles).toHaveCount(120)
+  await page.locator('.fld-sort').getByRole('button', { name: 'Recent' }).click()
+  await expect(page.locator('.fld-sort').getByRole('button', { name: 'Recent' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await page.locator('.fld-page-bar').getByRole('button', { name: 'Fonts' }).click()
+  const fonts = await tiles.count()
+  expect(fonts).toBeGreaterThan(0)
+  expect(fonts).toBeLessThan(120)
+  // Typing filters the library in place: the page stays expanded.
+  await page.locator('.fld-page-bar').getByRole('button', { name: 'All' }).click()
+  await page.getByRole('searchbox', { name: 'Search the library' }).fill('didone')
+  await expect(page.locator('.fld-page-count')).toContainText('didone')
+  await expect(page.locator('.fld-nav-tab.is-active')).toHaveText('Library')
+})
+
+test('library: status filter narrows by import status', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+
+  await page.getByRole('tab', { name: 'Library' }).click()
+  const tiles = page.locator('.fld-grid--wide .fld-tile')
+  await expect(tiles).toHaveCount(120)
+  const status = page.getByRole('group', { name: 'Filter references by status' })
+
+  // The fixture seeds every reference as enriched.
+  await status.getByRole('button', { name: 'Enriched' }).click()
+  await expect(tiles).toHaveCount(120)
+  await status.getByRole('button', { name: 'New' }).click()
+  await expect(tiles).toHaveCount(0)
+  await status.getByRole('button', { name: 'All status' }).click()
+  await expect(tiles).toHaveCount(120)
+})
+
+test('clusters: a section per group, clicking lights it, renaming persists', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+
+  await page.getByRole('tab', { name: 'Clusters' }).click()
+  expect(await page.locator('.fld-cluster').count()).toBeGreaterThan(3)
+  const name = page.locator('.fld-cluster-name').first()
+  const original = (await name.textContent())?.trim() ?? ''
+  await name.click()
+  await expect(page.locator('.fld-status-name')).toHaveText(original, { timeout: 10000 })
+  await expect(page.locator('.fld-cluster.is-lit')).toHaveCount(1)
+
+  await name.dblclick()
+  const input = page.locator('.fld-cluster-rename')
+  await input.fill('Renamed group')
+  await input.press('Enter')
+  await expect(page.locator('.fld-cluster-name', { hasText: 'Renamed group' })).toHaveCount(1)
+  await page.reload()
+  await waitForMap(page)
+  await page.getByRole('tab', { name: 'Clusters' }).click()
+  await expect(page.locator('.fld-cluster-name', { hasText: 'Renamed group' })).toHaveCount(1)
+  await page.evaluate(() => localStorage.removeItem('fovica.cluster-names.v1'))
+})
+
+test('approve: the review queue accepts an item', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+
+  await page.getByRole('tab', { name: 'Approve' }).click()
+  const first = page.locator('.review-row').first()
+  await expect(first).toBeVisible()
+  await first.locator('.review-action--accept').click()
+  await expect(page.locator('.review-row[data-state="accepted"]').first()).toBeAttached()
+})
+
+test('audit: library stats on the expanded page', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+
+  await page.getByRole('tab', { name: 'Audit' }).click()
+  await expect(page.locator('.fld-audit-stats')).toBeVisible()
+  await expect(page.locator('.fld-audit-stats dd').first()).toHaveText('120')
+  await expect(page.locator('.fld-audit-stats').getByText('Weak links')).toBeVisible()
+})
+
+test('menu: Settings opens as a takeover page', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+
+  await page.getByRole('button', { name: 'Menu' }).click()
+  await page.getByRole('menuitem', { name: 'Settings' }).click()
+  await expect(page.locator('.fv-app.is-expanded')).toHaveCount(1)
+  await expect(page.locator('.fld-page-title', { hasText: 'Settings' })).toBeVisible()
+})
+
+test('navbar: search in the right UI changes the mosaic', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+
+  await page.locator('.fld-nav-search input').fill('didone')
+  await expect(page.locator('.fld-status-name')).toHaveText('Didone editorial')
+  await expect(page.locator('.fld-panel-sub')).toContainText('for didone')
+})
+
+test('navbar: search stays available on every page', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+
+  await page.getByRole('tab', { name: 'Upload' }).click()
+  await expect(page.getByRole('searchbox', { name: 'Search the library' })).toBeVisible()
+  await page.getByRole('searchbox', { name: 'Search the library' }).fill('didone')
+  await expect(page.locator('.fld-nav-tab.is-active')).toHaveText('Search')
+  await expect(page.locator('.fld-panel-sub')).toContainText('for didone')
+})
+
+test('search: status, panel, and lit field', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+
+  await page.getByRole('searchbox', { name: 'Search the library' }).fill('didone')
+  await expect(page.locator('.fld-status-name')).toHaveText('Didone editorial')
+  await expect(page.locator('.fld-status-count')).toHaveText('18')
+  await expect(page.locator('.fld-status-grade')).toHaveText('strong')
+  await expect(page.locator('.fld-panel-sub')).toContainText('for didone · 21 of 120')
+  await page.waitForFunction(
+    () => (window as unknown as { __fieldScene: { lit: Set<string> } }).__fieldScene?.lit?.size === 18,
+    null,
+    { timeout: 5000 },
+  )
+})
+
+test('tile click: selects the tile and opens the asset detail', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+
+  const first = page.locator('.fld-tile').first()
+  const label = await first.getAttribute('title')
+  expect(label).toBeTruthy()
+
+  // The detail replaces the mosaic inside the one right-hand window.
+  await first.click()
+  await expect(page.locator('.fld-panel-detail .asset-detail')).toBeVisible()
+  await expect(page.locator('.fld-main')).toBeVisible()
+  await expect(page.locator('.fld-panel')).toBeVisible()
+  await expect(page.locator('.fld-nav-search')).toBeVisible()
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    ),
+  ).toBe(0)
+
+  // Back returns to the mosaic: the tile stays selected.
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.fld-panel-detail')).toHaveCount(0)
+  const selectedTitle = await page.locator('.fld-tile.is-selected').first().getAttribute('title')
+  expect(selectedTitle).toBe(label)
+})
+
+test('search stays in the window: typing from detail returns to the mosaic', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+
+  const hit = await page.evaluate(() => {
+    const field = (window as unknown as { __fieldScene: any }).__fieldScene
+    const rect = field.host.getBoundingClientRect()
+    const ok = (node: { sx: number; sy: number }) =>
+      node.sx > 60 && node.sx < 560 && node.sy > 60 && node.sy < rect.height - 40
+    const candidate = field.order.find(ok)
+    return candidate ? { x: candidate.sx + rect.left, y: candidate.sy + rect.top } : null
+  })
+  expect(hit).not.toBeNull()
+  await page.mouse.click(hit!.x, hit!.y)
+  await expect(page.locator('.fld-panel-detail .asset-detail')).toBeVisible()
+
+  await page.locator('.fld-nav-search input').fill('didone')
+  await expect(page.locator('.fld-panel-detail')).toHaveCount(0)
+  await expect(page.locator('.fld-status-name')).toHaveText('Didone editorial')
+  await expect(page.locator('.fld-panel-sub')).toContainText('for didone')
+})
+
+test('node click: opens the asset detail in the right window', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+
+  // Find a node clear of the right-hand window before the detail opens.
+  const panelLeft = await page.locator('.fld-panel').evaluate((el) => el.getBoundingClientRect().left)
+  const hit = await page.evaluate((panelX) => {
+    const field = (window as unknown as { __fieldScene: any }).__fieldScene
+    const rect = field.host.getBoundingClientRect()
+    const ok = (node: { sx: number; sy: number }) =>
+      node.sx > 60 && node.sx < panelX - 30 && node.sy > 60 && node.sy < rect.height - 40
+    const candidate = field.order.find(ok) ?? field.order[0]
+    return candidate
+      ? { x: candidate.sx + rect.left, y: candidate.sy + rect.top }
+      : null
+  }, panelLeft)
+  expect(hit).not.toBeNull()
+  await page.mouse.click(hit!.x, hit!.y)
+  await expect(page.locator('.fld-panel-detail .asset-detail')).toBeVisible()
+  await expect(page.locator('.fld-main')).toBeVisible()
+  await expect(page.locator('.fld-nav-search')).toBeVisible()
+})
+
+test('field: nodes stay separated and only the selected node glows', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+  await page.waitForFunction(
+    () => (window as unknown as { __fieldScene: any }).__fieldScene?.order?.[0]?.sx > -9000,
+    null,
+    { timeout: 5000 },
+  )
+
+  const initial = await page.evaluate(() => {
+    const field = (window as unknown as { __fieldScene: any }).__fieldScene
+    let minimum = Infinity
+    for (let a = 0; a < field.order.length; a += 1) {
+      for (let b = a + 1; b < field.order.length; b += 1) {
+        const first = field.order[a]
+        const second = field.order[b]
+        minimum = Math.min(minimum, Math.hypot(first.sx - second.sx, first.sy - second.sy))
+      }
+    }
+    return {
+      minimum,
+      glows: field.order.filter((node: { glow: { alpha: number } }) => node.glow.alpha > 0).length,
+    }
+  })
+  expect(initial.minimum).toBeGreaterThan(12)
+  expect(initial.glows).toBe(0)
+
+  const panelLeft = await page.locator('.fld-panel').evaluate((el) => el.getBoundingClientRect().left)
+  const hit = await page.evaluate((panelX) => {
+    const field = (window as unknown as { __fieldScene: any }).__fieldScene
+    const rect = field.host.getBoundingClientRect()
+    const node = field.order.find(
+      (item: { sx: number; sy: number }) =>
+        item.sx > 80 && item.sx < panelX - 40 && item.sy > 80 && item.sy < rect.height - 60,
+    )
+    return node ? { x: node.sx + rect.left, y: node.sy + rect.top } : null
+  }, panelLeft)
+  expect(hit).not.toBeNull()
+
+  await page.mouse.click(hit!.x, hit!.y)
+  await expect(page.locator('.fld-panel-detail .asset-detail')).toBeVisible()
+  await page.waitForFunction(
+    () =>
+      (window as unknown as { __fieldScene: any }).__fieldScene?.order?.filter(
+        (node: { glow: { alpha: number } }) => node.glow.alpha > 0,
+      ).length === 1,
+    null,
+    { timeout: 5000 },
+  )
+})
+
+test('fit: returns the camera to the fitted view', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+
+  const fit = await page.evaluate(() => (window as unknown as { __fieldScene: any }).__fieldScene.fitZoom())
+  await page.getByRole('button', { name: 'Fit' }).click()
+  const target = await page.evaluate(() => (window as unknown as { __fieldScene: any }).__fieldScene.targetZoom)
+  expect(Math.abs(target - fit)).toBeLessThan(0.05)
+})
+
+test('type filters: narrow the mosaic to the type', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+
+  await page.getByRole('button', { name: 'PDFs' }).click()
+  await expect(page.locator('.fld-panel-sub')).toBeVisible()
+  const count = await page.locator('.fld-tile[data-kind="pdf"]').count()
+  const sub = (await page.locator('.fld-panel-sub').textContent()) ?? ''
+  expect(sub).toContain(`${count} of 120`)
+
+  await page.getByRole('button', { name: 'All' }).click()
+  await expect(page.locator('.fld-tile')).toHaveCount(120)
+})
+
+test('empty state: closest result stays, empty panel says so', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+
+  await page.getByRole('searchbox', { name: 'Search the library' }).fill('this-matches-nothing-at-all')
+  await expect(page.locator('.fld-status-grade')).toHaveText('nothing exact')
+  await expect(page.getByText('Nothing in this type matches that word')).toBeVisible()
+  await page.waitForFunction(
+    () => (window as unknown as { __fieldScene: { lit: Set<string> } }).__fieldScene?.lit?.size > 0,
+    null,
+    { timeout: 5000 },
+  )
+})

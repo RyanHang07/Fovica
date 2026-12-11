@@ -1,6 +1,8 @@
 # Fovica — Phase 0 Build Plan
 
-**Status:** Ready to build · **Date:** 2026-11-15
+**Status:** Phase 0 in build. S0–S2, S4–S7 and S9 are partial; S3 and S8 are not
+started. The verified working-tree state and the next slice plan are in
+[current-state.md](current-state.md). · **Date:** 2026-11-15 (status updated 2026-12-09)
 **Gate:** on 12 labeled queries, map + inspector beats a good filtered grid on time-to-first-useful-reference — and never dead-ends.
 
 ---
@@ -100,6 +102,12 @@ cluster_cache(query_hash, payload_json, created_at)
 
 Indices: `job(status, priority, created_at)`, `hypothesis(asset_id, status)`, `fact(facet, value)`, `asset(sha256)` unique.
 
+**Actual schema (2026-12-09):** `assets`, `asset_sources`, `layout_rows`,
+`edges`, `edge_traits`, `facet_defs`, `facet_values`, `region_defs`,
+`review_items`, `captures`, `app_settings`, `asset_text`, `cluster_cache`.
+Missing: `fact`, `hypothesis`, `run`, `batch`, `job`, `correction`, `conflict`,
+and `assets.sha256`. Dedupe therefore cannot work as specified yet.
+
 ---
 
 ## 4. Slices
@@ -107,6 +115,9 @@ Indices: `job(status, priority, created_at)`, `hypothesis(asset_id, status)`, `f
 Each ends in something visible, with an acceptance line that isn't "it compiles."
 
 ### S0 — Corpus and dictionary *(gates S4; runs in parallel)*
+
+**Status (2026-12-09):** Partial — 120 manifest rows and dictionary v2 exist;
+the 20-asset gold set and hand-answer check are missing.
 
 - Assemble 120 assets: 40 images, 40 font specimens, 20 PDF pages, 20 URL captures.
 - Open licences only: CC0, CC BY, CC BY-SA, public domain, SIL OFL. One manifest row per asset: `id, path, kind, source_url, creator, license, collected_at, notes`.
@@ -120,6 +131,9 @@ Each ends in something visible, with an acceptance line that isn't "it compiles.
 
 ### S1 — Library spine
 
+**Status (2026-12-09):** Partial — API, SQLite and the Tauri shell exist; the app
+cannot spawn the sidecar, the port is fixed at 8765, and SHA dedupe is not wired.
+
 Tauri window, React shell, FastAPI sidecar on a random loopback port, SQLite with WAL.
 
 - Import by file picker, drag-drop, clipboard paste.
@@ -131,6 +145,9 @@ Tauri window, React shell, FastAPI sidecar on a random loopback port, SQLite wit
 
 ### S2 — Deterministic facts
 
+**Status (2026-12-09):** Partial — fonts and PDFs are extracted; facts are not
+persisted; image palette/perceptual hash and URL screenshots are missing.
+
 - **Fonts:** `fontTools` → family, subfamily, `OS/2.usWeightClass`, `usWidthClass`, `fsType`, `fvar` axes, glyph count. Render a specimen with Pillow (alphabet, numerals, paragraph at three sizes) and store it as a `font_specimen` asset.
 - **PDFs:** `pypdfium2` at 150 DPI, one asset per page, cap 50; `pypdf` for text; page geometry.
 - **Images:** dimensions, aspect, dominant palette by k-means in LAB (k=5), perceptual hash for near-dupes.
@@ -140,6 +157,9 @@ Tauri window, React shell, FastAPI sidecar on a random loopback port, SQLite wit
 
 ### S3 — MCP enrichment loop
 
+**Status (2026-12-09):** Not started — the schema and agent spec exist; there is
+no stdio shim, job loop or hypothesis store.
+
 **Spike first, one day.** A minimal stdio MCP server returns one text block plus six inline images; a scratch OpenCode agent with `codemode: false` must describe all six and their burned-in indices correctly. If six do not survive, fall back to three, then to a 3×2 contact sheet. Nothing else in this slice is built until it passes.
 
 Then, per the runtime agent spec: stdio shim, three tools, 15-minute leases with `lease_misses` separate from `attempts`, structural + vocabulary + conflict gates, per-asset rejection, hypothesis promotion, repair-once, declared provenance.
@@ -147,6 +167,10 @@ Then, per the runtime agent spec: stdio shim, three tools, 15-minute leases with
 **Accept:** agent processes 20 assets end to end; killing the agent mid-batch leaves no stuck leases after expiry; re-running a completed batch changes no rows; one invalid value rejects that asset only and records `vocabulary_violation`; no filesystem path appears in any tool result.
 
 ### S4 — Cluster engine
+
+**Status (2026-12-09):** Partial — the Python and TS engines implement the five
+grades and the never-empty chain; there is no 12-query run, the local engine
+uses mock regions, and the UI does not show the resulting card.
 
 **Query parse.** Lexicon + alias match against the facet dictionary fills slots. Four slot kinds:
 
@@ -172,6 +196,10 @@ Parent terms expand through `query_expansions` in the dictionary — `serif` →
 **Accept:** 12/12 queries return a card; synthetic-vector unit tests cover all five states; a query with no lexical or facet match returns "nothing yet" rather than an exception.
 
 ### S5 — Map surface
+
+**Status (2026-12-09):** Partial — the 3D field, camera, packing, edge cap and
+selected-only glow are built; semantic-zoom tiers, per-tier edge budgets, edge
+explain and exact home restore are not verified.
 
 The primary surface. One canvas, one camera transform, one force model — but the simulation never runs on the paint path.
 
@@ -202,17 +230,26 @@ Forces: charge −900 (θ 0.9, cut at 1,800), one spring per edge with rest leng
 
 ### S6 — Cluster card and inspector
 
+**Status (2026-12-09):** Partial — the asset inspector exists; the cluster card
+(evidence, runner-up footer, near-misses, facet chips, confidence sentence) is
+not rendered anywhere.
+
 The card lives in the right column, not on a page of its own. Evidence grid, facet chips, source count that opens origins, confidence sentence, near-miss list, and the five state banners. **The runner-up is pinned in the footer**, so it is visible at every scroll position — that is the trust rule, not a layout preference. Clicking a node swaps the column to the asset inspector; clicking empty space or a region returns to the card.
 
 **Accept:** all five states render from fixtures without touching the engine; every number and edge on the card links to real rows.
 
 ### S7 — Review
 
+**Status (2026-12-09):** Partial — the queue UI exists on mock, in-memory items;
+corrections are not written and nothing survives restart.
+
 Only uncertain fields: `uncertain` entries, confidence < 0.5, conflicts, and `failed_permanent` assets. Accept / reject / edit per field, keyboard-first.
 
 **Accept:** rejecting a facet writes a correction, removes the asset from that cluster, and survives restart; re-running the agent does not resurrect it.
 
 ### S8 — Eval harness
+
+**Status (2026-12-09):** Not started — `evals/` does not exist.
 
 `evals/run.py` → `report.md`.
 
@@ -241,6 +278,9 @@ Only uncertain fields: `uncertain` entries, confidence < 0.5, conflicts, and `fa
 
 ### S9 — Shell and first run
 
+**Status (2026-12-09):** Partial — the shell exists; there is no three-step first
+run, anatomy figure or honest empty-library path. The fixture supplies 120 rows.
+
 Inbox / Explore / Review. First run is three steps — add references, enrich (with the exact OpenCode command to copy), ask — plus a labelled anatomy figure of a cluster card. No fake library rows; the demo library is Phase 1.
 
 **Accept:** an empty library is usable, honest, and never shows sample data pretending to be real.
@@ -258,6 +298,11 @@ S1 ──▶ S2 ──▶ S3 ──▶ S4 ──▶ S5 ──▶ S6 ──▶ S7
 S0 must finish before S4's real corpus run, but nothing else waits on it. S4 can be built against 20 hand-labelled fixtures from S0.
 
 Enrich **60 assets first** (the ones the 12 queries need) — two agent sessions at ten batches each — then run the gate, then finish the other 60.
+
+The re-planned execution order after the 2026-12-09 audit is **N1–N10** in
+[current-state.md](current-state.md). It keeps this dependency chain but puts the
+desktop runtime and the answer card ahead of enrichment, because the current app
+cannot start its sidecar and never renders the receipts the gate measures.
 
 ---
 

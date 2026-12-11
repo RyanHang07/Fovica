@@ -4,7 +4,12 @@ A private, local library for visual references that answers short design questio
 
 Ask `dithering`, `red`, `wide font`, `website heroes`. Get the tightest group of references that proves it — exemplars, independent-source count, clickable evidence, the runner-up and why it lost, the near-misses it excluded, and one honest sentence about confidence. When the evidence is thin, it says so at the top. It never returns nothing.
 
-**Status:** Phase 0 in build. The 120-asset corpus is assembled and verified; the map prototype is verified; the React component surface is being assembled from the component contract in `docs/components/`.
+**Status:** Phase 0 in build. The 120-asset corpus, the map/window surface and the
+query engines are in place. The packaged app cannot yet start its sidecar, the
+library spine and deterministic fact store are incomplete, the enrichment loop
+and eval harness are not started, and the answer card is not rendered. See
+[`docs/current-state.md`](docs/current-state.md) for the verified matrix and the
+N1–N10 slice plan.
 
 ## Principles
 

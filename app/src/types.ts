@@ -1,0 +1,233 @@
+/* Shared client model for Fovica.
+   The sidecar is authoritative in production; these shapes are the wire format
+   the React surface codes against. */
+
+export type FacetName =
+  | 'format'
+  | 'composition'
+  | 'type_class'
+  | 'type_style'
+  | 'hue'
+  | 'color_treatment'
+  | 'image_kind'
+  | 'technique'
+  | 'style'
+
+export type AssetKind = 'image' | 'font' | 'pdf' | 'web' | 'pdf_page' | 'website_screenshot' | 'font_specimen'
+
+export type FacetValues = Record<FacetName, string[]>
+
+export interface SourceOrigin {
+  name: string
+  host: string
+  collection: string
+  uri?: string
+  license?: string
+}
+
+/** A deterministic measurement from a local extractor. Never an agent claim. */
+export interface AssetFact {
+  name: string
+  value: string
+  unit?: string | null
+  source?: string
+  confidence?: number
+  version?: number
+}
+
+export interface Asset {
+  id: string
+  index: number
+  region: string
+  regionName: string
+  regionIndex: number
+  label: string
+  kind: AssetKind
+  facets: FacetValues
+  summary: string
+  sources: SourceOrigin[]
+  sourceCount: number
+  seed: number
+  /** Local preview. Production resolves this to a sidecar file URL. */
+  thumbnail: string
+  width?: number
+  height?: number
+  status?: 'new' | 'enriched' | 'review' | 'failed'
+  confidence?: number
+  /** Content hash of the imported file or URL. One hash = one document. */
+  documentSha?: string
+  parentId?: string
+  pageIndex?: number
+  pageCount?: number
+  /** Measured facts (font family, palette, dHash, page text…). */
+  facts?: AssetFact[]
+}
+
+export type AssetStatus = NonNullable<Asset['status']>
+
+export interface LayoutRow {
+  assetId: string
+  x: number
+  y: number
+  /** Deterministic depth in [-1, 1]. Positive is nearer the camera. */
+  z?: number
+  revision: number
+  layoutVersion?: number
+}
+
+export interface AssetSummary extends Pick<Asset,
+  'id' | 'index' | 'region' | 'regionName' | 'regionIndex' |
+  'label' | 'kind' | 'facets' | 'thumbnail' | 'width' | 'height' |
+  'status' | 'confidence'> {}
+
+export interface Trait {
+  facet: FacetName
+  value: string
+  label: string
+  weight: number
+}
+
+export interface Edge {
+  id: string
+  source: string
+  target: string
+  /** Grouping fallback edges join assets by shared traits only. They are not
+   *  likeness claims and say so when explained. */
+  kind: 'likeness' | 'trait' | 'group'
+  /** Combined likeness and rarity score, 0..1. */
+  a: number
+  traits?: Trait[]
+}
+
+export type ClusterGrade =
+  | 'strong'
+  | 'emerging'
+  | 'thin'
+  | 'thin-conjunction'
+  | 'nothing'
+
+export interface FacetSlot {
+  facet: FacetName
+  value: string
+  label: string
+}
+
+export interface FacetChip extends FacetSlot {
+  count: number
+  df: number
+}
+
+export interface EvidenceItem {
+  assetId: string
+  reason: string
+  crop?: { x: number; y: number; w: number; h: number }
+}
+
+export interface Alternative {
+  id: string
+  name: string
+  score: number
+  count: number
+  reason: string
+}
+
+export interface NearMiss {
+  assetId: string
+  label: string
+  reason: string
+  actual: string
+}
+
+export interface ClusterStats {
+  references: number
+  origins: number
+  sources: number
+}
+
+export interface ClusterResult {
+  query: string
+  anchor: string
+  title: string
+  definition: string
+  grade: ClusterGrade
+  score: number
+  confidence: string
+  components: FacetSlot[]
+  evidence: EvidenceItem[]
+  /** Every reference the result counts. The map lights exactly these, and the
+   *  inspector's count is their length, so the two can never disagree.
+   *  Optional because older sidecar payloads omit it; fall back to evidence. */
+  memberIds?: string[]
+  /** The group this answer belongs to: its name and its full size, not just
+   *  the matched count. The heading names the group; the count is the group. */
+  winner?: { id: string; name: string; count: number } | null
+  runnerUp: Alternative | null
+  alternatives: Alternative[]
+  nearMisses: NearMiss[]
+  stats: ClusterStats
+  winnerRegion: string | null
+  facetChips: FacetChip[]
+  nearestValues?: FacetChip[]
+}
+
+export interface FacetValueDef {
+  value: string
+  label: string
+  count?: number
+}
+
+export interface FacetDef {
+  name: FacetName
+  label: string
+  hue: string
+  badge: string
+  values: FacetValueDef[]
+}
+
+export interface RegionDef {
+  id: string
+  name: string
+  count: number
+}
+
+export interface ReviewItem {
+  id: string
+  assetId: string
+  label: string
+  thumbnail: string
+  concept: string
+  confidence: number
+  state: 'pending' | 'accepted' | 'rejected'
+}
+
+export type CaptureStatus =
+  | 'queued'
+  | 'analyzing'
+  | 'ready'
+  | 'needs-review'
+  | 'failed'
+
+export interface CaptureItem {
+  id: string
+  name: string
+  kind: AssetKind
+  thumbnail?: string
+  status: CaptureStatus
+  sourceUrl?: string
+  /** A local file path, kept so a failed import can be retried. */
+  sourcePath?: string
+  addedAt: string
+  error?: string
+}
+
+export interface AppSettings {
+  provider: string
+  model: string
+  budget: number
+  spent: number
+  localOnly: boolean
+  analysisDepth: 'facts' | 'standard' | 'deep'
+  darkMode: boolean
+  highContrast: boolean
+  reducedMotion: boolean
+}

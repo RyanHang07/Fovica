@@ -1,0 +1,401 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react'
+import type {
+  AppSettings,
+  Asset,
+  CaptureItem,
+  ClusterResult,
+  Edge,
+  LayoutRow,
+  ReviewItem,
+} from '../types'
+import { MOCK_CAPTURES, MOCK_REVIEW_ITEMS } from '../data/mock'
+import { useAssets, useEdges, useLayout } from '../data/hooks'
+import { ingestPaths, ingestUrls, type IngestResponse } from '../data/client'
+import { clusterName, saveClusterName } from '../lib/clusterNames'
+import { apiFetch } from '../lib/api'
+import { useQueryClient } from '@tanstack/react-query'
+import { computeEdges, computeFacetEdges, computeLayout } from '../data/graph'
+import { loadFallback } from '../data/fallback'
+import { buildClusterResult } from '../lib/query'
+
+const SETTINGS_KEY = 'fovica.settings.v1'
+
+const DEFAULT_SETTINGS: AppSettings = {
+  provider: 'OpenCode',
+  model: 'vision-agent',
+  budget: 12,
+  spent: 0,
+  localOnly: true,
+  analysisDepth: 'standard',
+  darkMode: true,
+  highContrast: false,
+  reducedMotion: false,
+}
+
+interface MapStateValue {
+  allAssets: Asset[]
+  layout: LayoutRow[]
+  edges: Edge[]
+  regions: { id: string; name: string; count: number }[]
+  query: string
+  result: ClusterResult | null
+  selectedId: string | null
+  hoveredId: string | null
+  settings: AppSettings
+  reviewItems: ReviewItem[]
+  captures: CaptureItem[]
+  runQuery: (query: string) => void
+  clearQuery: () => void
+  selectNode: (assetId: string | null) => void
+  hoverNode: (assetId: string | null) => void
+  /** Rename a cluster locally; the field, panel and status read the new name. */
+  renameRegion: (id: string, name: string) => void
+  setSettings: (next: Partial<AppSettings>) => void
+  acceptReview: (id: string) => void
+  rejectReview: (id: string) => void
+  acceptAllAbove: (threshold: number) => void
+  rejectAllBelow: (threshold: number) => void
+  retryCapture: (id: string) => void
+  addCapture: (capture: CaptureItem) => void
+  /** Import any mix of local paths and URLs; refreshes the library on success. */
+  importPaths: (paths: string[]) => Promise<IngestResponse>
+  /** Capture a URL and keep the Inbox card in sync with the result. */
+  captureUrl: (url: string) => Promise<void>
+}
+
+const MapStateContext = createContext<MapStateValue | null>(null)
+
+function baseName(path: string): string {
+  const parts = path.split(/[\\/]/).filter(Boolean)
+  return parts[parts.length - 1] ?? path
+}
+
+function kindForPath(path: string): CaptureItem['kind'] {
+  if (/^https?:\/\//i.test(path)) return 'web'
+  if (/\.pdf$/i.test(path)) return 'pdf'
+  if (/\.(ttf|otf|woff2?)$/i.test(path)) return 'font'
+  return 'image'
+}
+
+function readStoredSettings(): AppSettings {
+  const systemReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY)
+    if (!raw) return { ...DEFAULT_SETTINGS, reducedMotion: systemReducedMotion }
+    return {
+      ...DEFAULT_SETTINGS,
+      reducedMotion: systemReducedMotion,
+      ...(JSON.parse(raw) as Partial<AppSettings>),
+    }
+  } catch {
+    return { ...DEFAULT_SETTINGS, reducedMotion: systemReducedMotion }
+  }
+}
+
+export function MapStateProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient()
+  const assetsQuery = useAssets()
+  const layoutQuery = useLayout()
+  const edgesQuery = useEdges()
+  const sidecarAssets = assetsQuery.data?.items
+  const sidecarActive = !!sidecarAssets && sidecarAssets.length > 0
+
+  const fallback = loadFallback()
+  const allAssets: Asset[] = sidecarAssets && sidecarAssets.length > 0 ? (sidecarAssets as Asset[]) : fallback.assets
+
+  const [query, setQuery] = useState('')
+  const [result, setResult] = useState<ClusterResult | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [hoveredId, setHoveredId] = useState<string | null>(null)
+  const [namesVersion, setNamesVersion] = useState(0)
+  const [settings, setSettingsState] = useState<AppSettings>(readStoredSettings)
+  const [reviewItems, setReviewItems] = useState<ReviewItem[]>(MOCK_REVIEW_ITEMS)
+  const [captures, setCaptures] = useState<CaptureItem[]>(MOCK_CAPTURES)
+
+  /** Assets are authoritative on the sidecar; positions follow asynchronously. */
+  const refreshLibrary = useCallback(() => {
+    queryClient.invalidateQueries({ queryKey: ['assets'] })
+    const refreshMap = () => {
+      queryClient.invalidateQueries({ queryKey: ['layout'] })
+      queryClient.invalidateQueries({ queryKey: ['edges'] })
+    }
+    window.setTimeout(refreshMap, 900)
+    window.setTimeout(refreshMap, 2200)
+  }, [queryClient])
+
+  const captureFromImport = useCallback((result: IngestResponse) => {
+    const added: CaptureItem[] = []
+    for (const asset of result.assets) {
+      added.push({
+        id: `capture-${asset.id}`,
+        name: asset.label,
+        kind: asset.kind,
+        thumbnail: asset.thumbnail,
+        status: 'ready',
+        addedAt: 'just now',
+      })
+    }
+    for (const duplicate of result.duplicates) {
+      const isUrl = /^https?:\/\//i.test(duplicate.path)
+      added.push({
+        id: `capture-dup-${duplicate.sha256}`,
+        name: baseName(duplicate.path),
+        kind: duplicate.kind,
+        status: 'ready',
+        sourceUrl: isUrl ? duplicate.path : undefined,
+        sourcePath: isUrl ? undefined : duplicate.path,
+        addedAt: 'just now',
+        error: 'Already in the library',
+      })
+    }
+    result.failed.forEach((failure, index) => {
+      const isUrl = /^https?:\/\//i.test(failure.path)
+      added.push({
+        id: `capture-failed-${Date.now()}-${index}`,
+        name: baseName(failure.path),
+        kind: kindForPath(failure.path),
+        status: 'failed',
+        sourceUrl: isUrl ? failure.path : undefined,
+        sourcePath: isUrl ? undefined : failure.path,
+        addedAt: 'just now',
+        error: failure.error,
+      })
+    })
+    if (!added.length) return
+    setCaptures((items) => {
+      const seen = new Set(items.map((item) => item.id))
+      return [...added.filter((item) => !seen.has(item.id)), ...items]
+    })
+  }, [])
+
+  const importPaths = useCallback(
+    async (paths: string[]) => {
+      const result = await ingestPaths(paths)
+      captureFromImport(result)
+      refreshLibrary()
+      return result
+    },
+    [captureFromImport, refreshLibrary],
+  )
+
+  const captureUrl = useCallback(
+    async (url: string) => {
+      const id = `capture-url-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+      setCaptures((items) => [
+        { id, name: url, kind: 'web', status: 'analyzing', sourceUrl: url, addedAt: 'just now' },
+        ...items,
+      ])
+      const finish = (patch: Partial<CaptureItem>) => {
+        setCaptures((items) =>
+          items.map((item) => (item.id === id ? { ...item, ...patch } : item)),
+        )
+      }
+      try {
+        const result = await ingestUrls([url])
+        if (result.assets.length) {
+          const asset = result.assets[0]
+          finish({ name: asset.label, thumbnail: asset.thumbnail, status: 'ready', error: undefined })
+        } else if (result.duplicates.length) {
+          finish({ status: 'ready', error: 'Already in the library' })
+        } else {
+          finish({ status: 'failed', error: result.failed[0]?.error ?? 'Capture failed' })
+        }
+        refreshLibrary()
+      } catch (error) {
+        finish({
+          status: 'failed',
+          error: error instanceof Error ? error.message : String(error),
+        })
+      }
+    },
+    [refreshLibrary],
+  )
+
+  const assetKey = useMemo(() => allAssets.map((asset) => asset.id).join(','), [allAssets])
+
+  useEffect(() => {
+    if (!query.trim()) {
+      setResult(null)
+      return
+    }
+    // One answer: the sidecar is authoritative when the library is real;
+    // otherwise the local engine answers. Both the lit cluster and the panel
+    // read whatever lands here.
+    if (!sidecarActive) {
+      setResult(buildClusterResult(query, allAssets))
+      return
+    }
+    // Answer immediately from the local engine, then let the sidecar replace it
+    // in the same slot. The panel is never empty between query and response,
+    // and the map and panel still read one object.
+    setResult(buildClusterResult(query, allAssets))
+    let cancelled = false
+    apiFetch<ClusterResult>('/api/v1/query', {
+      method: 'POST',
+      body: JSON.stringify({ query }),
+    })
+      .then((r) => {
+        if (!cancelled) setResult(r)
+      })
+      .catch(() => {
+        if (!cancelled) setResult(buildClusterResult(query, allAssets))
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [query, assetKey, sidecarActive]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings))
+    } catch {
+      // A blocked localStorage must not block the library.
+    }
+    document.documentElement.dataset.theme = settings.darkMode ? 'dark' : 'light'
+    document.documentElement.dataset.contrast = settings.highContrast ? 'high' : 'normal'
+  }, [settings])
+
+  useEffect(() => {
+    if (settings.reducedMotion) {
+      document.documentElement.dataset.reducedMotion = 'true'
+    } else {
+      delete document.documentElement.dataset.reducedMotion
+    }
+  }, [settings.reducedMotion])
+
+  const sidecarRows = layoutQuery.data?.rows
+  const layout = useMemo(() => {
+    if (sidecarActive && sidecarRows && sidecarRows.length) return sidecarRows
+    return computeLayout(allAssets)
+  }, [sidecarActive, sidecarRows, allAssets])
+  const edges = useMemo(() => {
+    const fromSidecar = edgesQuery.data?.items ?? []
+    if (sidecarActive && fromSidecar.length) {
+      // Likeness edges exist only where CLIP embeddings do. Everything else is
+      // joined by shared traits, so the field is never a cloud of isolated dots.
+      const linked = new Set<string>()
+      for (const edge of fromSidecar) {
+        linked.add(edge.source)
+        linked.add(edge.target)
+      }
+      const isolated = allAssets.filter((asset) => !linked.has(asset.id))
+      const fill = isolated.length > 1 ? computeFacetEdges(isolated, 3) : []
+      return [...fromSidecar, ...fill]
+    }
+    const fixture = computeEdges(allAssets)
+    if (fixture.length) return fixture
+    return sidecarActive ? computeFacetEdges(allAssets) : []
+  }, [sidecarActive, edgesQuery.data, allAssets])
+  const regions = useMemo(() => {
+    const byRegion = new Map<string, { id: string; name: string; count: number }>()
+    allAssets.forEach((asset) => {
+      const current = byRegion.get(asset.region)
+      if (current) current.count += 1
+      else byRegion.set(asset.region, { id: asset.region, name: clusterName(asset.region, asset.regionName), count: 1 })
+    })
+    return Array.from(byRegion.values()).sort((a, b) => b.count - a.count)
+    // namesVersion re-reads renamed clusters from storage.
+  }, [allAssets, namesVersion]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const renameRegion = useCallback((id: string, name: string) => {
+    saveClusterName(id, name)
+    setNamesVersion((value) => value + 1)
+  }, [])
+
+  const runQuery = useCallback((next: string) => {
+    setQuery(next)
+    setSelectedId(null)
+  }, [])
+
+  const clearQuery = useCallback(() => {
+    setQuery('')
+    setResult(null)
+    setSelectedId(null)
+  }, [])
+
+  const selectNode = useCallback((assetId: string | null) => {
+    setSelectedId(assetId)
+  }, [])
+
+  const setSettings = useCallback((next: Partial<AppSettings>) => {
+    setSettingsState((current) => ({ ...current, ...next }))
+  }, [])
+
+  const acceptReview = useCallback((id: string) => {
+    setReviewItems((items) => items.map((item) => (item.id === id ? { ...item, state: 'accepted' } : item)))
+  }, [])
+  const rejectReview = useCallback((id: string) => {
+    setReviewItems((items) => items.map((item) => (item.id === id ? { ...item, state: 'rejected' } : item)))
+  }, [])
+  const acceptAllAbove = useCallback((threshold: number) => {
+    setReviewItems((items) =>
+      items.map((item) => (item.state === 'pending' && item.confidence >= threshold ? { ...item, state: 'accepted' } : item)),
+    )
+  }, [])
+  const rejectAllBelow = useCallback((threshold: number) => {
+    setReviewItems((items) =>
+      items.map((item) => (item.state === 'pending' && item.confidence < threshold ? { ...item, state: 'rejected' } : item)),
+    )
+  }, [])
+
+  const retryCapture = useCallback(
+    (id: string) => {
+      const capture = captures.find((item) => item.id === id)
+      if (!capture) return
+      setCaptures((items) => items.filter((item) => item.id !== id))
+      if (capture.sourceUrl) {
+        void captureUrl(capture.sourceUrl)
+      } else if (capture.sourcePath) {
+        void importPaths([capture.sourcePath])
+      }
+    },
+    [captures, captureUrl, importPaths],
+  )
+  const addCapture = useCallback((capture: CaptureItem) => {
+    setCaptures((items) => [capture, ...items])
+  }, [])
+
+  const value: MapStateValue = {
+    allAssets,
+    layout,
+    edges,
+    regions,
+    query,
+    result,
+    selectedId,
+    hoveredId,
+    settings,
+    reviewItems,
+    captures,
+    runQuery,
+    clearQuery,
+    selectNode,
+    hoverNode: setHoveredId,
+    renameRegion,
+    setSettings,
+    acceptReview,
+    rejectReview,
+    acceptAllAbove,
+    rejectAllBelow,
+    retryCapture,
+    addCapture,
+    importPaths,
+    captureUrl,
+  }
+
+  return <MapStateContext.Provider value={value}>{children}</MapStateContext.Provider>
+}
+
+export function useMapState(): MapStateValue {
+  const context = useContext(MapStateContext)
+  if (!context) throw new Error('useMapState must be used inside MapStateProvider')
+  return context
+}

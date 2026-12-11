@@ -1,0 +1,53 @@
+"""Migration runner for the sidecar.
+
+`schema.sql` is idempotent (`CREATE TABLE IF NOT EXISTS`), so it can be applied on
+every start. Columns added after a database already exists need an explicit
+ALTER, because `CREATE TABLE IF NOT EXISTS` will not touch an old table.
+"""
+import sqlite3
+
+
+def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
+    return {row[1] for row in rows}
+
+
+def _add_column(conn: sqlite3.Connection, table: str, column: str, decl: str) -> None:
+    if column not in _columns(conn, table):
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+
+
+def run_migrations(conn: sqlite3.Connection, schema_path: str) -> None:
+    with open(schema_path) as f:
+        sql = f.read()
+    conn.executescript(sql)
+
+    # 0002_layout_depth: persist per-asset depth so the map keeps its 2.5D
+    # structure between runs.
+    _add_column(conn, "layout_rows", "z", "REAL NOT NULL DEFAULT 0")
+    _add_column(conn, "layout_rows", "layout_version", "INTEGER")
+
+    # 0003_asset_columns: databases created before the full schema need the
+    # columns the API already selects and inserts.
+    _add_column(conn, "assets", "embedding", "BLOB")
+    _add_column(conn, "assets", "parent_id", "TEXT")
+    _add_column(conn, "assets", "page_index", "INTEGER")
+    _add_column(conn, "assets", "page_count", "INTEGER")
+
+    # 0004_document_spine: dedupe by content hash. `documents` is created by
+    # schema.sql; an existing `assets` table only needs the link column.
+    _add_column(conn, "assets", "document_sha", "TEXT")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_assets_document ON assets(document_sha)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_documents_kind ON documents(kind)"
+    )
+
+    # 0005_facts: `fact` is a new table, so schema.sql already creates it on
+    # both fresh and existing databases. Re-assert the indexes here for a
+    # database that predates the table entirely.
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_fact_asset ON fact(asset_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_fact_name ON fact(name)")
+
+    conn.commit()

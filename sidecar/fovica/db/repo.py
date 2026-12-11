@@ -1,0 +1,222 @@
+"""Repository helpers for assets, sources, documents and facts."""
+import json
+import sqlite3
+
+ASSET_COLS = [
+    "id", "asset_index", "region", "region_name", "region_index", "label", "kind",
+    "facets_json", "summary", "seed", "thumbnail", "width", "height", "status",
+    "confidence", "document_sha", "parent_id", "page_index", "page_count",
+]
+
+
+class AssetRepo:
+    def __init__(self, conn: sqlite3.Connection):
+        self.conn = conn
+
+    def count(self) -> int:
+        return self.conn.execute("SELECT COUNT(*) FROM assets").fetchone()[0]
+
+    def next_index(self) -> int:
+        """The next free row order, even when earlier imports were deleted."""
+        row = self.conn.execute(
+            "SELECT COALESCE(MAX(asset_index), -1) + 1 FROM assets"
+        ).fetchone()
+        return int(row[0]) if row else 0
+
+    def insert(self, asset: dict, sources: list[dict]) -> None:
+        self.conn.execute(
+            """INSERT INTO assets (id, asset_index, region, region_name, region_index, label, kind,
+               facets_json, summary, seed, thumbnail, width, height, status, confidence, embedding,
+               document_sha, parent_id, page_index, page_count, created_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                asset["id"], asset["asset_index"], asset["region"], asset["region_name"],
+                asset["region_index"], asset["label"], asset["kind"], json.dumps(asset["facets"]),
+                asset.get("summary"), asset["seed"], asset.get("thumbnail"), asset.get("width"),
+                asset.get("height"), asset.get("status", "new"), asset.get("confidence"),
+                asset.get("embedding"), asset.get("document_sha"), asset.get("parent_id"),
+                asset.get("page_index"), asset.get("page_count"), asset["created_at"],
+            ),
+        )
+        for source in sources:
+            self.add_source(asset["id"], source)
+
+    def add_source(self, asset_id: str, source: dict) -> bool:
+        """Add a provenance row unless this exact source is already recorded.
+
+        A re-import must never multiply source rows; a second path to the same
+        content must add its own row once.
+        """
+        existing = self.conn.execute(
+            """SELECT 1 FROM asset_sources
+               WHERE asset_id=? AND name=? AND COALESCE(host,'')=? AND
+                     COALESCE(collection,'')=? AND COALESCE(uri,'')=?
+               LIMIT 1""",
+            (
+                asset_id,
+                source.get("name") or "",
+                source.get("host") or "",
+                source.get("collection") or "",
+                source.get("uri") or "",
+            ),
+        ).fetchone()
+        if existing:
+            return False
+        self.conn.execute(
+            """INSERT INTO asset_sources (asset_id, name, host, collection, uri, license)
+               VALUES (?,?,?,?,?,?)""",
+            (
+                asset_id, source.get("name") or "", source.get("host"),
+                source.get("collection"), source.get("uri"), source.get("license"),
+            ),
+        )
+        return True
+
+    def _row_to_asset(self, row: tuple) -> dict:
+        asset = dict(zip(ASSET_COLS, row))
+        asset["facets"] = json.loads(asset.pop("facets_json"))
+        asset["sources"] = self.sources_for(asset["id"])
+        asset["sourceCount"] = len(asset["sources"])
+        return asset
+
+    def list_all(self, limit: int = 1000, offset: int = 0) -> list[dict]:
+        rows = self.conn.execute(
+            f"SELECT {', '.join(ASSET_COLS)} FROM assets ORDER BY asset_index LIMIT ? OFFSET ?",
+            (limit, offset),
+        ).fetchall()
+        return [self._row_to_asset(row) for row in rows]
+
+    def get(self, asset_id: str) -> dict | None:
+        row = self.conn.execute(
+            f"SELECT {', '.join(ASSET_COLS)} FROM assets WHERE id=?", (asset_id,)
+        ).fetchone()
+        return self._row_to_asset(row) if row else None
+
+    def sources_for(self, asset_id: str) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT name, host, collection, uri, license FROM asset_sources WHERE asset_id=?",
+            (asset_id,),
+        ).fetchall()
+        return [{"name": r[0], "host": r[1], "collection": r[2], "uri": r[3], "license": r[4]} for r in rows]
+
+    def insert_document(
+        self,
+        sha256: str,
+        kind: str,
+        page_count: int | None = None,
+        title: str | None = None,
+        source_uri: str | None = None,
+        created_at: str | None = None,
+    ) -> None:
+        self.conn.execute(
+            """INSERT OR IGNORE INTO documents
+               (sha256, kind, page_count, title, source_uri, created_at)
+               VALUES (?,?,?,?,?,?)""",
+            (sha256, kind, page_count, title, source_uri, created_at or ""),
+        )
+
+    def document(self, sha256: str) -> dict | None:
+        row = self.conn.execute(
+            "SELECT sha256, kind, page_count, title, source_uri, created_at "
+            "FROM documents WHERE sha256=?",
+            (sha256,),
+        ).fetchone()
+        if not row:
+            return None
+        cols = ["sha256", "kind", "page_count", "title", "source_uri", "created_at"]
+        return dict(zip(cols, row))
+
+    def assets_for_document(self, sha256: str) -> list[str]:
+        rows = self.conn.execute(
+            "SELECT id FROM assets WHERE document_sha=? "
+            "ORDER BY COALESCE(page_index, 0), asset_index",
+            (sha256,),
+        ).fetchall()
+        return [row[0] for row in rows]
+
+    def find_by_sha256(self, sha: str) -> str | None:
+        """The first asset holding a document with this content hash."""
+        row = self.conn.execute(
+            "SELECT id FROM assets WHERE document_sha=? "
+            "ORDER BY COALESCE(page_index, 0), asset_index LIMIT 1",
+            (sha,),
+        ).fetchone()
+        return row[0] if row else None
+
+    # -- facts -------------------------------------------------------------
+    # Facts are written only by deterministic extractors. Re-extraction is
+    # idempotent: replace the whole set for one asset rather than accumulating
+    # stale rows.
+
+    def replace_facts(self, asset_id: str, facts: list[dict], created_at: str) -> None:
+        self.conn.execute("DELETE FROM fact WHERE asset_id=?", (asset_id,))
+        self.add_facts(asset_id, facts, created_at)
+
+    def add_facts(self, asset_id: str, facts: list[dict], created_at: str) -> None:
+        rows = [
+            (
+                asset_id,
+                fact["name"],
+                str(fact["value"]),
+                fact.get("unit"),
+                fact.get("source") or "unknown",
+                float(fact.get("confidence", 1.0)),
+                int(fact.get("version", 1)),
+                int(fact.get("ordinal", 0)),
+                created_at,
+            )
+            for fact in facts
+            if fact.get("name") and fact.get("value") not in (None, "")
+        ]
+        if not rows:
+            return
+        self.conn.executemany(
+            """INSERT INTO fact
+               (asset_id, name, value, unit, source, confidence, version, ordinal, created_at)
+               VALUES (?,?,?,?,?,?,?,?,?)""",
+            rows,
+        )
+
+    def facts_for(self, asset_id: str) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT name, value, unit, source, confidence, version, ordinal "
+            "FROM fact WHERE asset_id=? ORDER BY ordinal, name",
+            (asset_id,),
+        ).fetchall()
+        return [self._row_to_fact(row) for row in rows]
+
+    def facts_for_many(self, asset_ids: list[str]) -> dict[str, list[dict]]:
+        if not asset_ids:
+            return {}
+        placeholders = ",".join("?" * len(asset_ids))
+        rows = self.conn.execute(
+            "SELECT asset_id, name, value, unit, source, confidence, version, ordinal "
+            f"FROM fact WHERE asset_id IN ({placeholders}) ORDER BY asset_id, ordinal, name",
+            asset_ids,
+        ).fetchall()
+        grouped: dict[str, list[dict]] = {asset_id: [] for asset_id in asset_ids}
+        for row in rows:
+            grouped[row[0]].append(self._row_to_fact(row[1:]))
+        return grouped
+
+    def has_facts(self, asset_id: str) -> bool:
+        row = self.conn.execute(
+            "SELECT 1 FROM fact WHERE asset_id=? LIMIT 1", (asset_id,)
+        ).fetchone()
+        return row is not None
+
+    def fact_count(self) -> int:
+        return self.conn.execute("SELECT COUNT(*) FROM fact").fetchone()[0]
+
+    @staticmethod
+    def _row_to_fact(row: tuple) -> dict:
+        name, value, unit, source, confidence, version, ordinal = row
+        return {
+            "name": name,
+            "value": value,
+            "unit": unit,
+            "source": source,
+            "confidence": confidence,
+            "version": version,
+            "ordinal": ordinal,
+        }
