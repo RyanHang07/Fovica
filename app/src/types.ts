@@ -142,6 +142,12 @@ export interface ClusterStats {
   references: number
   origins: number
   sources: number
+  /** A conjunction has no full references; this counts the assets that carry
+   *  at least one anchor and are lit as partial matches. */
+  partial?: number
+  /** A `nothing` answer counts no references; this counts the nearest rows it
+   *  still lights. */
+  nearest?: number
 }
 
 export interface ClusterResult {
@@ -154,9 +160,8 @@ export interface ClusterResult {
   confidence: string
   components: FacetSlot[]
   evidence: EvidenceItem[]
-  /** Every reference the result counts. The map lights exactly these, and the
-   *  inspector's count is their length, so the two can never disagree.
-   *  Optional because older sidecar payloads omit it; fall back to evidence. */
+  /** Every row the result lights. `stats.references` (or `partial`/`nearest`)
+   *  counts exactly this set, so the map and the answer can never disagree. */
   memberIds?: string[]
   /** The group this answer belongs to: its name and its full size, not just
    *  the matched count. The heading names the group; the count is the group. */

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, ArrowsClockwise, MagnifyingGlass, X } from '@phosphor-icons/react'
 import type { Asset } from '../types'
 import { KIND_FILTERS, type KindFilter } from './kind'
@@ -20,6 +20,10 @@ export interface FieldPanelProps {
   detail?: ReactNode
   /** Body for an expanded page (Library, Clusters, Upload, ...). */
   page?: ReactNode
+  /** The answer sheet, rendered over the bottom of the side window. */
+  answer?: ReactNode
+  answerVisible?: boolean
+  onAnswerReopen?: () => void
   // Search page (the side-window mosaic).
   assets: Asset[]
   total: number
@@ -50,6 +54,9 @@ export function FieldPanel({
   onClearSearch,
   detail,
   page,
+  answer,
+  answerVisible,
+  onAnswerReopen,
   assets,
   total,
   kind,
@@ -61,6 +68,25 @@ export function FieldPanel({
   onSelect,
   onHover,
 }: FieldPanelProps) {
+  const dockRef = useRef<HTMLDivElement>(null)
+  const [dockHeight, setDockHeight] = useState(0)
+  const answerShown = Boolean(answer && answerVisible)
+
+  // The sheet floats over the mosaic. Measuring it lets the scroll area keep a
+  // matching bottom gap, so the last row can always clear the card.
+  useLayoutEffect(() => {
+    const node = dockRef.current
+    if (!node) {
+      setDockHeight(0)
+      return
+    }
+    const measure = () => setDockHeight(node.getBoundingClientRect().height)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [answerShown, assets.length, searchValue])
+
   return (
     <aside className={`fld-panel${expanded ? ' is-expanded' : ''}`} aria-label="Library">
       {header}
@@ -171,7 +197,10 @@ export function FieldPanel({
             ))}
           </div>
 
-          <div className="fld-panel-scroll">
+          <div
+            className="fld-panel-scroll"
+            style={answerShown ? { paddingBottom: dockHeight + 18 } : undefined}
+          >
             {assets.length ? (
               <Mosaic
                 assets={assets}
@@ -188,6 +217,16 @@ export function FieldPanel({
               </div>
             )}
           </div>
+
+          {answerShown ? (
+            <div className="fld-answer-dock" ref={dockRef}>
+              {answer}
+            </div>
+          ) : answer && onAnswerReopen ? (
+            <button type="button" className="fld-answer-reopen" onClick={onAnswerReopen}>
+              Show answer
+            </button>
+          ) : null}
         </>
       )}
     </aside>

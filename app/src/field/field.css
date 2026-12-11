@@ -324,6 +324,11 @@
   font-variant-numeric: tabular-nums;
 }
 
+.fld-status-unit {
+  color: var(--ink-3);
+  font-size: var(--text-11);
+}
+
 .fld-status-grade {
   margin-left: auto;
   flex: 0 0 auto;
@@ -480,6 +485,44 @@
 
 .fld-panel-scroll::-webkit-scrollbar-track {
   background: transparent;
+}
+
+/* The answer sheet floats over the mosaic and rises from the window's bottom
+   edge. The scroll area gets a matching bottom gap in FieldPanel. */
+.fld-answer-dock {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 6;
+  display: flex;
+  max-height: min(68%, 560px);
+  pointer-events: auto;
+}
+
+.fld-answer-reopen {
+  appearance: none;
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  z-index: 6;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-family: var(--font-ui);
+  font-size: var(--text-12);
+  white-space: nowrap;
+}
+
+.fld-answer-reopen:hover {
+  border-color: var(--line-control);
+  color: var(--ink);
 }
 
 .fld-grid {

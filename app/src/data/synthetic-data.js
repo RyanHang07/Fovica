@@ -401,7 +401,10 @@ const SEED = 0x5f0f1ca;
       const i = Math.floor(rng() * pool.length);
       out.push(pool.splice(i, 1)[0]);
     }
-    return out;
+    // Source lists repeat a value on purpose (two neutral inks in one region).
+    // The picks must still be distinct: one reference cannot carry the same
+    // facet value twice. Dedupe after the draw keeps the RNG sequence stable.
+    return [...new Set(out)];
   }
 
   function facetLabel(facet, value) {

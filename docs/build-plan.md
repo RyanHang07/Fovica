@@ -230,9 +230,11 @@ Forces: charge −900 (θ 0.9, cut at 1,800), one spring per edge with rest leng
 
 ### S6 — Cluster card and inspector
 
-**Status (2026-12-09):** Partial — the asset inspector exists; the cluster card
-(evidence, runner-up footer, near-misses, facet chips, confidence sentence) is
-not rendered anywhere.
+**Status (2026-12-10):** Done — the answer sheet renders in the right window on
+Search: grade word + hairline rule, labelled counts, confidence sentence,
+evidence rows with reasons, facet chips, source popover, near-miss disclosure and
+a pinned runner-up footer. `nothing` still names its nearest rows. The asset
+inspector stays in the same column. The Clusters page is still group strips.
 
 The card lives in the right column, not on a page of its own. Evidence grid, facet chips, source count that opens origins, confidence sentence, near-miss list, and the five state banners. **The runner-up is pinned in the footer**, so it is visible at every scroll position — that is the trust rule, not a layout preference. Clicking a node swaps the column to the asset inspector; clicking empty space or a region returns to the card.
 

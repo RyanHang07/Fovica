@@ -964,7 +964,7 @@ export function AssetDetail({
                     {facet.label}
                   </dt>
                   <dd>
-                    {asset.facets[facet.name].map((value) => (
+                    {[...new Set(asset.facets[facet.name])].map((value) => (
                       <span className="asset-attr-chip" key={value}>
                         {valueLabel(facet.name, value)}
                       </span>

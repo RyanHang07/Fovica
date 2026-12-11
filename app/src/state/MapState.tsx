@@ -116,6 +116,16 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const [namesVersion, setNamesVersion] = useState(0)
+  const regions = useMemo(() => {
+    const byRegion = new Map<string, { id: string; name: string; count: number }>()
+    allAssets.forEach((asset) => {
+      const current = byRegion.get(asset.region)
+      if (current) current.count += 1
+      else byRegion.set(asset.region, { id: asset.region, name: clusterName(asset.region, asset.regionName), count: 1 })
+    })
+    return Array.from(byRegion.values()).sort((a, b) => b.count - a.count)
+    // namesVersion re-reads renamed clusters from storage.
+  }, [allAssets, namesVersion]) // eslint-disable-line react-hooks/exhaustive-deps
   const [settings, setSettingsState] = useState<AppSettings>(readStoredSettings)
   const [reviewItems, setReviewItems] = useState<ReviewItem[]>(MOCK_REVIEW_ITEMS)
   const [captures, setCaptures] = useState<CaptureItem[]>(MOCK_CAPTURES)
@@ -230,13 +240,13 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
     // otherwise the local engine answers. Both the lit cluster and the panel
     // read whatever lands here.
     if (!sidecarActive) {
-      setResult(buildClusterResult(query, allAssets))
+      setResult(buildClusterResult(query, allAssets, regions))
       return
     }
     // Answer immediately from the local engine, then let the sidecar replace it
     // in the same slot. The panel is never empty between query and response,
     // and the map and panel still read one object.
-    setResult(buildClusterResult(query, allAssets))
+    setResult(buildClusterResult(query, allAssets, regions))
     let cancelled = false
     apiFetch<ClusterResult>('/api/v1/query', {
       method: 'POST',
@@ -246,12 +256,12 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
         if (!cancelled) setResult(r)
       })
       .catch(() => {
-        if (!cancelled) setResult(buildClusterResult(query, allAssets))
+        if (!cancelled) setResult(buildClusterResult(query, allAssets, regions))
       })
     return () => {
       cancelled = true
     }
-  }, [query, assetKey, sidecarActive]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [query, assetKey, sidecarActive, regions]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     try {
@@ -294,16 +304,6 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
     if (fixture.length) return fixture
     return sidecarActive ? computeFacetEdges(allAssets) : []
   }, [sidecarActive, edgesQuery.data, allAssets])
-  const regions = useMemo(() => {
-    const byRegion = new Map<string, { id: string; name: string; count: number }>()
-    allAssets.forEach((asset) => {
-      const current = byRegion.get(asset.region)
-      if (current) current.count += 1
-      else byRegion.set(asset.region, { id: asset.region, name: clusterName(asset.region, asset.regionName), count: 1 })
-    })
-    return Array.from(byRegion.values()).sort((a, b) => b.count - a.count)
-    // namesVersion re-reads renamed clusters from storage.
-  }, [allAssets, namesVersion]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const renameRegion = useCallback((id: string, name: string) => {
     saveClusterName(id, name)

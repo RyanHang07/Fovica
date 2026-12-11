@@ -117,7 +117,17 @@ export function Controller({
 }: ControllerProps) {
   const winner = result?.winner ?? null
   const answerName = winner?.name ?? result?.title ?? ''
-  const answerCount = result?.stats.references ?? 0
+  // The status number always names the same rows the map lights: partial
+  // matches for a conjunction, nearest rows for nothing, references otherwise.
+  const answerCount = result
+    ? result.grade === 'thin-conjunction'
+      ? (result.stats.partial ?? 0)
+      : result.grade === 'nothing'
+        ? (result.stats.nearest ?? 0)
+        : result.stats.references
+    : 0
+  const countUnit =
+    result?.grade === 'thin-conjunction' ? 'partial' : result?.grade === 'nothing' ? 'nearest' : ''
 
   return (
     <section className="fld-panel-header" aria-label="Library header">
@@ -190,6 +200,7 @@ export function Controller({
           <>
             <span className="fld-status-name">{answerName}</span>
             <span className="fld-status-count">{answerCount}</span>
+            {countUnit ? <span className="fld-status-unit">{countUnit}</span> : null}
             <span className="fld-status-grade">{GRADE_WORD[result.grade]}</span>
           </>
         ) : (

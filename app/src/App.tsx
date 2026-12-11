@@ -6,6 +6,7 @@ import { ReviewQueue } from './review/ReviewQueue'
 import { CaptureInbox } from './capture/CaptureInbox'
 import { Settings } from './settings/Settings'
 import { AssetDetail } from './asset/AssetDetail'
+import { AnswerCard } from './answer/AnswerCard'
 import { FieldCanvas } from './field/FieldCanvas'
 import { Controller } from './field/Controller'
 import { FieldPanel } from './field/FieldPanel'
@@ -74,6 +75,7 @@ function Shell() {
   const [navPage, setNavPage] = useState<NavPage>('search')
   const [librarySort, setLibrarySort] = useState<LibrarySort>('relevant')
   const [panelInset, setPanelInset] = useState(0)
+  const [answerOpen, setAnswerOpen] = useState(true)
   const panelSlotRef = useRef<HTMLDivElement>(null)
   // Read by handlers that run outside React's render (Escape, search typing).
   const navPageRef = useRef(navPage)
@@ -85,6 +87,7 @@ function Shell() {
 
   useEffect(() => {
     setDraft(query)
+    if (query.trim()) setAnswerOpen(true)
   }, [query])
 
   // Search is live: the field lights as the word settles. The local engine
@@ -227,12 +230,7 @@ function Shell() {
     return filtered
   }, [libraryStatus, librarySort, matches, panelAssets])
 
-  const litIds = useMemo(() => {
-    const ids = result?.memberIds?.length
-      ? result.memberIds
-      : (result?.evidence.map((item) => item.assetId) ?? [])
-    return new Set(ids)
-  }, [result])
+  const litIds = useMemo(() => new Set(result?.memberIds ?? []), [result])
 
   // Clicking a reference opens its detail in the window, on whatever page is
   // showing, and selects it on the map.
@@ -248,6 +246,7 @@ function Shell() {
     (value: string) => {
       setDraft(value)
       setDetailAssetId(null)
+      setAnswerOpen(true)
       if (!SEARCHABLE_PAGES.has(navPageRef.current)) goToPage('search')
     },
     [goToPage],
@@ -256,8 +255,22 @@ function Shell() {
   const clearSearch = useCallback(() => {
     setDraft('')
     setDetailAssetId(null)
+    setAnswerOpen(true)
     clearQuery()
   }, [clearQuery])
+
+  // A facet chip appends its value to the typed query, so the answer narrows in
+  // place instead of opening a second input or a client-only filter.
+  const refineAnswer = useCallback(
+    (text: string) => {
+      const base = draft.trim()
+      const already = base.toLowerCase().includes(text.toLowerCase())
+      setDraft(base ? (already ? base : `${base} ${text}`) : text)
+      setAnswerOpen(true)
+      if (!SEARCHABLE_PAGES.has(navPageRef.current)) goToPage('search')
+    },
+    [draft, goToPage],
+  )
 
   const browseFiles = async () => {
     try {
@@ -369,6 +382,17 @@ function Shell() {
   }
 
   const tiles = { selectedId, onSelect: selectItem, onHover: hoverNode }
+
+  const answer =
+    result && !detailAsset && !expanded ? (
+      <AnswerCard
+        result={result}
+        assets={allAssets}
+        onOpen={selectItem}
+        onRefine={refineAnswer}
+        onHide={() => setAnswerOpen(false)}
+      />
+    ) : null
 
   const page =
     navPage === 'library' ? (
@@ -503,6 +527,9 @@ function Shell() {
             ) : null
           }
           page={page}
+          answer={answer}
+          answerVisible={answerOpen}
+          onAnswerReopen={() => setAnswerOpen(true)}
           assets={panelAssets}
           total={allAssets.length}
           kind={kind}

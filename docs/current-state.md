@@ -1,12 +1,14 @@
 # Fovica — current state and next slices
 
-Updated 2026-12-09. This file records what the working tree actually does, then
+Updated 2026-12-10. This file records what the working tree actually does, then
 breaks the remaining work into slices. It supersedes older status claims where
 they disagree.
 
-The repository is still Phase 0. The map and its window are built and tested
-against a synthetic fixture. The real library spine, deterministic fact store,
-enrichment loop, answer card, review persistence and eval harness are not.
+The repository is still Phase 0. The map, its window, the desktop runtime, the
+document spine, the deterministic fact store and the answer surface are built.
+The answer card is verified against the synthetic fixture and the Python engine
+against the committed corpus manifest. The enrichment loop, review persistence
+and eval harness are not.
 
 ---
 
@@ -16,16 +18,18 @@ enrichment loop, answer card, review persistence and eval harness are not.
 |---|---|
 | `npx tsc -b` | Pass |
 | `npm run build` | Pass (Vite chunk-size / ineffective-dynamic-import warnings only) |
-| Playwright `field.spec.ts` + `viewports.spec.ts` | **53 of 53 pass** in 2.4 min |
+| `npm run lint` | Pass; warnings only (pre-existing, plus the deliberate `namesVersion` dependency) |
+| Playwright `field.spec.ts` + `viewports.spec.ts` | **57 of 57 pass** in 2.6 min |
 | `graphify update . --no-cluster` | Pass; 2,871 nodes / 5,610 edges, AST-only |
 | `python -m compileall sidecar/fovica` | Pass |
-| Sidecar unit tests (`python -m pytest tests -q`) | **12 pass** (facts, palette, private URL, restart, API, plus the five library tests) |
+| Sidecar unit tests (`python -m pytest tests -q`) | **29 pass** (12 existing + 17 cluster-engine tests over the 12 labelled queries) |
 | `fovica.backfill --facts` on the real DB | 120 assets / 4,082 facts; 40/40 font families, weights and widths match the manifest; palette + dHash on 80 rasters |
 
 The suite passes against the synthetic fixture: it runs at `localhost:5173`
 with no sidecar on `127.0.0.1:8765`. Starting the sidecar switches the app to
-the real corpus, whose seeded sources are all `local/corpus`; the fixture-tuned
-`didone` count and grade therefore differ. Run the e2e suite Vite-only.
+the real corpus, whose seeded sources are all `local/corpus`; the fixture
+therefore reports different origins and grades. In both modes the panel's
+number counts exactly the rows the field lights. Run the e2e suite Vite-only.
 
 `graphify` was refreshed with `--no-cluster`, which re-extracts code through the
 local AST and does not call an LLM or analyse documents. Two scratch files,
@@ -75,6 +79,23 @@ be removed or ignored.
 - Settings page: local-only framing, provider/budget/depth/taxonomy/backup
   sections. Settings persist in local storage.
 - Desktop-only: no accounts, sync, sharing or mobile layout.
+
+### Answer surface
+
+- A query opens a sheet from the bottom of the one right-hand window, over the
+  reference mosaic. The mosaic keeps a measured bottom gap so its last row can
+  clear the sheet; hiding the sheet leaves a "Show answer" pill.
+- The sheet shows a typographic grade word with a hairline strength rule, the
+  answer name, labelled counts, one confidence sentence, evidence rows
+  (thumbnail + label + reason), facet chips that append to the query, a
+  collapsed near-miss disclosure and a runner-up footer that stays pinned while
+  the evidence scrolls. With no runner-up it says so instead of hiding.
+- `thin-conjunction` reads `0 full matches · N partial`; `nothing` reads
+  `0 matches · nearest N`. The field lights exactly `memberIds` in every case,
+  so the card's count and the map's highlighted set are the same rows.
+- The source count opens a popover of the member rows' real hosts and
+  collections. Clicking evidence or a near-miss opens the reference and selects
+  its node.
 
 ### Sidecar
 
@@ -126,9 +147,9 @@ replaces it when available.
 | **S1** Library spine | **Partial** | Tauri 2 shell, React, FastAPI, SQLite/WAL, file picker, ingest endpoints; Tauri spawns/stops the Python sidecar on a per-launch loopback port with a fixed `dev` token and app-data DB/library; SHA-256 document dedupe, picker + drag-drop + clipboard import, URL field, persisted status badge and Library status filter | Sidecar is not yet bundled/frozen; assets are still keyed per page, not by `assets.sha256` unique (dedupe lives in `documents`) |
 | **S2** Deterministic facts | **Done** | `fact` table (one row per measurement, multi-value ordinals); image LAB k-means palette (k=5), 64-bit dHash and dominant colour; fontTools family/weight/width/licence; per-page PDF facts; Playwright 1440×900 viewport + 3-screen capture with private-host blocking; facts returned by `/assets` and shown in AssetDetail; `python -m fovica.backfill --facts` fills seeded rows | Facts are local; the MCP enrichment loop does not read them yet (N5) |
 | **S3** MCP enrichment | **Missing** | `schema/enrichment.schema.json` and `docs/agent-spec.md` only | No stdio shim, tools, jobs, batches, leases, gates, hypothesis promotion, repair or provenance; facets are curated tags |
-| **S4** Cluster engine | **Partial** | Python engine + TS fallback; five grades; never-empty chain; evidence, runner-up, near-misses and facet chips in the result type | No 12-query acceptance run; local engine uses `MOCK_REGIONS`; no parity test between the Python and TS engines |
+| **S4** Cluster engine | **Partial** | Python engine + TS fallback; five grades; never-empty chain; evidence, runner-up, near-misses and facet chips; both engines take the live region list; `test_cluster.py` runs the 12 labelled queries and asserts count/member parity | No shared Python/TS parity fixture; the 12 queries are exercised in Python only |
 | **S5** Map surface | **Partial** | 3D layout, camera, depth sort, packing, edge cap, selected-only glow, click/hover, fit | No semantic-zoom tiers or per-tier edge budgets (120/24/6); no edge explain/tooltip; hit test is linear screen-space, not the planned world grid; exact home-restore and query-lens tween are not verified |
-| **S6** Cluster card + inspector | **Partial** | Asset inspector in the window; lit map group; status line names winner and grade | The card is not rendered: no evidence list, runner-up footer, near-misses, facet chips, source-count drilldown or confidence sentence; Clusters page is only group strips |
+| **S6** Cluster card + inspector | **Done** | Answer sheet with grade, labelled counts, confidence sentence, evidence rows, facet chips, source popover, near-miss disclosure and a pinned honest runner-up footer; `nothing` still names its nearest rows; asset inspector stays in the window | Clusters page is still group strips, not cluster cards |
 | **S7** Review | **Partial** | Review queue UI with accept/reject and batch actions | Items are mock and in memory; no corrections, no conflict/failed queues, no restart persistence, no removal from clusters |
 | **S8** Eval harness | **Missing** | None | `evals/` does not exist; no 12-query proxy run or human pass |
 | **S9** Shell + first run | **Partial** | Shell, menu, empty search state | No three-step first run, no OpenCode command, no anatomy figure, no honest empty-library path; fixture supplies 120 rows even with no library |
@@ -147,10 +168,12 @@ replaces it when available.
    seeded library the app renders the real 120 assets; the fixture remains only
    as the no-sidecar fallback. There is still no automated integration test
    against the live sidecar.
-3. **The answer has no receipts.** `ClusterResult` already carries evidence,
-   runner-up, near-misses, facet chips and a confidence sentence, but the window
-   renders only the status line. This is the product's central promise and it is
-   missing from the UI.
+3. **The answer now has receipts.** The right window renders the full cluster
+   card: grade, labelled counts, confidence sentence, evidence rows, facet chips,
+   source popover, near-miss disclosure and a pinned runner-up. The next gap is
+   renderer confidence: the card is calibrated on the synthetic fixture, and the
+   real corpus has a single `local/corpus` origin per row, so its grades stay
+   thin until real multi-host sources are imported.
 4. **Facets are curated, not enriched.** `taxonomy.facets_for()` reads
    `demo_tags` from the manifest. There is no `fact`, `hypothesis`, `run`,
    `batch`, `job`, `correction` or `conflict` table, and no enrichment agent.
@@ -255,19 +278,34 @@ Each slice ends in something visible or checkable.
   captured. Bundled Chromium must be installed once with
   `python -m playwright install chromium` (the dependency is declared).
 
-### N4 — Answer surface (cluster card)
+### N4 — Answer surface (cluster card) — **Done**
 
-- Render the cluster card in the right window on Search: grade banner, evidence
-  rows with reasons, runner-up pinned in the footer, near-misses, facet chips,
-  source count, and the confidence sentence.
-- For `nothing`, show nearest values and an honest closest-reference note; never
-  an empty panel.
-- Clicking evidence selects the node and opens its detail; map lit set stays
-  equal to `memberIds`.
-- Replace `MOCK_REGIONS` in the local engine with the real region list.
-- **Accept:** all five states render from fixtures without the engine; every
-  number links to a real row; the runner-up is visible at every scroll; the
-  `didone` 19/18 mismatch is resolved.
+- The sheet rises from the bottom of the one right-hand window over the reference
+  mosaic: a typographic grade word with a hairline strength rule, the answer name,
+  labelled counts, one confidence sentence, evidence rows (thumbnail + label +
+  reason), facet chips, a collapsed near-miss disclosure and a pinned runner-up
+  footer. Hiding it leaves a "Show answer" pill; the mosaic gets a measured
+  bottom gap while it is open.
+- `thin-conjunction` reads `0 full matches · N partial`; `nothing` reads
+  `0 matches · nearest N` and still lists the nearest rows with a
+  "Nearest reference" reason. The panel is never empty.
+- Clicking an evidence row or a near-miss opens the reference and selects its
+  node. The facet chips append to the typed query and re-run it in place. The
+  source count opens a popover of the member rows' real hosts and collections.
+- The Python engine and the local TS engine both take the live region list; the
+  local engine derives regions from the loaded assets instead of `MOCK_REGIONS`.
+  `memberIds` is always the exact set counted by `stats.references`, `partial` or
+  `nearest`, so the map's lit set and the card's number cannot disagree.
+- The conjunction definition is now "no single reference carries both anchors"
+  (zero full matches), not "fewer than two", so one full match stays a thin
+  answer rather than a false conjunction.
+- **Verified:** `sidecar/tests` 29 pass, including 17 cluster-engine tests that
+  run the 12 labelled corpus queries and assert count/member parity, conjunction
+  partials and honest `nothing`. Playwright is 57/57, including four answer tests
+  (full sheet + hide/reopen + chip refine, conjunction partials, nothing/nearest,
+  near-miss expansion) and an updated empty-state test. Checked at 1440×900 in
+  both themes; the real DB answers `brutalist web` with 0 full / 20 partial and
+  `glitch` with nearest 3.
 
 ### N5 — Enrichment loop (MCP)
 

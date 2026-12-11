@@ -258,6 +258,7 @@ class ClusterEngine:
                 nearest_values.append({'facet': f, 'value': v, 'label': self.value_label(f, v),
                     'count': sum(1 for a in assets if v in a.get('facets', {}).get(f, [])),
                     'df': self.df.get(key, 1)})
+            member_ids = [a['id'] for a in nearest]
             winner = nearest[0] if nearest else None
             runner_id = None
             for r in self.region_list:
@@ -279,13 +280,15 @@ class ClusterEngine:
                 'confidence': confidence_for('nothing', 0, 0, slots, unknown),
                 'components': slots,
                 'evidence': [{'assetId': a['id'], 'reason': 'Nearest reference. Inspect it, but do not treat it as a match.'} for a in nearest],
-                # No references clear the bar, so nothing is lit as a match.
-                'memberIds': [],
+                # Nothing clears the bar, so `references` stays zero. The
+                # nearest references are still lit so the card's "nearest 3"
+                # and the map's highlighted set are the same rows.
+                'memberIds': member_ids,
                 'winner': self.region_info(winner.get('region') if winner else None),
                 'runnerUp': runner_up,
                 'alternatives': [runner_up] if runner_up else [],
                 'nearMisses': [],
-                'stats': {'references': 0, 'origins': 0, 'sources': 0},
+                'stats': {'references': 0, 'origins': 0, 'sources': 0, 'nearest': len(member_ids)},
                 'winnerRegion': winner.get('region') if winner else None,
                 'facetChips': [],
                 'nearestValues': nearest_values[:4],
@@ -341,7 +344,9 @@ class ClusterEngine:
         region_counts.sort(key=lambda rc: (-(hint_boost(rc)), -(len(rc['tight'])), -(len(rc['any']))))
 
         winner = region_counts[0]
-        conjunction = len(slots) > 1 and len(all_slot_matches) < 2
+        # A conjunction is two anchors that no single reference carries together.
+        # One full match is thin evidence, not a conjunction.
+        conjunction = len(slots) > 1 and len(all_slot_matches) == 0
         if len(all_slot_matches) >= 2:
             cluster = list(dict.fromkeys(a['id'] for a in all_slot_matches))
         else:
@@ -352,15 +357,26 @@ class ClusterEngine:
                             key=lambda a: -self.slot_match_count(a, slots))[:3 - len(cluster_assets)]
             cluster_assets = list(dict.fromkeys(a['id'] for a in cluster_assets + extras))
             cluster_assets = [next(a for a in assets if a['id'] == cid) for cid in cluster_assets]
+        # Padding can add references after the original cluster was built.
+        # `memberIds` must be the same set that `stats.references` counts.
+        cluster = [a['id'] for a in cluster_assets]
         references = len(cluster_assets)
         origins = len(self.unique_origins(cluster_assets))
         if conjunction:
             grade = 'thin-conjunction'
-        elif len(all_slot_matches) < 3:
-            grade = 'thin'
+            # Every asset that carries at least one anchor is a partial match;
+            # the map lights exactly this set and the card names it as partial.
+            member_assets = any_slot_matches
+            references = 0
+            origins = 0
         else:
-            grade = grade_for(references, origins, False)
-        cluster_ids = set(a['id'] for a in cluster_assets)
+            member_assets = cluster_assets
+            if len(all_slot_matches) < 3:
+                grade = 'thin'
+            else:
+                grade = grade_for(references, origins, False)
+        member_ids = [a['id'] for a in member_assets]
+        cluster_ids = set(member_ids)
 
         runner_region = None
         for rc in region_counts:
@@ -426,7 +442,7 @@ class ClusterEngine:
 
         winner_region_def = next((r for r in self.region_list if r['id'] == winner['region']['id']), self.region_list[0] if self.region_list else None)
         near_misses = make_near_misses(cluster_ids, slots, assets)
-        facet_chips = self.facet_chips(cluster_assets, slots, {})
+        facet_chips = self.facet_chips(member_assets if conjunction else cluster_assets, slots, {})
 
         return {
             'query': trimmed,
@@ -438,14 +454,16 @@ class ClusterEngine:
             'confidence': confidence_for(grade, references, origins, slots, unknown),
             'components': slots,
             'evidence': evidence,
-            # Exactly the references counted in stats.references. The field
-            # lights these and nothing else.
-            'memberIds': cluster,
+            # The field lights exactly `memberIds`. For a conjunction these are
+            # the partial matches; `stats.partial` is their count. For every
+            # other grade they are the references, and `stats.references` counts
+            # the same rows.
+            'memberIds': member_ids,
             'winner': self.region_info(winner_region_def['id']) if winner_region_def else None,
             'runnerUp': runner_up,
             'alternatives': alternatives,
             'nearMisses': near_misses,
-            'stats': ({'references': 0, 'origins': 0, 'sources': 0} if conjunction else
+            'stats': ({'references': 0, 'origins': 0, 'sources': 0, 'partial': len(member_ids)} if conjunction else
                       {'references': references, 'origins': origins, 'sources': len(self.unique_sources(cluster_assets))}),
             'winnerRegion': winner_region_def['id'] if winner_region_def else None,
             'facetChips': facet_chips,

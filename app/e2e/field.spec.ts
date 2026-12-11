@@ -286,6 +286,135 @@ test('search: status, panel, and lit field', async ({ page }) => {
   )
 })
 
+/** The answer sheet is the one surface a query produces: grade, counts,
+ *  evidence, source popover, a pinned runner-up and a disclosure for misses. */
+test('answer: the sheet shows one coherent answer, then hides and reopens', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+
+  await page.getByRole('searchbox', { name: 'Search the library' }).fill('didone')
+  const card = page.locator('.ans-card')
+  await expect(card).toBeVisible()
+  await expect(card.locator('.ans-title')).toHaveText('Didone editorial')
+  await expect(card.locator('.ans-grade-word')).toHaveText('strong')
+
+  const counts = card.locator('.ans-count')
+  await expect(counts.nth(0)).toContainText('references')
+  await expect(counts.nth(0).locator('.ans-count-value')).toHaveText('18')
+  await expect(counts.nth(1)).toContainText('origins')
+
+  // Every source number opens the real origins it counts.
+  const sourceButton = card.locator('.ans-source-button')
+  await expect(sourceButton).toBeVisible()
+  await sourceButton.click()
+  await expect(card.locator('.ans-source-pop')).toBeVisible()
+  expect(await card.locator('.ans-source-row').count()).toBeGreaterThan(0)
+  await card.locator('.ans-source-scrim').click({ position: { x: 3, y: 3 } })
+  await expect(card.locator('.ans-source-pop')).toHaveCount(0)
+
+  // The runner-up stays pinned while the evidence body scrolls.
+  await card.locator('.ans-body').evaluate((element) => {
+    element.scrollTop = element.scrollHeight
+  })
+  await expect(card.locator('.ans-runner')).toBeVisible()
+  await expect(card.locator('.ans-runner')).toContainText('Runner-up')
+
+  // An evidence row opens the reference and selects its node.
+  await card.locator('.ans-evidence-row').first().click()
+  await expect(page.locator('.fld-panel-detail .asset-detail')).toBeVisible()
+  await expect(page.locator('.fld-panel-detail .asset-detail')).toContainText('Didone')
+  await page.keyboard.press('Escape')
+  await expect(card).toBeVisible()
+
+  // Hiding leaves the query in place and a reopen control on the mosaic.
+  await card.locator('.ans-hide').click()
+  await expect(card).toHaveCount(0)
+  const reopen = page.locator('.fld-answer-reopen')
+  await expect(reopen).toHaveText('Show answer')
+  // With the sheet hidden the mosaic gets its normal bottom gap back.
+  const padding = await page.locator('.fld-panel-scroll').evaluate((element) => getComputedStyle(element).paddingBottom)
+  expect(parseFloat(padding)).toBeLessThan(30)
+  await reopen.click()
+  await expect(card).toBeVisible()
+
+  // A facet chip appends to the typed query and re-runs the answer.
+  const chip = card.locator('.ans-chip').first()
+  const chipLabel = (await chip.innerText()).replace(/\s*\d+\s*$/, '').trim()
+  await chip.click()
+  await expect(page.locator('.fld-nav-search input')).toHaveValue(new RegExp(chipLabel, 'i'))
+})
+
+test('answer: a conjunction names zero full matches and lights its partials', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+
+  await page.getByRole('searchbox', { name: 'Search the library' }).fill('blackletter website')
+  const card = page.locator('.ans-card')
+  await expect(card.locator('.ans-grade-word')).toHaveText('two anchors, no overlap')
+
+  const counts = card.locator('.ans-count')
+  await expect(counts.nth(0)).toContainText('full matches')
+  await expect(counts.nth(0).locator('.ans-count-value')).toHaveText('0')
+  await expect(counts.nth(1)).toContainText('partial')
+  const partial = Number(await counts.nth(1).locator('.ans-count-value').innerText())
+  expect(partial).toBeGreaterThan(0)
+
+  // The map lights exactly the partial set the card counts.
+  await page.waitForFunction(
+    (size) => (window as unknown as { __fieldScene: { lit: Set<string> } }).__fieldScene?.lit?.size === size,
+    partial,
+    { timeout: 5000 },
+  )
+  await expect(page.locator('.fld-status-count')).toHaveText(String(partial))
+  await expect(page.locator('.fld-status-unit')).toHaveText('partial')
+  await expect(card.locator('.ans-runner')).toBeVisible()
+
+  // A partial row says which single anchor it carries.
+  await expect(card.locator('.ans-evidence-reason').first()).toContainText('only')
+})
+
+test('answer: nothing still lights and names its nearest three', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+
+  await page.getByRole('searchbox', { name: 'Search the library' }).fill('diagonal gradient mesh')
+  const card = page.locator('.ans-card')
+  await expect(card.locator('.ans-grade-word')).toHaveText('nothing exact')
+
+  const counts = card.locator('.ans-count')
+  await expect(counts.nth(0)).toContainText('matches')
+  await expect(counts.nth(0).locator('.ans-count-value')).toHaveText('0')
+  await expect(counts.nth(1)).toContainText('nearest')
+  await expect(counts.nth(1).locator('.ans-count-value')).toHaveText('3')
+
+  await page.waitForFunction(
+    () => (window as unknown as { __fieldScene: { lit: Set<string> } }).__fieldScene?.lit?.size === 3,
+    null,
+    { timeout: 5000 },
+  )
+  await expect(page.locator('.fld-status-count')).toHaveText('3')
+  await expect(page.locator('.fld-status-unit')).toHaveText('nearest')
+  await expect(card.locator('.ans-chip-caption')).toHaveText('Nearest values')
+  await expect(card.locator('.ans-evidence-reason').first()).toContainText('Nearest reference')
+})
+
+test('answer: near misses are one line that expands to real rows', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+
+  await page.getByRole('searchbox', { name: 'Search the library' }).fill('didone editorial')
+  const card = page.locator('.ans-card')
+  const toggle = card.locator('.ans-near-toggle')
+  await expect(toggle).toContainText('looked close but miss an anchor')
+  await expect(card.locator('.ans-near-list')).toHaveCount(0)
+
+  await toggle.click()
+  await expect(card.locator('.ans-near-list')).toBeVisible()
+  expect(await card.locator('.ans-near-row').count()).toBeGreaterThan(0)
+  await card.locator('.ans-near-row').first().click()
+  await expect(page.locator('.fld-panel-detail .asset-detail')).toBeVisible()
+})
+
 test('tile click: selects the tile and opens the asset detail', async ({ page }) => {
   await page.goto('/')
   await waitForMap(page)
@@ -440,6 +569,11 @@ test('empty state: closest result stays, empty panel says so', async ({ page }) 
   await page.getByRole('searchbox', { name: 'Search the library' }).fill('this-matches-nothing-at-all')
   await expect(page.locator('.fld-status-grade')).toHaveText('nothing exact')
   await expect(page.getByText('Nothing in this type matches that word')).toBeVisible()
+  // The panel's empty line is honest, and the answer sheet still names the
+  // nearest references rather than leaving the window blank.
+  const card = page.locator('.ans-card')
+  await expect(card.locator('.ans-grade-word')).toHaveText('nothing exact')
+  await expect(card.locator('.ans-count').nth(1)).toContainText('nearest')
   await page.waitForFunction(
     () => (window as unknown as { __fieldScene: { lit: Set<string> } }).__fieldScene?.lit?.size > 0,
     null,

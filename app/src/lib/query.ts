@@ -7,8 +7,9 @@ import type {
   FacetSlot,
   NearMiss,
   Alternative,
+  RegionDef,
 } from '../types'
-import { FACET_DEFS, MOCK_ASSETS, MOCK_REGIONS, valueLabel } from '../data/mock'
+import { FACET_DEFS, MOCK_ASSETS, valueLabel } from '../data/mock'
 
 const FACET_NAMES = FACET_DEFS.map((facet) => facet.name)
 const STOPWORDS = new Set([
@@ -257,9 +258,9 @@ function facetChipsFor(
     .slice(0, 6)
 }
 
-function valueDf(): Map<string, number> {
+function valueDf(assets: Asset[]): Map<string, number> {
   const df = new Map<string, number>()
-  MOCK_ASSETS.forEach((asset) => {
+  assets.forEach((asset) => {
     FACET_NAMES.forEach((facet) => {
       asset.facets[facet].forEach((value) => {
         const key = `${facet}:${value}`
@@ -270,10 +271,25 @@ function valueDf(): Map<string, number> {
   return df
 }
 
-const DICTIONARY = valueDf()
+/** The live library is the only region source; the fixture derives the same
+ *  groups from its own assets so there is no second, stale region list. */
+function regionsFromAssets(assets: Asset[]): RegionDef[] {
+  const byRegion = new Map<string, RegionDef>()
+  assets.forEach((asset) => {
+    const current = byRegion.get(asset.region)
+    if (current) current.count += 1
+    else byRegion.set(asset.region, { id: asset.region, name: asset.regionName, count: 1 })
+  })
+  return Array.from(byRegion.values()).sort((a, b) => b.count - a.count)
+}
 
-function regionAffinity(regionId: string, candidates: Asset[], allAssets: Asset[]): Alternative {
-  const region = MOCK_REGIONS.find((item) => item.id === regionId)
+function regionAffinity(
+  regionId: string,
+  candidates: Asset[],
+  allAssets: Asset[],
+  regions: RegionDef[],
+): Alternative {
+  const region = regions.find((item) => item.id === regionId)
   const regionAssets = allAssets.filter((asset) => asset.region === regionId)
   const count = candidates.filter((asset) => asset.region === regionId).length
   return {
@@ -290,9 +306,10 @@ function regionAffinity(regionId: string, candidates: Asset[], allAssets: Asset[
 function regionInfo(
   regionId: string | null | undefined,
   allAssets: Asset[],
+  regions: RegionDef[],
 ): { id: string; name: string; count: number } | null {
   if (!regionId) return null
-  const region = MOCK_REGIONS.find((item) => item.id === regionId)
+  const region = regions.find((item) => item.id === regionId)
   if (!region) return null
   const size = allAssets.filter((asset) => asset.region === regionId).length
   return { id: regionId, name: region.name, count: size || region.count }
@@ -324,8 +341,14 @@ function makeNearMisses(
     .slice(0, limit)
 }
 
-export function buildClusterResult(query: string, assets: Asset[] = MOCK_ASSETS): ClusterResult {
+export function buildClusterResult(
+  query: string,
+  assets: Asset[] = MOCK_ASSETS,
+  regions?: RegionDef[],
+): ClusterResult {
   const trimmed = query.trim()
+  const regionDefs = regions && regions.length ? regions : regionsFromAssets(assets)
+  const dictionary = valueDf(assets)
   const { slots, unknown } = parseQuery(trimmed)
   const normalised = normalise(trimmed)
   const hintRegion = REGION_HINTS.find(([phrase]) => phraseInQuery(normalised, phrase))?.[1]
@@ -354,7 +377,7 @@ export function buildClusterResult(query: string, assets: Asset[] = MOCK_ASSETS)
     const nearestValues: FacetChip[] = slots.map((slot) => ({
       ...slot,
       count: assets.filter((asset) => slotMatches(asset, slot)).length,
-      df: DICTIONARY.get(`${slot.facet}:${slot.value}`) ?? 1,
+      df: dictionary.get(`${slot.facet}:${slot.value}`) ?? 1,
     }))
     ;['composition:diagonal', 'color_treatment:pastel', 'technique:vector_flat', 'style:y2k'].forEach((key) => {
       if (nearestValues.length >= 4) return
@@ -365,14 +388,14 @@ export function buildClusterResult(query: string, assets: Asset[] = MOCK_ASSETS)
         value,
         label: valueLabel(facet, value),
         count: assets.filter((asset) => asset.facets[facet].includes(value)).length,
-        df: DICTIONARY.get(key) ?? 1,
+        df: dictionary.get(key) ?? 1,
       })
     })
     const winner = nearest[0]
-    const runnerId = MOCK_REGIONS.find((region) => region.id !== winner?.region)?.id ?? MOCK_REGIONS[0].id
-    const runnerCandidate = regionAffinity(runnerId, [], assets)
+    const runnerId = regionDefs.find((region) => region.id !== winner?.region)?.id ?? regionDefs[0]?.id
+    const runnerCandidate = runnerId ? regionAffinity(runnerId, [], assets, regionDefs) : null
     // A zero-score runner-up is not a comparison, it is a zero.
-    const runnerUp = runnerCandidate.score > 0 ? runnerCandidate : null
+    const runnerUp = runnerCandidate && runnerCandidate.score > 0 ? runnerCandidate : null
     return {
       query: trimmed || 'the field',
       anchor: slots.length ? slots.map((slot) => slot.label).join(' × ') : unknown.join(' '),
@@ -386,12 +409,14 @@ export function buildClusterResult(query: string, assets: Asset[] = MOCK_ASSETS)
         assetId: asset.id,
         reason: 'Nearest reference. Inspect it, but do not treat it as a match.',
       })),
-      memberIds: [],
-      winner: regionInfo(winner?.region, assets),
+      // Nothing clears the bar, but the nearest references are still lit so
+      // the card's "nearest 3" and the map's highlight name the same rows.
+      memberIds: nearest.map((asset) => asset.id),
+      winner: regionInfo(winner?.region, assets, regionDefs),
       runnerUp,
       alternatives: runnerUp ? [runnerUp] : [],
       nearMisses: [],
-      stats: { references: 0, origins: 0, sources: 0 },
+      stats: { references: 0, origins: 0, sources: 0, nearest: nearest.length },
       winnerRegion: winner?.region ?? null,
       facetChips: [],
       nearestValues: nearestValues.slice(0, 4),
@@ -400,17 +425,18 @@ export function buildClusterResult(query: string, assets: Asset[] = MOCK_ASSETS)
 
   if (!slots.length) {
     const winnerAsset = pool[0]
-    const winnerRegion = winnerAsset?.region ?? MOCK_REGIONS[0].id
+    const winnerRegion = winnerAsset?.region ?? regionDefs[0]?.id
     const cluster = uniqueById(pool.slice(0, 9))
     const references = cluster.length
     const origins = uniqueOrigins(cluster).length
     const grade: ClusterGrade =
       references >= 3 && origins >= 3 ? 'strong' : references >= 3 && origins >= 2 ? 'emerging' : 'thin'
-    const winner = MOCK_REGIONS.find((region) => region.id === winnerRegion) ?? MOCK_REGIONS[0]
+    const winner = regionDefs.find((region) => region.id === winnerRegion) ?? regionDefs[0]
     const runnerCandidate = regionAffinity(
-      MOCK_REGIONS.find((region) => region.id !== winnerRegion)?.id ?? MOCK_REGIONS[2].id,
+      regionDefs.find((region) => region.id !== winnerRegion)?.id ?? regionDefs[0]?.id ?? '',
       pool,
       assets,
+      regionDefs,
     )
     const runnerUp = runnerCandidate.score > 0 ? runnerCandidate : null
     return {
@@ -427,17 +453,17 @@ export function buildClusterResult(query: string, assets: Asset[] = MOCK_ASSETS)
         reason: `Mentions ${unknown.filter((term) => summaryHits(asset, [term]) > 0).join(' and ') || 'the query'} in its own record.`,
       })),
       memberIds: cluster.map((asset) => asset.id),
-      winner: regionInfo(winnerRegion, assets),
+      winner: regionInfo(winnerRegion, assets, regionDefs),
       runnerUp,
       alternatives: runnerUp ? [runnerUp] : [],
       nearMisses: [],
       stats: { references, origins, sources: uniqueSources(cluster).length },
-      winnerRegion: winner.id,
-      facetChips: facetChipsFor(cluster, [], DICTIONARY),
+      winnerRegion: winner?.id ?? null,
+      facetChips: facetChipsFor(cluster, [], dictionary),
     }
   }
 
-  const regionCounts = MOCK_REGIONS.map((region) => {
+  const regionCounts = regionDefs.map((region) => {
     const inRegion = anySlotMatches.filter((asset) => asset.region === region.id)
     const tight = inRegion.filter((asset) => slots.every((slot) => slotMatches(asset, slot)))
     return { region, any: inRegion, tight, count: tight.length || inRegion.length }
@@ -448,7 +474,8 @@ export function buildClusterResult(query: string, assets: Asset[] = MOCK_ASSETS)
   })
 
   const winner = regionCounts[0]
-  const conjunction = slots.length > 1 && allSlotMatches.length < 2
+  // A conjunction is two anchors that no single reference carries together.
+  const conjunction = slots.length > 1 && allSlotMatches.length === 0
   let cluster = allSlotMatches.length >= 2
     ? uniqueById(allSlotMatches)
     : uniqueById([...winner.tight, ...winner.any])
@@ -459,14 +486,19 @@ export function buildClusterResult(query: string, assets: Asset[] = MOCK_ASSETS)
       .slice(0, 3 - cluster.length)
     cluster = uniqueById([...cluster, ...extras])
   }
-  const references = cluster.length
-  const origins = uniqueOrigins(cluster).length
-  const grade = conjunction
+  // For a conjunction the lit set is every asset carrying at least one anchor,
+  // and `stats.partial` names that count. Every other grade lights exactly the
+  // references that `stats.references` counts.
+  const memberAssets = conjunction ? uniqueById(anySlotMatches) : cluster
+  const memberIds = memberAssets.map((asset) => asset.id)
+  const references = conjunction ? 0 : cluster.length
+  const origins = conjunction ? 0 : uniqueOrigins(cluster).length
+  const grade: ClusterGrade = conjunction
     ? 'thin-conjunction'
     : allSlotMatches.length < 3
       ? 'thin'
       : gradeFor(references, origins, false)
-  const clusterIds = new Set(cluster.map((asset) => asset.id))
+  const clusterIds = new Set(memberIds)
 
   const runnerRegion = regionCounts.find((item) => item.region.id !== winner.region.id) ?? regionCounts[1] ?? regionCounts[0]
   const runnerCandidate: Alternative = {
@@ -512,7 +544,7 @@ export function buildClusterResult(query: string, assets: Asset[] = MOCK_ASSETS)
     }
   })
 
-  const winnerRegionDef = MOCK_REGIONS.find((region) => region.id === winner.region.id) ?? MOCK_REGIONS[0]
+  const winnerRegionDef = regionDefs.find((region) => region.id === winner.region.id) ?? regionDefs[0]
   return {
     query: trimmed,
     anchor: slots.map((slot) => slot.label).join(' × '),
@@ -525,21 +557,15 @@ export function buildClusterResult(query: string, assets: Asset[] = MOCK_ASSETS)
     confidence: confidenceFor(grade, references, origins, slots, unknown),
     components: slots,
     evidence,
-    memberIds: conjunction
-      ? evidenceAssets.map((asset) => asset.id)
-      : cluster.map((asset) => asset.id),
-    winner: regionInfo(winnerRegionDef.id, assets),
+    memberIds,
+    winner: winnerRegionDef ? regionInfo(winnerRegionDef.id, assets, regionDefs) : null,
     runnerUp,
     alternatives,
     nearMisses: makeNearMisses(clusterIds, slots, assets),
     stats: conjunction
-      ? {
-          references: evidenceAssets.length,
-          origins: uniqueOrigins(evidenceAssets).length,
-          sources: uniqueSources(evidenceAssets).length,
-        }
+      ? { references: 0, origins: 0, sources: 0, partial: memberIds.length }
       : { references, origins, sources: uniqueSources(cluster).length },
-    winnerRegion: winnerRegionDef.id,
-    facetChips: facetChipsFor(cluster, slots, DICTIONARY),
+    winnerRegion: winnerRegionDef?.id ?? null,
+    facetChips: facetChipsFor(memberAssets, slots, dictionary),
   }
 }
