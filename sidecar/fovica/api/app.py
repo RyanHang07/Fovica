@@ -7,6 +7,7 @@ from .health import router as health_router
 from .ingest import router as ingest_router
 from .assets import router as assets_router
 from .cluster import router as cluster_router
+from .enrich import router as enrich_router
 
 
 def create_app(cfg):
@@ -38,6 +39,7 @@ def create_app(cfg):
     app.include_router(ingest_router, prefix="/api/v1")
     app.include_router(assets_router, prefix="/api/v1")
     app.include_router(cluster_router, prefix="/api/v1")
+    app.include_router(enrich_router, prefix="/api/v1")
 
     # Apply schema on startup
     @app.on_event("startup")
@@ -77,5 +79,16 @@ def create_app(cfg):
             print(f"Layout ready: {len(rows)} rows", flush=True)
         except Exception as exc:  # pragma: no cover - startup must not die here
             print(f"[fovica] startup layout failed: {exc}", flush=True)
+
+        # One queued job per asset that has never been scheduled. Startup only:
+        # an import before the next launch simply joins the queue then.
+        from ..enrich import service as enrich_service
+
+        try:
+            queued = enrich_service.seed_queue(db)
+            if queued:
+                print(f"Queued {queued} assets for enrichment", flush=True)
+        except Exception as exc:  # pragma: no cover
+            print(f"[fovica] enrichment queue seed failed: {exc}", flush=True)
 
     return app

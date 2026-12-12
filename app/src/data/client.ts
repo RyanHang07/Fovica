@@ -1,6 +1,11 @@
 import { apiFetch } from '../lib/api'
 import { sidecarBase } from '../lib/platform'
-import type { Asset, Edge, LayoutRow } from '../types'
+import type {
+  Asset,
+  Edge,
+  EnrichmentStatus,
+  LayoutRow,
+} from '../types'
 
 /** The sidecar speaks snake_case; the renderer speaks the `Asset` type. */
 type ApiAsset = Asset & {
@@ -148,4 +153,69 @@ export async function fetchSimilar(q: string, limit = 20): Promise<{ items: Asse
     `/api/v1/similar?q=${encodeURIComponent(q)}&limit=${limit}`,
   )
   return { items: payload.items.map(normaliseAsset), total: payload.total }
+}
+
+interface ApiEnrichment {
+  total: number
+  pending: number
+  leased: number
+  done: number
+  abstained: number
+  completed: number
+  failed: number
+  enriched_assets: number
+  runs: number
+  last_run_at: string | null
+  last_error: string | null
+  lease_seconds: number
+  last_batch: {
+    id: string
+    kind: string
+    status: string
+    created_at: string
+    size: number
+    runs: number
+  } | null
+  leases: Array<{
+    job_id: string
+    asset_id: string
+    label: string
+    attempts: number
+    expires_in_seconds: number
+  }>
+}
+
+export async function fetchEnrichmentStatus(): Promise<EnrichmentStatus> {
+  const raw = await apiFetch<ApiEnrichment>('/api/v1/enrich/status')
+  return {
+    total: raw.total,
+    pending: raw.pending,
+    leased: raw.leased,
+    done: raw.done,
+    abstained: raw.abstained,
+    completed: raw.completed,
+    failed: raw.failed,
+    enrichedAssets: raw.enriched_assets,
+    runs: raw.runs,
+    lastRunAt: raw.last_run_at,
+    lastError: raw.last_error,
+    leaseSeconds: raw.lease_seconds,
+    lastBatch: raw.last_batch
+      ? {
+          id: raw.last_batch.id,
+          kind: raw.last_batch.kind,
+          status: raw.last_batch.status,
+          createdAt: raw.last_batch.created_at,
+          size: raw.last_batch.size,
+          runs: raw.last_batch.runs,
+        }
+      : null,
+    leases: (raw.leases ?? []).map((lease) => ({
+      jobId: lease.job_id,
+      assetId: lease.asset_id,
+      label: lease.label,
+      attempts: lease.attempts,
+      expiresInSeconds: lease.expires_in_seconds,
+    })),
+  }
 }

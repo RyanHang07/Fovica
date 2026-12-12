@@ -1,8 +1,9 @@
 # Fovica — Phase 0 Build Plan
 
-**Status:** Phase 0 in build. S0–S2, S4–S7 and S9 are partial; S3 and S8 are not
-started. The verified working-tree state and the next slice plan are in
-[current-state.md](current-state.md). · **Date:** 2026-11-15 (status updated 2026-12-09)
+**Status:** Phase 0 in build. S0–S2, S4–S7 and S9 are partial; S3 is done in the
+working tree (live six-image spike still pending) and S8 is not started. The
+verified working-tree state and the next slice plan are in
+[current-state.md](current-state.md). · **Date:** 2026-11-15 (status updated 2026-12-11)
 **Gate:** on 12 labeled queries, map + inspector beats a good filtered grid on time-to-first-useful-reference — and never dead-ends.
 
 ---
@@ -157,8 +158,13 @@ persisted; image palette/perceptual hash and URL screenshots are missing.
 
 ### S3 — MCP enrichment loop
 
-**Status (2026-12-09):** Not started — the schema and agent spec exist; there is
-no stdio shim, job loop or hypothesis store.
+**Status (2026-12-11):** Done in the working tree (uncommitted). The job/batch/
+run/hypothesis/conflict/correction tables, the hand-rolled stdio shim with three
+tools, leases, the three gates, partial acceptance + repair-once and hypothesis
+promotion all exist and are covered by offline tests. **Debt:** the live
+six-image OpenCode spike has not been run; the offline tests prove the wire
+shape (six text+image blocks, no `structuredContent`, no paths) but not that a
+real model keeps the burned-in index order.
 
 **Spike first, one day.** A minimal stdio MCP server returns one text block plus six inline images; a scratch OpenCode agent with `codemode: false` must describe all six and their burned-in indices correctly. If six do not survive, fall back to three, then to a 3×2 contact sheet. Nothing else in this slice is built until it passes.
 

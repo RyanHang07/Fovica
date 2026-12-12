@@ -13,12 +13,18 @@ import type {
   CaptureItem,
   ClusterResult,
   Edge,
+  EnrichmentStatus,
   LayoutRow,
   ReviewItem,
 } from '../types'
 import { MOCK_CAPTURES, MOCK_REVIEW_ITEMS } from '../data/mock'
 import { useAssets, useEdges, useLayout } from '../data/hooks'
-import { ingestPaths, ingestUrls, type IngestResponse } from '../data/client'
+import {
+  fetchEnrichmentStatus,
+  ingestPaths,
+  ingestUrls,
+  type IngestResponse,
+} from '../data/client'
 import { clusterName, saveClusterName } from '../lib/clusterNames'
 import { apiFetch } from '../lib/api'
 import { useQueryClient } from '@tanstack/react-query'
@@ -52,6 +58,8 @@ interface MapStateValue {
   settings: AppSettings
   reviewItems: ReviewItem[]
   captures: CaptureItem[]
+  /** Read-only enrichment counts; null until the sidecar reports. */
+  enrichment: EnrichmentStatus | null
   runQuery: (query: string) => void
   clearQuery: () => void
   selectNode: (assetId: string | null) => void
@@ -129,6 +137,30 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
   const [settings, setSettingsState] = useState<AppSettings>(readStoredSettings)
   const [reviewItems, setReviewItems] = useState<ReviewItem[]>(MOCK_REVIEW_ITEMS)
   const [captures, setCaptures] = useState<CaptureItem[]>(MOCK_CAPTURES)
+  const [enrichment, setEnrichment] = useState<EnrichmentStatus | null>(null)
+
+  useEffect(() => {
+    if (!sidecarActive) {
+      setEnrichment(null)
+      return
+    }
+    let cancelled = false
+    const load = () => {
+      fetchEnrichmentStatus()
+        .then((status) => {
+          if (!cancelled) setEnrichment(status)
+        })
+        .catch(() => {
+          // An older sidecar without the endpoint should not break Audit.
+        })
+    }
+    load()
+    const timer = window.setInterval(load, 10_000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [sidecarActive])
 
   /** Assets are authoritative on the sidecar; positions follow asynchronously. */
   const refreshLibrary = useCallback(() => {
@@ -375,6 +407,7 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
     settings,
     reviewItems,
     captures,
+    enrichment,
     runQuery,
     clearQuery,
     selectNode,

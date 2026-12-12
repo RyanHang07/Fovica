@@ -1,0 +1,21 @@
+{
+  "schema_version": "2.0",
+  "facet_dict_version": "$FACET_DICT_VERSION",
+  "asset_id": "$ASSET_ID",
+  "abstain": true,
+  "abstain_reasons": ["unreadable"],
+  "summary": "Unreadable crop; no visible feature can be labelled.",
+  "facets": {
+    "format": [],
+    "composition": [],
+    "type_class": [],
+    "type_style": [],
+    "hue": [],
+    "color_treatment": [],
+    "image_kind": [],
+    "technique": [],
+    "style": []
+  },
+  "uncertain": [],
+  "notes": ""
+}

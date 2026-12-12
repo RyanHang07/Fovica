@@ -1,0 +1,27 @@
+{
+  "schema_version": "2.0",
+  "facet_dict_version": "$FACET_DICT_VERSION",
+  "asset_id": "$ASSET_ID",
+  "abstain": false,
+  "abstain_reasons": [],
+  "summary": "A malformed reading used to test the vocabulary gate.",
+  "facets": {
+    "format": [
+      {
+        "value": "banana",
+        "confidence": 0.9,
+        "evidence": "A value that is not in the dictionary."
+      }
+    ],
+    "composition": [],
+    "type_class": [],
+    "type_style": [],
+    "hue": [],
+    "color_treatment": [],
+    "image_kind": [],
+    "technique": [],
+    "style": []
+  },
+  "uncertain": [],
+  "notes": ""
+}

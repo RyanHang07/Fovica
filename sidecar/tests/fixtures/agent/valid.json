@@ -1,0 +1,69 @@
+{
+  "schema_version": "2.0",
+  "facet_dict_version": "$FACET_DICT_VERSION",
+  "asset_id": "$ASSET_ID",
+  "abstain": false,
+  "abstain_reasons": [],
+  "summary": "Editorial spread, two columns, Didone headline over a halftone plate.",
+  "facets": {
+    "format": [
+      {
+        "value": "editorial_page",
+        "confidence": 0.93,
+        "evidence": "Folio and running head on facing pages."
+      }
+    ],
+    "composition": [
+      {
+        "value": "grid",
+        "confidence": 0.72,
+        "evidence": "Consistent column edges across both pages."
+      }
+    ],
+    "type_class": [
+      {
+        "value": "serif_didone",
+        "confidence": 0.77,
+        "evidence": "Hairline serifs, vertical stress, high contrast."
+      }
+    ],
+    "type_style": [
+      {
+        "value": "bold",
+        "confidence": 0.86,
+        "evidence": "Headline weight, text is lighter."
+      }
+    ],
+    "hue": [
+      {
+        "value": "neutral",
+        "confidence": 0.88,
+        "evidence": "Warm off-white paper, black ink."
+      }
+    ],
+    "color_treatment": [
+      {
+        "value": "limited",
+        "confidence": 0.64,
+        "evidence": "Black, paper, one red accent rule."
+      }
+    ],
+    "image_kind": [
+      {
+        "value": "photograph",
+        "confidence": 0.81,
+        "evidence": "Continuous-tone image plate, no visible mark-making."
+      }
+    ],
+    "technique": [
+      {
+        "value": "halftone",
+        "confidence": 0.68,
+        "evidence": "Regular dot lattice visible in the plate at 100%."
+      }
+    ],
+    "style": []
+  },
+  "uncertain": ["style"],
+  "notes": ""
+}

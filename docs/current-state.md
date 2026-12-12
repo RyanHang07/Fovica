@@ -1,14 +1,14 @@
 # Fovica — current state and next slices
 
-Updated 2026-12-10. This file records what the working tree actually does, then
+Updated 2026-12-11. This file records what the working tree actually does, then
 breaks the remaining work into slices. It supersedes older status claims where
 they disagree.
 
 The repository is still Phase 0. The map, its window, the desktop runtime, the
-document spine, the deterministic fact store and the answer surface are built.
-The answer card is verified against the synthetic fixture and the Python engine
-against the committed corpus manifest. The enrichment loop, review persistence
-and eval harness are not.
+document spine, the deterministic fact store, the answer surface and the
+enrichment loop are built. The answer card is verified against the synthetic
+fixture and the Python engine against the committed corpus manifest. Review
+persistence and the eval harness are not.
 
 ---
 
@@ -18,11 +18,12 @@ and eval harness are not.
 |---|---|
 | `npx tsc -b` | Pass |
 | `npm run build` | Pass (Vite chunk-size / ineffective-dynamic-import warnings only) |
-| `npm run lint` | Pass; warnings only (pre-existing, plus the deliberate `namesVersion` dependency) |
-| Playwright `field.spec.ts` + `viewports.spec.ts` | **57 of 57 pass** in 2.6 min |
+| `npm run lint` | Pass; warnings only (pre-existing, plus deliberate effect dependencies) |
+| `cargo check` (`app/src-tauri`) | Pass |
+| Playwright `field.spec.ts` + `viewports.spec.ts` | **57 of 57 pass** in 3.2 min |
 | `graphify update . --no-cluster` | Pass; 2,871 nodes / 5,610 edges, AST-only |
 | `python -m compileall sidecar/fovica` | Pass |
-| Sidecar unit tests (`python -m pytest tests -q`) | **29 pass** (12 existing + 17 cluster-engine tests over the 12 labelled queries) |
+| Sidecar tests (`python -m pytest tests -q`) | **43 pass** (29 existing + 10 enrichment + 4 MCP/stdio) |
 | `fovica.backfill --facts` on the real DB | 120 assets / 4,082 facts; 40/40 font families, weights and widths match the manifest; palette + dHash on 80 rasters |
 
 The suite passes against the synthetic fixture: it runs at `localhost:5173`
@@ -307,20 +308,45 @@ Each slice ends in something visible or checkable.
   both themes; the real DB answers `brutalist web` with 0 full / 20 partial and
   `glitch` with nearest 3.
 
-### N5 — Enrichment loop (MCP)
+### N5 — Enrichment loop (MCP) — **Done**
 
-- Build the stdio shim and three tools from `docs/agent-spec.md`.
-- Add `job`, `batch`, `hypothesis`, `run`, `conflict` tables; 15-minute leases;
-  `lease_misses` separate from `attempts`.
-- Structural, vocabulary and conflict gates; per-asset rejection; repair-once;
-  hypothesis promotion; declared provenance.
-- **Accept:** the S3 acceptance line (20 assets end to end, no stuck leases,
-  idempotent rerun, one bad value rejects only that asset, no path leakage).
+- The sidecar owns `job`, `batch`, `run`, `hypothesis`, `conflict` and
+  `correction` tables. One queued job per asset, 15-minute leases, and
+  `lease_misses` is tracked separately from `attempts`, so a crash never burns a
+  good asset. Startup seeds only assets that have never been scheduled.
+- `fovica-mcp` is a hand-rolled stdio JSON-RPC shim (`initialize`, `tools/list`,
+  `tools/call`) exposing exactly `fovica_next_batch`, `fovica_submit_result` and
+  `fovica_fail_job`. It reads `runtime.json` on every call and returns
+  `FOVICA_UNAVAILABLE` as a tool error when the desktop app is closed.
+- A batch is up to six, homogeneous by kind, font first, oldest first, at most
+  two per source key. The same session gets its open batch back instead of a
+  second lease. Images cross as 768px JPEG q80, EXIF stripped, with a 1-based
+  index burned into the top-left corner; no path appears in any tool result.
+- Three gates run in order: structural, vocabulary, then fact conflict
+  (`width_class`/`weight_class` beat `type_style`). One bad asset is rejected
+  alone, gets one repair round, then `repair_exhausted`. Accepted hypotheses
+  above 0.55 merge into `assets.facets_json` inside the dictionary cardinality;
+  curated values keep their slots. `correction` is consulted at promotion.
+- Tauri writes `runtime.json` only after the sidecar reports ready and deletes
+  it on exit/restart; the Audit page polls a read-only status section (pending,
+  leased, done, failed, runs, last batch, lease countdown).
+- **Verified:** `sidecar/tests` 43 pass. Ten enrichment tests cover batch shape,
+  duplicate leases, partial acceptance + repair, idempotent resubmit, lease
+  expiry, conflict, correction memory, abstain, fail budget and a 20-asset run.
+  Four MCP tests start the real app on a temp DB and drive the shim over stdio
+  through 20 assets, a bad asset, an abstain and an unavailable sidecar.
+  `cargo check`, `npm run build`, lint (warnings only) and Playwright 57/57 pass.
+- **Manual debt:** the one-day live six-image spike still needs a real OpenCode
+  model. Offline tests prove the wire shape (six text+image blocks, no
+  `structuredContent`, no paths); they cannot prove the model keeps index order.
+
 
 ### N6 — Review corrections
 
-- Persist review items and a `correction` table. Rejecting a facet writes a
-  correction, removes the asset from that cluster, and survives restart.
+- Persist review items and add the user-facing correction path. The
+  `correction` table exists and promotion already honours rejected pairs; N6
+  adds the review write, removes the asset from that cluster and survives
+  restart.
 - Add uncertain, conflict and `failed_permanent` queues.
 - **Accept:** rejecting a field changes the next query; restart preserves it;
   re-running the agent does not resurrect it.
@@ -384,9 +410,12 @@ nothing after it should be treated as done before it passes.
 
 ## 7. Working-tree notes
 
-- Last commit: `e882a8c`. Only `.gitignore` is modified; `app/`, `sidecar/`,
-  `docs/` and the planning files are untracked. Nothing was committed for this
-  audit.
+- N5 is committed; the preceding N4 commit is `7510f33` and N1–N3 landed in
+  `38c8ea9`. `app/` and `sidecar/` are clean. The research and design files under
+  `.claude/`, `DESIGN.md`, `PRODUCT.md`, `docs/field-*.md`,
+  `docs/redesign-proposal.md`, `docs/slice-3-plan.md`, `docs/ui-audit/`,
+  `reports/`, `research_notes/` and `skills-lock.json` are still untracked from
+  earlier passes.
 - The Playwright project uses system Edge (`channel: 'msedge'`) and expects a
   Vite server on `http://localhost:5173`.
 - The sidecar expects `--db`, `--library` and optionally `--corpus`; with

@@ -28,6 +28,16 @@ struct SidecarInfo {
   pid: Option<u32>,
 }
 
+/// The locator `fovica-mcp` reads on every call. Kept next to the database in
+/// `%APPDATA%\com.fovica.app`.
+#[derive(Serialize)]
+struct RuntimeFile<'a> {
+  host: &'a str,
+  port: u16,
+  token: &'a str,
+  pid: u32,
+}
+
 impl SidecarInfo {
   fn starting(db: String, library: String) -> Self {
     Self {
@@ -89,6 +99,64 @@ fn resolve_paths(app: &tauri::AppHandle) -> Result<(PathBuf, PathBuf), String> {
   Ok((db, library))
 }
 
+fn runtime_path(app: &tauri::AppHandle) -> Option<PathBuf> {
+  app
+    .path()
+    .app_data_dir()
+    .ok()
+    .map(|dir| dir.join("runtime.json"))
+}
+
+fn write_runtime(app: &tauri::AppHandle, host: &str, port: u16, pid: u32) {
+  let Some(path) = runtime_path(app) else {
+    return;
+  };
+  if let Some(parent) = path.parent() {
+    let _ = std::fs::create_dir_all(parent);
+  }
+  let payload = RuntimeFile {
+    host,
+    port,
+    token: TOKEN,
+    pid,
+  };
+  match serde_json::to_string_pretty(&payload) {
+    Ok(text) => {
+      if let Err(error) = std::fs::write(&path, text) {
+        log::warn!(target: "fovica::sidecar", "could not write {}: {error}", path.display());
+        return;
+      }
+      #[cfg(unix)]
+      {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+      }
+    }
+    Err(error) => log::warn!(target: "fovica::sidecar", "could not serialise runtime: {error}"),
+  }
+}
+
+fn remove_runtime(app: &tauri::AppHandle) {
+  if let Some(path) = runtime_path(app) {
+    let _ = std::fs::remove_file(path);
+  }
+}
+
+/// The stdout thread outlives a restart; only remove the locator it wrote.
+fn remove_runtime_for(app: &tauri::AppHandle, pid: u32) {
+  let Some(path) = runtime_path(app) else {
+    return;
+  };
+  let ours = std::fs::read_to_string(&path)
+    .ok()
+    .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+    .and_then(|value| value.get("pid").and_then(|pid| pid.as_u64()))
+    == Some(pid as u64);
+  if ours {
+    let _ = std::fs::remove_file(path);
+  }
+}
+
 /// Dev runs the package straight from the repository. A bundled build points at
 /// `resource_dir()/sidecar`, and `FOVICA_SIDECAR_DIR` wins in both cases.
 fn resolve_sidecar_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
@@ -133,6 +201,7 @@ fn resolve_corpus() -> Option<PathBuf> {
 }
 
 fn stop_child(app: &tauri::AppHandle) {
+  remove_runtime(app);
   let state = app.state::<SidecarState>();
   let child = state.child.lock().expect("sidecar child lock poisoned").take();
   if let Some(mut child) = child {
@@ -250,6 +319,7 @@ fn spawn_sidecar(app: tauri::AppHandle) {
 
   if let Some(stdout) = stdout {
     let app = app.clone();
+    let sidecar_pid = pid;
     thread::spawn(move || {
       for line in BufReader::new(stdout).lines().map_while(Result::ok) {
         let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else {
@@ -268,17 +338,24 @@ fn spawn_sidecar(app: tauri::AppHandle) {
           .and_then(|value| value.as_str())
           .unwrap_or("127.0.0.1")
           .to_string();
+        let base = port
+          .map(|port| format!("http://{host}:{port}"))
+          .unwrap_or_default();
         update(&app, |info| {
           info.status = "ready".into();
           info.port = port;
-          info.base = port
-            .map(|port| format!("http://{host}:{port}"))
-            .unwrap_or_default();
+          info.base = base;
           info.error = None;
         });
+        // The shim reads this on every tool call. It must land only after the
+        // socket is accepting requests, which is what "ready" means.
+        if let Some(port) = port {
+          write_runtime(&app, &host, port, sidecar_pid);
+        }
       }
       // The pipe closed. If we never reached ready, say so instead of waiting
       // forever on a "starting" spinner.
+      remove_runtime_for(&app, sidecar_pid);
       update(&app, |info| {
         if info.status == "starting" {
           info.status = "failed".into();

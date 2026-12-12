@@ -49,6 +49,7 @@ function Shell() {
     settings,
     reviewItems,
     captures,
+    enrichment,
     runQuery,
     clearQuery,
     selectNode,
@@ -440,7 +441,7 @@ function Shell() {
         onOpen={(assetId) => setDetailAssetId(assetId)}
       />
     ) : navPage === 'audit' ? (
-      <AuditPage assets={allAssets} edges={edges} onSelect={selectItem} />
+      <AuditPage assets={allAssets} edges={edges} enrichment={enrichment} onSelect={selectItem} />
     ) : navPage === 'settings' ? (
       <Settings settings={settings} facets={FACET_DEFS} onChange={setSettings} onExport={exportBackup} />
     ) : null

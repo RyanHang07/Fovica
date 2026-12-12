@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { Asset, Edge } from '../types'
+import type { Asset, Edge, EnrichmentStatus } from '../types'
 import { KIND_FILTERS, type KindFilter } from './kind'
 import { Mosaic } from './Mosaic'
 
@@ -234,10 +234,12 @@ export function ClustersPage({
 export function AuditPage({
   assets,
   edges,
+  enrichment,
   onSelect,
 }: {
   assets: Asset[]
   edges: Edge[]
+  enrichment: EnrichmentStatus | null
   onSelect: (assetId: string) => void
 }) {
   const weakAll = edges.filter((edge) => edge.a < 0.5)
@@ -287,7 +289,87 @@ export function AuditPage({
             })}
           </ul>
         ) : null}
+        <EnrichmentSection status={enrichment} />
       </div>
+    </section>
+  )
+}
+
+function formatLease(seconds: number): string {
+  if (seconds <= 0) return 'due now'
+  const minutes = Math.floor(seconds / 60)
+  const rest = seconds % 60
+  return minutes ? `${minutes}m ${rest}s` : `${rest}s`
+}
+
+/** What the sidecar can actually observe. No progress bar, no estimate. */
+function EnrichmentSection({ status }: { status: EnrichmentStatus | null }) {
+  return (
+    <section className="fld-audit-enrich" aria-label="Enrichment status">
+      <header className="fld-audit-enrich-head">
+        <h2>Enrichment</h2>
+        <p>Agent-owned hypotheses · read-only</p>
+      </header>
+      {!status ? (
+        <p className="fld-audit-muted">
+          The sidecar is not reporting. Open the desktop app to run the loop.
+        </p>
+      ) : (
+        <>
+          <dl className="fld-audit-stats fld-audit-enrich-stats">
+            <div>
+              <dt>Pending</dt>
+              <dd>{status.pending}</dd>
+            </div>
+            <div>
+              <dt>Leased</dt>
+              <dd>{status.leased}</dd>
+            </div>
+            <div>
+              <dt>Done</dt>
+              <dd>{status.completed}</dd>
+            </div>
+            <div>
+              <dt>Failed</dt>
+              <dd>{status.failed}</dd>
+            </div>
+            <div>
+              <dt>Runs</dt>
+              <dd>{status.runs}</dd>
+            </div>
+            <div>
+              <dt>Enriched assets</dt>
+              <dd>{status.enrichedAssets}</dd>
+            </div>
+          </dl>
+          {status.lastBatch ? (
+            <p className="fld-audit-batch">
+              Last batch <span className="fld-audit-mono">{status.lastBatch.id}</span> ·{' '}
+              {status.lastBatch.kind} · {status.lastBatch.size} references ·{' '}
+              {status.lastBatch.status}
+            </p>
+          ) : (
+            <p className="fld-audit-muted">No batch has been leased yet.</p>
+          )}
+          {status.leases.length ? (
+            <ul className="fld-audit-leases">
+              {status.leases.map((lease) => (
+                <li key={lease.jobId}>
+                  <span className="fld-audit-edge-label">{lease.label}</span>
+                  <span className="fld-audit-edge-strength">
+                    returns in {formatLease(lease.expiresInSeconds)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="fld-audit-muted">No leased references.</p>
+          )}
+          {status.lastError ? (
+            <p className="fld-audit-muted">Last error: {status.lastError}</p>
+          ) : null}
+        </>
+      )}
     </section>
   )
 }

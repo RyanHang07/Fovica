@@ -236,3 +236,38 @@ export interface AppSettings {
   highContrast: boolean
   reducedMotion: boolean
 }
+
+/** Read-only view of the enrichment loop. The sidecar owns every number. */
+export interface EnrichmentLease {
+  jobId: string
+  assetId: string
+  label: string
+  attempts: number
+  expiresInSeconds: number
+}
+
+export interface EnrichmentBatch {
+  id: string
+  kind: string
+  status: string
+  createdAt: string
+  size: number
+  runs: number
+}
+
+export interface EnrichmentStatus {
+  total: number
+  pending: number
+  leased: number
+  done: number
+  abstained: number
+  completed: number
+  failed: number
+  enrichedAssets: number
+  runs: number
+  lastRunAt: string | null
+  lastError: string | null
+  leaseSeconds: number
+  lastBatch: EnrichmentBatch | null
+  leases: EnrichmentLease[]
+}

@@ -50,4 +50,23 @@ def run_migrations(conn: sqlite3.Connection, schema_path: str) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_fact_asset ON fact(asset_id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_fact_name ON fact(name)")
 
+    # 0006_enrichment: the loop is additive. schema.sql creates the tables on a
+    # fresh database; an existing database may be missing a column added during
+    # the build, so re-assert the additive columns and every index.
+    _add_column(conn, "job", "repairs", "INTEGER NOT NULL DEFAULT 0")
+    _add_column(conn, "job", "lease_started_at", "TEXT")
+    _add_column(conn, "run", "abstained", "INTEGER NOT NULL DEFAULT 0")
+    _add_column(conn, "hypothesis", "promoted", "INTEGER NOT NULL DEFAULT 0")
+    for statement in (
+        "CREATE INDEX IF NOT EXISTS idx_job_status ON job(status, priority, created_at)",
+        "CREATE INDEX IF NOT EXISTS idx_job_lease ON job(lease_batch_id, status)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_batch_open_session ON batch(session_id) WHERE status = 'open'",
+        "CREATE INDEX IF NOT EXISTS idx_run_asset ON run(asset_id)",
+        "CREATE INDEX IF NOT EXISTS idx_run_batch ON run(batch_id)",
+        "CREATE INDEX IF NOT EXISTS idx_hypothesis_asset ON hypothesis(asset_id, status)",
+        "CREATE INDEX IF NOT EXISTS idx_hypothesis_run ON hypothesis(run_id)",
+        "CREATE INDEX IF NOT EXISTS idx_conflict_asset ON conflict(asset_id, facet)",
+    ):
+        conn.execute(statement)
+
     conn.commit()

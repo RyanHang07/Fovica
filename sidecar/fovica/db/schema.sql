@@ -158,6 +158,94 @@ CREATE TABLE IF NOT EXISTS cluster_cache (
   created_at TEXT NOT NULL
 );
 
+-- Enrichment loop. One row per asset, so a restart can never clone work. The
+-- agent only ever sees a leased batch; it cannot browse these tables.
+CREATE TABLE IF NOT EXISTS job (
+  id TEXT PRIMARY KEY,
+  asset_id TEXT NOT NULL UNIQUE REFERENCES assets(id) ON DELETE CASCADE,
+  status TEXT NOT NULL CHECK (status IN (
+    'queued','running','done','enriched_abstain','failed','failed_permanent'
+  )),
+  priority INTEGER NOT NULL DEFAULT 0,
+  kind TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  lease_misses INTEGER NOT NULL DEFAULT 0,
+  repairs INTEGER NOT NULL DEFAULT 0,
+  lease_batch_id TEXT,
+  lease_expires_at TEXT,
+  lease_started_at TEXT,
+  last_error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS batch (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('open','closed')),
+  created_at TEXT NOT NULL,
+  closed_at TEXT
+);
+
+-- One run per asset and analyzer version. Identical resubmits are a no-op;
+-- a different payload after `done` is rejected and the first run stands.
+CREATE TABLE IF NOT EXISTS run (
+  id TEXT PRIMARY KEY,
+  job_id TEXT NOT NULL REFERENCES job(id) ON DELETE CASCADE,
+  asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+  batch_id TEXT REFERENCES batch(id) ON DELETE SET NULL,
+  analyzer TEXT NOT NULL,
+  prompt_version TEXT NOT NULL,
+  facet_dict_version TEXT NOT NULL,
+  schema_version TEXT NOT NULL,
+  model TEXT,
+  agent TEXT,
+  raw_json TEXT NOT NULL,
+  latency_ms INTEGER,
+  lease_misses INTEGER NOT NULL DEFAULT 0,
+  attempts INTEGER NOT NULL DEFAULT 1,
+  abstained INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  UNIQUE (asset_id, analyzer, prompt_version, facet_dict_version)
+);
+
+CREATE TABLE IF NOT EXISTS hypothesis (
+  id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL REFERENCES run(id) ON DELETE CASCADE,
+  job_id TEXT NOT NULL REFERENCES job(id) ON DELETE CASCADE,
+  asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+  facet TEXT NOT NULL,
+  value TEXT NOT NULL,
+  confidence REAL NOT NULL,
+  evidence TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('pending','accepted','rejected','conflicted')),
+  promoted INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS conflict (
+  id TEXT PRIMARY KEY,
+  asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+  facet TEXT NOT NULL,
+  fact_name TEXT NOT NULL,
+  fact_value TEXT NOT NULL,
+  hypothesis_value TEXT NOT NULL,
+  resolved TEXT NOT NULL CHECK (resolved IN ('fact','hypothesis','open')),
+  created_at TEXT NOT NULL
+);
+
+-- Rejection memory. A pair the user rejected never returns, even when a later
+-- run rediscovers it. Consulted at promotion, not at validation.
+CREATE TABLE IF NOT EXISTS correction (
+  asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+  facet TEXT NOT NULL,
+  value TEXT NOT NULL,
+  verdict TEXT NOT NULL CHECK (verdict IN ('rejected','accepted')),
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (asset_id, facet, value)
+);
+
 CREATE INDEX IF NOT EXISTS idx_assets_kind ON assets(kind);
 CREATE INDEX IF NOT EXISTS idx_assets_status ON assets(status);
 -- `assets.document_sha` is added by the migration runner before it creates its
@@ -169,3 +257,13 @@ CREATE INDEX IF NOT EXISTS idx_fact_name ON fact(name);
 CREATE INDEX IF NOT EXISTS idx_edges_source ON edges(source);
 CREATE INDEX IF NOT EXISTS idx_edges_target ON edges(target);
 CREATE INDEX IF NOT EXISTS idx_facet_values_facet ON facet_values(facet_name);
+CREATE INDEX IF NOT EXISTS idx_job_status ON job(status, priority, created_at);
+CREATE INDEX IF NOT EXISTS idx_job_lease ON job(lease_batch_id, status);
+-- One open batch per session: a duplicate next_batch returns the caller's batch,
+-- never leases a second one.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_batch_open_session ON batch(session_id) WHERE status = 'open';
+CREATE INDEX IF NOT EXISTS idx_run_asset ON run(asset_id);
+CREATE INDEX IF NOT EXISTS idx_run_batch ON run(batch_id);
+CREATE INDEX IF NOT EXISTS idx_hypothesis_asset ON hypothesis(asset_id, status);
+CREATE INDEX IF NOT EXISTS idx_hypothesis_run ON hypothesis(run_id);
+CREATE INDEX IF NOT EXISTS idx_conflict_asset ON conflict(asset_id, facet);
