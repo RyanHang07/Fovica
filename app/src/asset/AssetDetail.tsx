@@ -32,8 +32,14 @@ export interface AssetDetailProps {
   onClose: () => void
   onFindSimilar: (assetId: string) => void
   onReanalyze: (assetId: string) => void
-  onAcceptConcept: (assetId: string, concept: string) => void
-  onRejectConcept: (assetId: string, concept: string) => void
+  onAcceptConcept: (assetId: string, facet: FacetName, value: string) => void
+  onRejectConcept: (assetId: string, facet: FacetName, value: string) => void
+  onEditConcept: (
+    assetId: string,
+    facet: FacetName,
+    fromValue: string,
+    toValue: string,
+  ) => void
 }
 
 const KIND_LABEL: Record<Asset['kind'], string> = {
@@ -85,6 +91,7 @@ type Association = {
   id: string
   facet: FacetName
   facetLabel: string
+  value: string
   concept: string
   confidence: number
   evidence: string
@@ -110,6 +117,7 @@ function buildAssociations(asset: Asset): Association[] {
       id: `${facet}:${value}`,
       facet,
       facetLabel: FACET_LABELS.get(facet) ?? facet,
+      value,
       concept,
       confidence,
       evidence: EVIDENCE[facet](concept),
@@ -118,6 +126,16 @@ function buildAssociations(asset: Asset): Association[] {
   })
 
   return list.sort((a, b) => b.confidence - a.confidence).slice(0, 5)
+}
+
+function resolveValue(facet: FacetName, draft: string): string {
+  const trimmed = draft.trim()
+  if (!trimmed) return ''
+  const definition = FACET_DEFS.find((entry) => entry.name === facet)
+  const match = definition?.values.find(
+    (value) => value.value === trimmed || value.label.toLowerCase() === trimmed.toLowerCase(),
+  )
+  return match?.value ?? trimmed
 }
 
 function sentenceList(summary: string): string[] {
@@ -213,6 +231,7 @@ export function AssetDetail({
   onReanalyze,
   onAcceptConcept,
   onRejectConcept,
+  onEditConcept,
 }: AssetDetailProps) {
   const associations = useMemo(() => buildAssociations(asset), [asset])
   const description = useMemo(() => buildDescription(asset), [asset])
@@ -223,7 +242,7 @@ export function AssetDetail({
   const [notes, setNotes] = useState('')
   const [noteKept, setNoteKept] = useState(false)
   const [assocStates, setAssocStates] = useState<Record<string, AssocState>>({})
-  const [editedConcepts, setEditedConcepts] = useState<Record<string, string>>({})
+  const [editedValues, setEditedValues] = useState<Record<string, string>>({})
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editDraft, setEditDraft] = useState('')
   const [editError, setEditError] = useState<string | null>(null)
@@ -275,7 +294,7 @@ export function AssetDetail({
     setNotes('')
     setNoteKept(false)
     setAssocStates({})
-    setEditedConcepts({})
+    setEditedValues({})
     setEditingId(null)
     setEditDraft('')
     setEditError(null)
@@ -324,38 +343,43 @@ export function AssetDetail({
     announceTimer.current = window.setTimeout(() => setAnnouncement(message), 40)
   }
 
+  const currentValue = (association: Association) =>
+    editedValues[association.id] ?? association.value
+
   const conceptFor = (association: Association) =>
-    editedConcepts[association.id] ?? association.concept
+    valueLabel(association.facet, currentValue(association))
 
   const acceptAssociation = (association: Association) => {
-    const concept = conceptFor(association)
+    const value = currentValue(association)
     setAssocStates((current) => ({ ...current, [association.id]: 'accepted' }))
-    onAcceptConcept(asset.id, concept)
-    announce(`Accepted ${concept}.`)
+    onAcceptConcept(asset.id, association.facet, value)
+    announce(`Accepted ${conceptFor(association)}.`)
   }
 
   const rejectAssociation = (association: Association) => {
-    const concept = conceptFor(association)
+    const value = currentValue(association)
     setAssocStates((current) => ({ ...current, [association.id]: 'rejected' }))
-    onRejectConcept(asset.id, concept)
-    announce(`Rejected ${concept}.`)
+    onRejectConcept(asset.id, association.facet, value)
+    announce(`Rejected ${conceptFor(association)}.`)
   }
 
   const startEdit = (association: Association) => {
     setEditingId(association.id)
-    setEditDraft(conceptFor(association))
+    setEditDraft(currentValue(association))
     setEditError(null)
   }
 
   const saveEdit = (association: Association) => {
-    const next = editDraft.trim()
+    const next = resolveValue(association.facet, editDraft)
     if (!next) {
       setEditError('A concept needs a name.')
       return
     }
-    if (next !== conceptFor(association)) {
-      setEditedConcepts((current) => ({ ...current, [association.id]: next }))
-      announce('Concept label updated for this view.')
+    const previous = currentValue(association)
+    if (next !== previous) {
+      setEditedValues((current) => ({ ...current, [association.id]: next }))
+      onEditConcept(asset.id, association.facet, previous, next)
+      announce('Concept label updated.')
     }
     setEditingId(null)
     setEditError(null)

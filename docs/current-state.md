@@ -5,10 +5,10 @@ breaks the remaining work into slices. It supersedes older status claims where
 they disagree.
 
 The repository is still Phase 0. The map, its window, the desktop runtime, the
-document spine, the deterministic fact store, the answer surface and the
-enrichment loop are built. The answer card is verified against the synthetic
-fixture and the Python engine against the committed corpus manifest. Review
-persistence and the eval harness are not.
+document spine, the deterministic fact store, the answer surface, the
+enrichment loop and the review/correction path are built. The answer card is
+verified against the synthetic fixture and the Python engine against the
+committed corpus manifest. The eval harness is not.
 
 ---
 
@@ -23,7 +23,7 @@ persistence and the eval harness are not.
 | Playwright `field.spec.ts` + `viewports.spec.ts` | **57 of 57 pass** in 3.2 min |
 | `graphify update . --no-cluster` | Pass; 2,871 nodes / 5,610 edges, AST-only |
 | `python -m compileall sidecar/fovica` | Pass |
-| Sidecar tests (`python -m pytest tests -q`) | **43 pass** (29 existing + 10 enrichment + 4 MCP/stdio) |
+| Sidecar tests (`python -m pytest tests -q`) | **51 pass** (29 existing + 10 enrichment + 4 MCP/stdio + 8 review) |
 | `fovica.backfill --facts` on the real DB | 120 assets / 4,082 facts; 40/40 font families, weights and widths match the manifest; palette + dHash on 80 rasters |
 
 The suite passes against the synthetic fixture: it runs at `localhost:5173`
@@ -147,11 +147,11 @@ replaces it when available.
 | **S0** Corpus + dictionary | **Partial** | 120 rows, source metadata, dictionary v2, verify script | No hand-labelled 20-asset gold set; the 12 eval queries are not verified by hand |
 | **S1** Library spine | **Partial** | Tauri 2 shell, React, FastAPI, SQLite/WAL, file picker, ingest endpoints; Tauri spawns/stops the Python sidecar on a per-launch loopback port with a fixed `dev` token and app-data DB/library; SHA-256 document dedupe, picker + drag-drop + clipboard import, URL field, persisted status badge and Library status filter | Sidecar is not yet bundled/frozen; assets are still keyed per page, not by `assets.sha256` unique (dedupe lives in `documents`) |
 | **S2** Deterministic facts | **Done** | `fact` table (one row per measurement, multi-value ordinals); image LAB k-means palette (k=5), 64-bit dHash and dominant colour; fontTools family/weight/width/licence; per-page PDF facts; Playwright 1440×900 viewport + 3-screen capture with private-host blocking; facts returned by `/assets` and shown in AssetDetail; `python -m fovica.backfill --facts` fills seeded rows | Facts are local; the MCP enrichment loop does not read them yet (N5) |
-| **S3** MCP enrichment | **Missing** | `schema/enrichment.schema.json` and `docs/agent-spec.md` only | No stdio shim, tools, jobs, batches, leases, gates, hypothesis promotion, repair or provenance; facets are curated tags |
+| **S3** MCP enrichment | **Done** | Stdio shim (`fovica_next_batch`, `fovica_submit_result`, `fovica_fail_job`), one job per asset with 15-minute leases, homogeneous six-asset batches, structural/vocabulary/fact gates, one repair round, hypothesis promotion inside cardinality, abstain and `failed_permanent`, Audit status; offline tests drive 20 assets and the failure paths | The live six-image OpenCode spike is still unrun; offline tests prove wire shape, not model ordering |
 | **S4** Cluster engine | **Partial** | Python engine + TS fallback; five grades; never-empty chain; evidence, runner-up, near-misses and facet chips; both engines take the live region list; `test_cluster.py` runs the 12 labelled queries and asserts count/member parity | No shared Python/TS parity fixture; the 12 queries are exercised in Python only |
 | **S5** Map surface | **Partial** | 3D layout, camera, depth sort, packing, edge cap, selected-only glow, click/hover, fit | No semantic-zoom tiers or per-tier edge budgets (120/24/6); no edge explain/tooltip; hit test is linear screen-space, not the planned world grid; exact home-restore and query-lens tween are not verified |
 | **S6** Cluster card + inspector | **Done** | Answer sheet with grade, labelled counts, confidence sentence, evidence rows, facet chips, source popover, near-miss disclosure and a pinned honest runner-up footer; `nothing` still names its nearest rows; asset inspector stays in the window | Clusters page is still group strips, not cluster cards |
-| **S7** Review | **Partial** | Review queue UI with accept/reject and batch actions | Items are mock and in memory; no corrections, no conflict/failed queues, no restart persistence, no removal from clusters |
+| **S7** Review | **Done** | Derived four-section queue (uncertain, fact conflict, not-merged, `failed_permanent`), per-claim accept/reject/edit/retry, batch actions by section, durable `correction` writes, facet removal and conflict override; survives restart and is not resurrected by a later run | Not-merged rows are informational only; retry resets the budget but does not change the agent prompt |
 | **S8** Eval harness | **Missing** | None | `evals/` does not exist; no 12-query proxy run or human pass |
 | **S9** Shell + first run | **Partial** | Shell, menu, empty search state | No three-step first run, no OpenCode command, no anatomy figure, no honest empty-library path; fixture supplies 120 rows even with no library |
 
@@ -175,10 +175,14 @@ replaces it when available.
    renderer confidence: the card is calibrated on the synthetic fixture, and the
    real corpus has a single `local/corpus` origin per row, so its grades stay
    thin until real multi-host sources are imported.
-4. **Facets are curated, not enriched.** `taxonomy.facets_for()` reads
-   `demo_tags` from the manifest. There is no `fact`, `hypothesis`, `run`,
-   `batch`, `job`, `correction` or `conflict` table, and no enrichment agent.
-5. **Review is a demo.** Mock review rows change state in React memory only.
+4. **Facets can be enriched, and review writes are durable.** `taxonomy.facets_for()`
+   still seeds curated tags, but the MCP loop writes `hypothesis` rows and
+   promotes accepted claims into `assets.facets_json`; review writes `correction`
+   memory. The missing proof is a live model run, not the database shape.
+5. **Review is derived, not materialised.** The four sections come from
+   `hypothesis`, `conflict` and `job` rows, so accept/reject/edit/retry change the
+   next query immediately and survive restart. The fixture queue remains only as
+   the no-sidecar fallback.
 6. **No evaluation.** There is no `evals/` directory and no record of the 12
    query outcomes against the real corpus.
 7. **Housekeeping.** Scratch files (`app/e2e/probe.spec.ts`,
@@ -341,15 +345,33 @@ Each slice ends in something visible or checkable.
   `structuredContent`, no paths); they cannot prove the model keeps index order.
 
 
-### N6 — Review corrections
+### N6 — Review corrections — **Done**
 
-- Persist review items and add the user-facing correction path. The
-  `correction` table exists and promotion already honours rejected pairs; N6
-  adds the review write, removes the asset from that cluster and survives
-  restart.
-- Add uncertain, conflict and `failed_permanent` queues.
-- **Accept:** rejecting a field changes the next query; restart preserves it;
-  re-running the agent does not resurrect it.
+- `fovica/review.py` derives four queues from existing rows: `uncertain`
+  (pending claims under 0.5), `conflict` (a fact beat a `type_style` claim),
+  `not_merged` (accepted with `promoted=0`) and `failed` (`failed_permanent`
+  jobs). No new table; `correction` is the durable memory.
+- Reject sets the hypothesis rejected, restores a fact conflict to `fact`,
+  removes the value from `assets.facets_json`, and writes
+  `correction(rejected)`. Accept writes `correction(accepted)` and marks the
+  claim accepted; on a conflict it removes the fact-mapped word, adds the chosen
+  value inside cardinality, resolves the conflict to `hypothesis` and promotes.
+- Edit supports both the closed vocabulary and free text, enforces cardinality,
+  and writes matching corrections and hypothesis rows. Retry only accepts
+  `failed_permanent`, resets attempts, repairs and lease misses, and requeues.
+- Review endpoints (`/review/queue`, `/review/verdict`, `/review/edit`,
+  `/review/retry`) sit behind the launch token; thumbnails stay URL-only.
+- The review page shows section filters and counts, per-claim rows with facet,
+  evidence and fact line, category batch actions, inline editing with a datalist
+  plus free text, and keyboard A/R/E/T/Enter. AssetDetail's accept, reject and
+  edit now call the same writes.
+- **Verified:** `sidecar/tests` **51 pass**, including eight new review tests
+  (four-section derivation, accept correction, reject + restart, API query
+  change, no resurrection after a later run, conflict override, failed retry,
+  closed/free-text/cardinality edit). `npm run build`, lint (warnings only) and
+  Playwright 57/57 pass, including the existing Approve accept flow.
+- **Accept line met:** rejecting a field changes the next query; restart
+  preserves it; re-running the agent does not resurrect it.
 
 ### N7 — Map acceptance pass
 
@@ -410,8 +432,14 @@ nothing after it should be treated as done before it passes.
 
 ## 7. Working-tree notes
 
-- N5 is committed; the preceding N4 commit is `7510f33` and N1–N3 landed in
-  `38c8ea9`. `app/` and `sidecar/` are clean. The research and design files under
+- N1–N5 are committed: `38c8ea9` (N1–N3), `7510f33` (N4) and `30f9093` (N5).
+  N6 is implemented and green in the working tree but **not committed**:
+  `sidecar/fovica/review.py`, `sidecar/fovica/api/review.py`,
+  `sidecar/fovica/api/app.py`, `sidecar/tests/test_review.py`,
+  `app/src/types.ts`, `app/src/data/client.ts`, `app/src/data/mock.ts`,
+  `app/src/state/MapState.tsx`, `app/src/review/ReviewQueue.tsx`,
+  `app/src/review/ReviewQueue.css`, `app/src/App.tsx` and
+  `app/src/asset/AssetDetail.tsx`. The research and design files under
   `.claude/`, `DESIGN.md`, `PRODUCT.md`, `docs/field-*.md`,
   `docs/redesign-proposal.md`, `docs/slice-3-plan.md`, `docs/ui-audit/`,
   `reports/`, `research_notes/` and `skills-lock.json` are still untracked from

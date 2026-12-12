@@ -158,7 +158,7 @@ persisted; image palette/perceptual hash and URL screenshots are missing.
 
 ### S3 — MCP enrichment loop
 
-**Status (2026-12-11):** Done in the working tree (uncommitted). The job/batch/
+**Status (2026-12-11):** Done (committed in `30f9093`). The job/batch/
 run/hypothesis/conflict/correction tables, the hand-rolled stdio shim with three
 tools, leases, the three gates, partial acceptance + repair-once and hypothesis
 promotion all exist and are covered by offline tests. **Debt:** the live
@@ -248,12 +248,11 @@ The card lives in the right column, not on a page of its own. Evidence grid, fac
 
 ### S7 — Review
 
-**Status (2026-12-09):** Partial — the queue UI exists on mock, in-memory items;
-corrections are not written and nothing survives restart.
+**Status (2026-12-11):** Done — the queue is derived from persisted rows and every action writes a durable correction.
 
-Only uncertain fields: `uncertain` entries, confidence < 0.5, conflicts, and `failed_permanent` assets. Accept / reject / edit per field, keyboard-first.
+Four sections with counts: `uncertain` claims (confidence < 0.5), fact conflicts, accepted-but-not-merged claims, and `failed_permanent` jobs. Accept / reject / edit / retry per claim, keyboard-first. Rejection removes the value from `assets.facets_json`, writes `correction(rejected)`, and changes the next query. Accept writes `correction(accepted)`; a conflict accept deliberately overrides the measured fact and resolves to the hypothesis. Edit supports the closed vocabulary and free-text overrides inside cardinality. Retry resets the attempt budget and requeues.
 
-**Accept:** rejecting a facet writes a correction, removes the asset from that cluster, and survives restart; re-running the agent does not resurrect it.
+**Accept met:** rejecting a facet writes a correction, removes the asset from that cluster, and survives restart; re-running the agent does not resurrect it.
 
 ### S8 — Eval harness
 

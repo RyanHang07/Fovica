@@ -195,14 +195,42 @@ export interface RegionDef {
   count: number
 }
 
+export type ReviewCategory = 'uncertain' | 'conflict' | 'not_merged' | 'failed'
+
 export interface ReviewItem {
   id: string
+  category: ReviewCategory
   assetId: string
   label: string
   thumbnail: string
-  concept: string
+  facet: FacetName | ''
+  value: string
+  valueLabel: string
   confidence: number
-  state: 'pending' | 'accepted' | 'rejected'
+  evidence: string
+  state: 'pending' | 'accepted' | 'rejected' | 'failed'
+  promoted: boolean
+  factName?: string
+  factValue?: string
+  factValueLabel?: string
+  jobId?: string
+  attempts?: number
+  error?: string
+  createdAt?: string
+}
+
+export interface ReviewCounts {
+  uncertain: number
+  conflict: number
+  not_merged: number
+  failed: number
+  actionable: number
+  total: number
+}
+
+export interface ReviewQueueResponse {
+  items: ReviewItem[]
+  counts: ReviewCounts
 }
 
 export type CaptureStatus =

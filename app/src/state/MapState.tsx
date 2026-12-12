@@ -14,15 +14,20 @@ import type {
   ClusterResult,
   Edge,
   EnrichmentStatus,
+  FacetName,
   LayoutRow,
   ReviewItem,
 } from '../types'
-import { MOCK_CAPTURES, MOCK_REVIEW_ITEMS } from '../data/mock'
+import { MOCK_CAPTURES, MOCK_REVIEW_ITEMS, valueLabel } from '../data/mock'
 import { useAssets, useEdges, useLayout } from '../data/hooks'
 import {
+  editReviewValue,
   fetchEnrichmentStatus,
+  fetchReviewQueue,
   ingestPaths,
   ingestUrls,
+  retryReviewJobs,
+  submitReviewVerdict,
   type IngestResponse,
 } from '../data/client'
 import { clusterName, saveClusterName } from '../lib/clusterNames'
@@ -67,10 +72,23 @@ interface MapStateValue {
   /** Rename a cluster locally; the field, panel and status read the new name. */
   renameRegion: (id: string, name: string) => void
   setSettings: (next: Partial<AppSettings>) => void
-  acceptReview: (id: string) => void
-  rejectReview: (id: string) => void
-  acceptAllAbove: (threshold: number) => void
-  rejectAllBelow: (threshold: number) => void
+  acceptReview: (item: ReviewItem) => void
+  rejectReview: (item: ReviewItem) => void
+  acceptAll: (items: ReviewItem[]) => void
+  rejectAll: (items: ReviewItem[]) => void
+  editReview: (change: {
+    assetId: string
+    facet: FacetName
+    fromValue?: string
+    toValue?: string
+  }) => void
+  retryReview: (item: ReviewItem) => void
+  reviewVerdict: (claim: {
+    assetId: string
+    facet: FacetName
+    value: string
+    verdict: 'accepted' | 'rejected'
+  }) => void
   retryCapture: (id: string) => void
   addCapture: (capture: CaptureItem) => void
   /** Import any mix of local paths and URLs; refreshes the library on success. */
@@ -152,6 +170,31 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
         })
         .catch(() => {
           // An older sidecar without the endpoint should not break Audit.
+        })
+    }
+    load()
+    const timer = window.setInterval(load, 10_000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [sidecarActive])
+
+  // Review is derived from persisted rows, so polling is cheap and keeps the
+  // queue honest while a batch lands in the background.
+  useEffect(() => {
+    if (!sidecarActive) {
+      setReviewItems(MOCK_REVIEW_ITEMS)
+      return
+    }
+    let cancelled = false
+    const load = () => {
+      fetchReviewQueue()
+        .then((queue) => {
+          if (!cancelled) setReviewItems(queue.items)
+        })
+        .catch(() => {
+          // An older sidecar without the endpoint keeps the fixture queue.
         })
     }
     load()
@@ -361,22 +404,187 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
     setSettingsState((current) => ({ ...current, ...next }))
   }, [])
 
-  const acceptReview = useCallback((id: string) => {
-    setReviewItems((items) => items.map((item) => (item.id === id ? { ...item, state: 'accepted' } : item)))
-  }, [])
-  const rejectReview = useCallback((id: string) => {
-    setReviewItems((items) => items.map((item) => (item.id === id ? { ...item, state: 'rejected' } : item)))
-  }, [])
-  const acceptAllAbove = useCallback((threshold: number) => {
-    setReviewItems((items) =>
-      items.map((item) => (item.state === 'pending' && item.confidence >= threshold ? { ...item, state: 'accepted' } : item)),
-    )
-  }, [])
-  const rejectAllBelow = useCallback((threshold: number) => {
-    setReviewItems((items) =>
-      items.map((item) => (item.state === 'pending' && item.confidence < threshold ? { ...item, state: 'rejected' } : item)),
-    )
-  }, [])
+  const acceptReview = useCallback(
+    (item: ReviewItem) => {
+      if (!item.facet) return
+      if (!sidecarActive) {
+        setReviewItems((items) =>
+          items.map((current) =>
+            current.id === item.id ? { ...current, state: 'accepted' } : current,
+          ),
+        )
+        return
+      }
+      void submitReviewVerdict([
+        {
+          assetId: item.assetId,
+          facet: item.facet as FacetName,
+          value: item.value,
+          verdict: 'accepted',
+          overrideFact: item.category === 'conflict',
+        },
+      ])
+        .then((queue) => {
+          setReviewItems(queue.items)
+          queryClient.invalidateQueries({ queryKey: ['assets'] })
+        })
+        .catch(() => undefined)
+    },
+    [queryClient, sidecarActive],
+  )
+
+  const rejectReview = useCallback(
+    (item: ReviewItem) => {
+      if (!item.facet) return
+      if (!sidecarActive) {
+        setReviewItems((items) =>
+          items.map((current) =>
+            current.id === item.id ? { ...current, state: 'rejected' } : current,
+          ),
+        )
+        return
+      }
+      void submitReviewVerdict([
+        {
+          assetId: item.assetId,
+          facet: item.facet as FacetName,
+          value: item.value,
+          verdict: 'rejected',
+        },
+      ])
+        .then((queue) => {
+          setReviewItems(queue.items)
+          queryClient.invalidateQueries({ queryKey: ['assets'] })
+        })
+        .catch(() => undefined)
+    },
+    [queryClient, sidecarActive],
+  )
+
+  const reviewMany = useCallback(
+    (items: ReviewItem[], verdict: 'accepted' | 'rejected') => {
+      const claims = items
+        .filter((item) => item.facet && item.state === 'pending')
+        .map((item) => ({
+          assetId: item.assetId,
+          facet: item.facet as FacetName,
+          value: item.value,
+          verdict,
+          overrideFact: verdict === 'accepted' && item.category === 'conflict',
+        }))
+      if (!claims.length) return
+      if (!sidecarActive) {
+        setReviewItems((current) =>
+          current.map((item) =>
+            claims.some(
+              (claim) =>
+                claim.assetId === item.assetId &&
+                claim.facet === item.facet &&
+                claim.value === item.value,
+            )
+              ? { ...item, state: verdict }
+              : item,
+          ),
+        )
+        return
+      }
+      void submitReviewVerdict(claims)
+        .then((queue) => {
+          setReviewItems(queue.items)
+          queryClient.invalidateQueries({ queryKey: ['assets'] })
+        })
+        .catch(() => undefined)
+    },
+    [queryClient, sidecarActive],
+  )
+
+  const acceptAll = useCallback(
+    (items: ReviewItem[]) => reviewMany(items, 'accepted'),
+    [reviewMany],
+  )
+  const rejectAll = useCallback(
+    (items: ReviewItem[]) => reviewMany(items, 'rejected'),
+    [reviewMany],
+  )
+
+  const editReview = useCallback(
+    (change: { assetId: string; facet: FacetName; fromValue?: string; toValue?: string }) => {
+      if (!sidecarActive) {
+        setReviewItems((items) =>
+          items.map((item) => {
+            if (item.assetId !== change.assetId || item.facet !== change.facet) return item
+            if (change.fromValue && item.value !== change.fromValue) return item
+            if (change.toValue) {
+              return {
+                ...item,
+                value: change.toValue,
+                valueLabel: valueLabel(change.facet, change.toValue),
+                state: 'pending',
+              }
+            }
+            return { ...item, state: 'rejected' }
+          }),
+        )
+        return
+      }
+      void editReviewValue([change])
+        .then((queue) => {
+          setReviewItems(queue.items)
+          queryClient.invalidateQueries({ queryKey: ['assets'] })
+        })
+        .catch(() => undefined)
+    },
+    [queryClient, sidecarActive],
+  )
+
+  const retryReview = useCallback(
+    (item: ReviewItem) => {
+      if (!sidecarActive) {
+        // The fixture has no job queue to lease; drop the row so Retry reads as
+        // a real requeue rather than a no-op.
+        setReviewItems((items) =>
+          items.filter(
+            (current) => !(current.jobId && item.jobId && current.jobId === item.jobId),
+          ),
+        )
+        return
+      }
+      if (!item.jobId) return
+      void retryReviewJobs([item.jobId])
+        .then((queue) => setReviewItems(queue.items))
+        .catch(() => undefined)
+    },
+    [sidecarActive],
+  )
+
+  const reviewVerdict = useCallback(
+    (claim: {
+      assetId: string
+      facet: FacetName
+      value: string
+      verdict: 'accepted' | 'rejected'
+    }) => {
+      if (!sidecarActive) {
+        setReviewItems((items) =>
+          items.map((item) =>
+            item.assetId === claim.assetId &&
+            item.facet === claim.facet &&
+            item.value === claim.value
+              ? { ...item, state: claim.verdict }
+              : item,
+          ),
+        )
+        return
+      }
+      void submitReviewVerdict([claim])
+        .then((queue) => {
+          setReviewItems(queue.items)
+          queryClient.invalidateQueries({ queryKey: ['assets'] })
+        })
+        .catch(() => undefined)
+    },
+    [queryClient, sidecarActive],
+  )
 
   const retryCapture = useCallback(
     (id: string) => {
@@ -416,8 +624,11 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
     setSettings,
     acceptReview,
     rejectReview,
-    acceptAllAbove,
-    rejectAllBelow,
+    acceptAll,
+    rejectAll,
+    editReview,
+    retryReview,
+    reviewVerdict,
     retryCapture,
     addCapture,
     importPaths,

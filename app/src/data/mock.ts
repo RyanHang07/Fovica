@@ -5,6 +5,7 @@ import type {
   FacetName,
   LayoutRow,
   RegionDef,
+  ReviewItem,
   Trait,
 } from '../types'
 import { makeThumbnail, FACET_HUES } from '../lib/thumbnails'
@@ -264,15 +265,84 @@ export const MOCK_LAYOUT: LayoutRow[] = (() => {
   })
 })()
 
-export const MOCK_REVIEW_ITEMS = MOCK_ASSETS.slice(0, 9).map((asset, index) => ({
-  id: `review-${index}`,
-  assetId: asset.id,
-  label: asset.label,
-  thumbnail: asset.thumbnail,
-  concept: valueLabel('technique', asset.facets.technique[0] ?? 'none'),
-  confidence: asset.confidence ?? 0.7,
-  state: 'pending' as const,
-}))
+export const MOCK_REVIEW_ITEMS: ReviewItem[] = (() => {
+  const items: ReviewItem[] = []
+  const uncertainFacets: FacetName[] = ['technique', 'composition', 'type_style']
+  MOCK_ASSETS.slice(0, 3).forEach((asset, index) => {
+    const facet = uncertainFacets[index]
+    const value = asset.facets[facet][0] ?? 'none'
+    items.push({
+      id: `review-uncertain-${index}`,
+      category: 'uncertain',
+      assetId: asset.id,
+      label: asset.label,
+      thumbnail: asset.thumbnail,
+      facet,
+      value,
+      valueLabel: valueLabel(facet, value),
+      confidence: Math.round((0.32 + index * 0.06) * 100) / 100,
+      evidence: 'Read from the fixture record; the agent was not sure.',
+      state: 'pending',
+      promoted: false,
+    })
+  })
+  MOCK_ASSETS.slice(3, 5).forEach((asset, index) => {
+    const value = index === 0 ? 'extended' : 'bold'
+    items.push({
+      id: `review-conflict-${index}`,
+      category: 'conflict',
+      assetId: asset.id,
+      label: asset.label,
+      thumbnail: asset.thumbnail,
+      facet: 'type_style',
+      value,
+      valueLabel: valueLabel('type_style', value),
+      confidence: 0.88,
+      evidence: 'Measured proportions disagree with this reading.',
+      state: 'pending',
+      promoted: false,
+      factName: 'width_class',
+      factValue: '2',
+      factValueLabel: valueLabel('type_style', 'condensed'),
+    })
+  })
+  MOCK_ASSETS.slice(5, 7).forEach((asset, index) => {
+    items.push({
+      id: `review-merged-${index}`,
+      category: 'not_merged',
+      assetId: asset.id,
+      label: asset.label,
+      thumbnail: asset.thumbnail,
+      facet: 'format',
+      value: 'editorial_page',
+      valueLabel: valueLabel('format', 'editorial_page'),
+      confidence: 0.81,
+      evidence: 'Accepted, but the format slot already held a curated value.',
+      state: 'accepted',
+      promoted: false,
+    })
+  })
+  MOCK_ASSETS.slice(7, 9).forEach((asset, index) => {
+    items.push({
+      id: `review-failed-${index}`,
+      category: 'failed',
+      assetId: asset.id,
+      label: asset.label,
+      thumbnail: asset.thumbnail,
+      facet: '',
+      value: '',
+      valueLabel: '',
+      confidence: 0,
+      evidence: '',
+      state: 'failed',
+      promoted: false,
+      jobId: `job-fixture-${index}`,
+      attempts: 3,
+      error: 'unreadable: the fixture preview could not be decoded',
+    })
+  })
+  return items
+})()
 
 export const MOCK_CAPTURES = [
   {

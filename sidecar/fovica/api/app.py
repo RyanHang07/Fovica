@@ -8,6 +8,7 @@ from .ingest import router as ingest_router
 from .assets import router as assets_router
 from .cluster import router as cluster_router
 from .enrich import router as enrich_router
+from .review import router as review_router
 
 
 def create_app(cfg):
@@ -40,6 +41,7 @@ def create_app(cfg):
     app.include_router(assets_router, prefix="/api/v1")
     app.include_router(cluster_router, prefix="/api/v1")
     app.include_router(enrich_router, prefix="/api/v1")
+    app.include_router(review_router, prefix="/api/v1")
 
     # Apply schema on startup
     @app.on_event("startup")

@@ -4,7 +4,11 @@ import type {
   Asset,
   Edge,
   EnrichmentStatus,
+  FacetName,
   LayoutRow,
+  ReviewCategory,
+  ReviewItem,
+  ReviewQueueResponse,
 } from '../types'
 
 /** The sidecar speaks snake_case; the renderer speaks the `Asset` type. */
@@ -218,4 +222,131 @@ export async function fetchEnrichmentStatus(): Promise<EnrichmentStatus> {
       expiresInSeconds: lease.expires_in_seconds,
     })),
   }
+}
+
+/** The sidecar derives the review queue from persisted rows; the client only
+ *  maps snake_case and resolves thumbnail URLs against this launch's port. */
+interface ApiReviewItem {
+  id: string
+  category: ReviewCategory
+  asset_id: string
+  label: string
+  thumbnail: string
+  facet: string
+  value: string
+  value_label: string
+  confidence: number
+  evidence: string
+  state: string
+  promoted: boolean
+  fact_name: string | null
+  fact_value: string | null
+  fact_value_label: string | null
+  job_id: string | null
+  attempts: number
+  error: string | null
+  created_at: string | null
+}
+
+interface ApiReviewQueue {
+  items: ApiReviewItem[]
+  counts: ReviewQueueResponse['counts']
+}
+
+function normaliseReviewItem(raw: ApiReviewItem): ReviewItem {
+  const thumbnail = raw.thumbnail
+  return {
+    id: raw.id,
+    category: raw.category,
+    assetId: raw.asset_id,
+    label: raw.label,
+    thumbnail:
+      thumbnail && thumbnail.startsWith('/') ? `${sidecarBase()}${thumbnail}` : thumbnail,
+    facet: (raw.facet as FacetName) || '',
+    value: raw.value,
+    valueLabel: raw.value_label,
+    confidence: raw.confidence ?? 0,
+    evidence: raw.evidence ?? '',
+    state: raw.state as ReviewItem['state'],
+    promoted: raw.promoted,
+    factName: raw.fact_name ?? undefined,
+    factValue: raw.fact_value ?? undefined,
+    factValueLabel: raw.fact_value_label ?? undefined,
+    jobId: raw.job_id ?? undefined,
+    attempts: raw.attempts ?? 0,
+    error: raw.error ?? undefined,
+    createdAt: raw.created_at ?? undefined,
+  }
+}
+
+function normaliseReviewQueue(raw: ApiReviewQueue): ReviewQueueResponse {
+  return {
+    items: (raw.items ?? []).map(normaliseReviewItem),
+    counts: raw.counts,
+  }
+}
+
+export async function fetchReviewQueue(): Promise<ReviewQueueResponse> {
+  const raw = await apiFetch<ApiReviewQueue>('/api/v1/review/queue')
+  return normaliseReviewQueue(raw)
+}
+
+export interface ReviewVerdictInput {
+  assetId: string
+  facet: FacetName
+  value: string
+  verdict: 'accepted' | 'rejected'
+  overrideFact?: boolean
+}
+
+export async function submitReviewVerdict(
+  claims: ReviewVerdictInput[],
+): Promise<ReviewQueueResponse> {
+  const raw = await apiFetch<ApiReviewQueue>('/api/v1/review/verdict', {
+    method: 'POST',
+    body: JSON.stringify({
+      items: claims.map((claim) => ({
+        asset_id: claim.assetId,
+        facet: claim.facet,
+        value: claim.value,
+        verdict: claim.verdict,
+        override_fact: claim.overrideFact ?? false,
+      })),
+    }),
+  })
+  return normaliseReviewQueue(raw)
+}
+
+export interface ReviewEditInput {
+  assetId: string
+  facet: FacetName
+  fromValue?: string
+  toValue?: string
+}
+
+export async function editReviewValue(
+  changes: ReviewEditInput[],
+): Promise<ReviewQueueResponse> {
+  const raw = await apiFetch<ApiReviewQueue>('/api/v1/review/edit', {
+    method: 'POST',
+    body: JSON.stringify({
+      items: changes.map((change) => ({
+        asset_id: change.assetId,
+        facet: change.facet,
+        from_value: change.fromValue ?? null,
+        to_value: change.toValue ?? null,
+      })),
+    }),
+  })
+  return normaliseReviewQueue(raw)
+}
+
+export async function retryReviewJobs(
+  jobIds: string[],
+): Promise<ReviewQueueResponse> {
+  const raw = await apiFetch<ApiReviewQueue>('/api/v1/review/retry', {
+    method: 'POST',
+    body: JSON.stringify({ job_ids: jobIds }),
+  })
+  return normaliseReviewQueue(raw)
 }

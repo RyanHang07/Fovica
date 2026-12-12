@@ -58,8 +58,11 @@ function Shell() {
     setSettings,
     acceptReview,
     rejectReview,
-    acceptAllAbove,
-    rejectAllBelow,
+    acceptAll,
+    rejectAll,
+    editReview,
+    retryReview,
+    reviewVerdict,
     retryCapture,
     importPaths,
     captureUrl,
@@ -177,7 +180,12 @@ function Shell() {
     return () => window.removeEventListener('keydown', onKey)
   }, [menuOpen, detailAssetId, goToPage])
 
-  const pendingReview = reviewItems.filter((item) => item.state === 'pending').length
+  // The nav badge counts everything still actionable: open claims plus jobs
+  // that ran out of retries. Not-merged rows are informational, so they are
+  // excluded.
+  const pendingReview = reviewItems.filter(
+    (item) => item.state === 'pending' || item.category === 'failed',
+  ).length
   const inboxCount = captures.filter(
     (item) => item.status === 'needs-review' || item.status === 'failed',
   ).length
@@ -436,8 +444,20 @@ function Shell() {
         items={reviewItems}
         onAccept={acceptReview}
         onReject={rejectReview}
-        onAcceptAllAbove={acceptAllAbove}
-        onRejectAllBelow={rejectAllBelow}
+        onAcceptAll={acceptAll}
+        onRejectAll={rejectAll}
+        onEdit={(item, nextValue) => {
+          if (!item.facet) return
+          editReview({
+            assetId: item.assetId,
+            facet: item.facet,
+            fromValue: item.value || undefined,
+            toValue: nextValue || undefined,
+          })
+          setToast(nextValue ? `${item.label} updated` : `${item.valueLabel} removed`)
+        }}
+        onRetry={retryReview}
+        onRetryAll={(items) => items.forEach(retryReview)}
         onOpen={(assetId) => setDetailAssetId(assetId)}
       />
     ) : navPage === 'audit' ? (
@@ -522,8 +542,18 @@ function Shell() {
                   }
                 }}
                 onReanalyze={() => setToast('Queued for the next agent batch')}
-                onAcceptConcept={() => setToast('Concept accepted')}
-                onRejectConcept={() => setToast('Concept rejected. It will not return.')}
+                onAcceptConcept={(assetId, facet, value) => {
+                  reviewVerdict({ assetId, facet, value, verdict: 'accepted' })
+                  setToast('Concept accepted')
+                }}
+                onRejectConcept={(assetId, facet, value) => {
+                  reviewVerdict({ assetId, facet, value, verdict: 'rejected' })
+                  setToast('Concept rejected. It will not return.')
+                }}
+                onEditConcept={(assetId, facet, fromValue, toValue) => {
+                  editReview({ assetId, facet, fromValue, toValue })
+                  setToast('Concept updated')
+                }}
               />
             ) : null
           }
