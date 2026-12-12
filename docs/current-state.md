@@ -349,8 +349,10 @@ Each slice ends in something visible or checkable.
 
 - `fovica/review.py` derives four queues from existing rows: `uncertain`
   (pending claims under 0.5), `conflict` (a fact beat a `type_style` claim),
-  `not_merged` (accepted with `promoted=0`) and `failed` (`failed_permanent`
-  jobs). No new table; `correction` is the durable memory.
+  `not_merged` (agent-accepted with `promoted=0`) and `failed`
+  (`failed_permanent` jobs). No new table; `correction` is the durable memory.
+  A user-accepted claim is terminal: its accepted correction excludes it from
+  `not_merged` even though accepting does not promote the value.
 - Reject sets the hypothesis rejected, restores a fact conflict to `fact`,
   removes the value from `assets.facets_json`, and writes
   `correction(rejected)`. Accept writes `correction(accepted)` and marks the
@@ -365,11 +367,13 @@ Each slice ends in something visible or checkable.
   evidence and fact line, category batch actions, inline editing with a datalist
   plus free text, and keyboard A/R/E/T/Enter. AssetDetail's accept, reject and
   edit now call the same writes.
-- **Verified:** `sidecar/tests` **51 pass**, including eight new review tests
-  (four-section derivation, accept correction, reject + restart, API query
-  change, no resurrection after a later run, conflict override, failed retry,
-  closed/free-text/cardinality edit). `npm run build`, lint (warnings only) and
-  Playwright 57/57 pass, including the existing Approve accept flow.
+- **Verified:** `sidecar/tests` **51 pass**, including eight review tests
+  (four-section derivation, accept correction and terminal lifecycle, reject +
+  restart, API query change, no resurrection after a later run, conflict
+  override, failed retry, closed/free-text/cardinality edit). Counts keep
+  `actionable` exclusive of informational `not_merged` rows while `total`
+  includes them. `npm run build`, lint (warnings only) and Playwright 57/57 pass,
+  including the existing Approve accept flow.
 - **Accept line met:** rejecting a field changes the next query; restart
   preserves it; re-running the agent does not resurrect it.
 
@@ -432,18 +436,13 @@ nothing after it should be treated as done before it passes.
 
 ## 7. Working-tree notes
 
-- N1–N5 are committed: `38c8ea9` (N1–N3), `7510f33` (N4) and `30f9093` (N5).
-  N6 is implemented and green in the working tree but **not committed**:
-  `sidecar/fovica/review.py`, `sidecar/fovica/api/review.py`,
-  `sidecar/fovica/api/app.py`, `sidecar/tests/test_review.py`,
-  `app/src/types.ts`, `app/src/data/client.ts`, `app/src/data/mock.ts`,
-  `app/src/state/MapState.tsx`, `app/src/review/ReviewQueue.tsx`,
-  `app/src/review/ReviewQueue.css`, `app/src/App.tsx` and
-  `app/src/asset/AssetDetail.tsx`. The research and design files under
-  `.claude/`, `DESIGN.md`, `PRODUCT.md`, `docs/field-*.md`,
-  `docs/redesign-proposal.md`, `docs/slice-3-plan.md`, `docs/ui-audit/`,
-  `reports/`, `research_notes/` and `skills-lock.json` are still untracked from
-  earlier passes.
+- N1–N6 are committed: `38c8ea9` (N1–N3), `7510f33` (N4), `30f9093` (N5) and
+  `90e1c7b` (N6). The follow-up review/map fix makes user-accepted claims
+  terminal and wires the S5 120/24/6 edge budgets to the zoom tiers.
+- The research and design files under `.claude/`, `DESIGN.md`, `PRODUCT.md`,
+  `docs/field-*.md`, `docs/redesign-proposal.md`, `docs/slice-3-plan.md`,
+  `docs/ui-audit/`, `reports/`, `research_notes/` and `skills-lock.json` are
+  still untracked from earlier passes.
 - The Playwright project uses system Edge (`channel: 'msedge'`) and expects a
   Vite server on `http://localhost:5173`.
 - The sidecar expects `--db`, `--library` and optionally `--corpus`; with

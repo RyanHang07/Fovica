@@ -83,7 +83,9 @@ def test_queue_derives_four_sections(tmp_path):
     assert counts["conflict"] == 1
     assert counts["not_merged"] == 1
     assert counts["failed"] == 1
+    # Actionable excludes informational not-merged rows; total includes them.
     assert counts["actionable"] == 3
+    assert counts["total"] == 4
 
     categories = [item["category"] for item in result["items"]]
     assert categories.count("conflict") == 1
@@ -146,6 +148,12 @@ def test_accept_writes_a_correction_and_marks_the_claim(tmp_path):
     ).fetchone()[0]
     assert status == "accepted"
     assert all(item["category"] != "uncertain" for item in outcome["queue"]["items"])
+    # Accept is terminal for the review queue: it is not promoted, but it must
+    # not reappear as "not merged" on the next refresh either.
+    assert not any(
+        item["facet"] == "hue" and item["value"] == "red"
+        for item in outcome["queue"]["items"]
+    )
 
 
 def test_reject_removes_the_value_and_survives_restart(tmp_path):

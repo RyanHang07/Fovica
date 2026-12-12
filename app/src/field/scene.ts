@@ -14,7 +14,10 @@ const FOCAL = 900
 const CAMERA = 1150
 /** World units per unit of layout z. Kept in sync with sidecar `DEPTH_UNITS`. */
 const DEPTH = 260
-const MAX_EDGES = 480
+/** S5 edge budgets by semantic zoom. Library is the fitted overview; region
+    starts as soon as nodes carry thumbnails; detail is the close inspection
+    tier, where only the selected node's strongest links survive. */
+const EDGE_BUDGETS = { library: 120, region: 24, detail: 6 } as const
 const DOT = 3.35
 /** Looser packing than the sidecar layout: more room between nodes to look through. */
 const SPREAD = 1.2
@@ -156,7 +159,10 @@ export class FieldScene {
   private callbacks: SceneCallbacks
   private nodes = new Map<string, SceneNode>()
   private order: SceneNode[] = []
+  /** Every edge, strongest first. The visible subset is capped per zoom tier. */
+  private allEdges: Edge[] = []
   private edges: Edge[] = []
+  private edgeTierBudget: number = EDGE_BUDGETS.library
   private texture: Texture | null = null
   private glowTexture: Texture | null = null
   private edgeLayer = new Graphics()
@@ -301,9 +307,8 @@ export class FieldScene {
 
   setData(data: SceneData): void {
     const key = data.layout.map((row) => `${row.assetId}:${row.x}:${row.y}:${row.z ?? 0}`).join('|')
-    this.edges = [...data.edges]
-      .sort((a, b) => (b.a ?? 0) - (a.a ?? 0))
-      .slice(0, MAX_EDGES)
+    this.allEdges = [...data.edges].sort((a, b) => (b.a ?? 0) - (a.a ?? 0))
+    this.refreshEdgeBudget()
     if (key === this.dataKey) return
     this.dataKey = key
     this.buildNodes(data.assets, data.layout)
@@ -319,8 +324,12 @@ export class FieldScene {
     this.lit = litIds
     this.selectedId = selectedId
     this.hoveredId = hoveredId
-    this.applyHighlight()
-    if (changedSelection) this.computeNeighbourhood()
+    if (changedSelection) {
+      // Detail keeps only the selected node's strongest edges, so a new
+      // selection can change the visible edge set even before the camera lands.
+      if (this.edgeTierBudget === EDGE_BUDGETS.detail) this.refreshEdgeBudget()
+      this.computeNeighbourhood()
+    }
     this.applyHighlight()
     if (changedSelection && selectedId) {
       const node = this.nodes.get(selectedId)
@@ -736,6 +745,26 @@ export class FieldScene {
     this.insetBottom = this.insets.bottom
   }
 
+  /** Which S5 edge budget applies at the current zoom. */
+  private budgetForZoom(): number {
+    if (this.zoom >= 2) return EDGE_BUDGETS.detail
+    if (this.zoom >= 1.2) return EDGE_BUDGETS.region
+    return EDGE_BUDGETS.library
+  }
+
+  /** Keep the visible edge list inside the current tier's budget. */
+  private refreshEdgeBudget(): void {
+    const budget = this.budgetForZoom()
+    this.edgeTierBudget = budget
+    const pool =
+      budget === EDGE_BUDGETS.detail && this.selectedId
+        ? this.allEdges.filter(
+            (edge) => edge.source === this.selectedId || edge.target === this.selectedId,
+          )
+        : this.allEdges
+    this.edges = pool.slice(0, budget)
+  }
+
   private fitZoom(): number {
     const pad = 36
     // The right window is opaque. Fit to the exposed map area left of it,
@@ -864,6 +893,10 @@ export class FieldScene {
       if (t >= 1) this.focusMove = null
     }
     this.zoom += (this.targetZoom - this.zoom) * 0.16
+    if (this.budgetForZoom() !== this.edgeTierBudget) {
+      this.refreshEdgeBudget()
+      this.computeNeighbourhood()
+    }
     this.camX += (this.targetCamX - this.camX) * 0.12
     this.camY += (this.targetCamY - this.camY) * 0.12
     this.yaw += (this.targetYaw - this.yaw) * 0.12

@@ -9,7 +9,9 @@ Four queues are exposed:
 * `uncertain`  — pending claims below 0.5 confidence (the agent's own hedge);
 * `conflict`   — a measured fact beat a `type_style` claim, and the user may
                  override that fact deliberately;
-* `not_merged` — accepted claims that had no free cardinality slot;
+* `not_merged` — agent-accepted claims that had no free cardinality slot.
+                 Once the user accepts one, its durable correction makes it
+                 terminal, so it does not return here on a later refresh;
 * `failed`     — jobs that exhausted their retry budget.
 
 All writes are idempotent: accepting or rejecting the same pair twice changes
@@ -171,13 +173,20 @@ def queue(conn, dictionary: Dictionary | None = None) -> dict:
             )
         )
 
-    # Accepted but the facet was already full.
+    # Accepted by the agent but the facet was already full. A user-accepted
+    # claim leaves this list for good: its accepted correction is terminal even
+    # though accepting does not promote the value into the facet.
     for row in conn.execute(
         """SELECT h.id, h.asset_id, a.label, h.facet, h.value, h.confidence,
                   h.evidence, h.status, h.promoted, h.created_at
            FROM hypothesis h
            JOIN assets a ON a.id = h.asset_id
            WHERE h.status='accepted' AND h.promoted=0
+             AND NOT EXISTS (
+               SELECT 1 FROM correction c
+               WHERE c.asset_id=h.asset_id AND c.facet=h.facet
+                 AND c.value=h.value AND c.verdict='accepted'
+             )
            ORDER BY h.created_at DESC, h.id"""
     ).fetchall():
         key = (row[1], row[3], row[4])

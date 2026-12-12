@@ -98,6 +98,8 @@ export function ReviewQueue({
     (item) => item.state === 'accepted' || item.state === 'rejected',
   ).length
 
+  // Section counts include informational not-merged rows. The navbar badge in
+  // App counts only actionable rows (pending claims plus failed jobs).
   const counts = {
     all: items.length,
     uncertain: items.filter((item) => item.category === 'uncertain').length,
