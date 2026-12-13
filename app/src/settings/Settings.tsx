@@ -9,6 +9,7 @@ import {
   Info,
   LockSimple,
   MagnifyingGlass,
+  PaintBrush,
   ShieldCheck,
   SlidersHorizontal,
   TreeStructure,
@@ -25,12 +26,21 @@ export interface SettingsProps {
   onExport: () => void
 }
 
-type SectionId = 'model' | 'budget' | 'privacy' | 'depth' | 'taxonomy' | 'backup' | 'local'
+type SectionId =
+  | 'model'
+  | 'budget'
+  | 'privacy'
+  | 'appearance'
+  | 'depth'
+  | 'taxonomy'
+  | 'backup'
+  | 'local'
 
 const SECTIONS: { id: SectionId; label: string; Icon: typeof SlidersHorizontal }[] = [
   { id: 'model', label: 'Model and provider', Icon: SlidersHorizontal },
   { id: 'budget', label: 'Budget', Icon: Wallet },
   { id: 'privacy', label: 'Privacy', Icon: ShieldCheck },
+  { id: 'appearance', label: 'Map appearance', Icon: PaintBrush },
   { id: 'depth', label: 'Analysis depth', Icon: Brain },
   { id: 'taxonomy', label: 'Taxonomy', Icon: TreeStructure },
   { id: 'backup', label: 'Export and backup', Icon: DownloadSimple },
@@ -53,23 +63,28 @@ const SECTION_COPY: Record<SectionId, { kicker: string; title: string; lede: str
     title: 'Privacy',
     lede: 'A library with no account and no cloud workspace. The local copy is the library.',
   },
-  depth: {
+  appearance: {
     kicker: 'Settings / 04',
+    title: 'Map appearance',
+    lede: 'Tune the field so the base lines stay readable behind thumbnails when you zoom in.',
+  },
+  depth: {
+    kicker: 'Settings / 05',
     title: 'Analysis depth',
     lede: 'Decide how much the agent reads per asset. Depth never changes the original file.',
   },
   taxonomy: {
-    kicker: 'Settings / 05',
+    kicker: 'Settings / 06',
     title: 'Taxonomy',
     lede: 'The vocabulary behind every filter and cluster. Values are read only in this fixture.',
   },
   backup: {
-    kicker: 'Settings / 06',
+    kicker: 'Settings / 07',
     title: 'Export and backup',
     lede: 'A plain JSON file for your records. No cloud copy is made.',
   },
   local: {
-    kicker: 'Settings / 07',
+    kicker: 'Settings / 08',
     title: 'Local-only mode',
     lede: 'The switch that stops every agent call. Enrichment waits until you turn it off.',
   },
@@ -431,6 +446,69 @@ export function Settings({ settings, facets, onChange, onExport }: SettingsProps
           <p className="settings-fineprint">
             <Info size={12} aria-hidden="true" />
             This is a local fixture. No provider is connected in this build.
+          </p>
+        </>
+      )
+    }
+
+    if (active === 'appearance') {
+      const percent = Math.round(settings.edgeBrightness * 100)
+      return (
+        <>
+          <div className="settings-field settings-field--narrow">
+            <label className="settings-label" htmlFor="settings-edge-brightness">
+              Base edge brightness
+            </label>
+            <div className="settings-slider-row">
+              <input
+                id="settings-edge-brightness"
+                className="settings-slider"
+                type="range"
+                min={0.5}
+                max={3}
+                step={0.1}
+                value={settings.edgeBrightness}
+                aria-valuetext={`${percent}%`}
+                aria-describedby="settings-edge-brightness-help"
+                onChange={(event) => onChange({ edgeBrightness: Number(event.target.value) })}
+              />
+              <output className="settings-slider-value" htmlFor="settings-edge-brightness">
+                {percent}%
+              </output>
+            </div>
+            <div className="settings-slider-scale" aria-hidden="true">
+              <span>0.5×</span>
+              <span>3×</span>
+            </div>
+            <p className="settings-helper" id="settings-edge-brightness-help">
+              Raises the faint lines that draw the cluster shape, so the map stays legible
+              when you zoom in on thumbnails. The bluish signal on a selection, hover or
+              query does not change. 100% is the designed value.
+            </p>
+            <button
+              type="button"
+              className="settings-link"
+              onClick={() => onChange({ edgeBrightness: 1 })}
+              disabled={settings.edgeBrightness === 1}
+            >
+              Reset to 100%
+            </button>
+          </div>
+
+          <div className="settings-edge-preview" aria-hidden="true">
+            {[0.9, 0.55, 0.72, 0.4, 0.83].map((weight, index) => (
+              <span
+                key={index}
+                style={{
+                  opacity: Math.min(1, (0.06 + weight * 0.14) * settings.edgeBrightness),
+                }}
+              />
+            ))}
+          </div>
+
+          <p className="settings-fineprint">
+            <Info size={12} aria-hidden="true" />
+            Saved on this device with your other settings. The preview is illustrative.
           </p>
         </>
       )

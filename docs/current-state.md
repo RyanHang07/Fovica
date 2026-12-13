@@ -17,10 +17,10 @@ committed corpus manifest. The eval harness is not.
 | Check | Result |
 |---|---|
 | `npx tsc -b` | Pass |
-| `npm run build` | Pass (Vite chunk-size / ineffective-dynamic-import warnings only) |
+| `npm run build` | Pass (no chunk-size or ineffective-dynamic-import warnings) |
 | `npm run lint` | Pass; warnings only (pre-existing, plus deliberate effect dependencies) |
 | `cargo check` (`app/src-tauri`) | Pass |
-| Playwright `field.spec.ts` + `viewports.spec.ts` | **61 of 61 pass** in 3.3 min |
+| Playwright `field.spec.ts` + `viewports.spec.ts` | **64 of 64 pass** in 3.9 min |
 | `python evals/run.py` | **PASS** — mean rank 1.00, state 12/12, stable 12/12, dead ends 0, parity 12/12 |
 | `graphify update . --no-cluster` | Pass; 2,871 nodes / 5,610 edges, AST-only |
 | `python -m compileall sidecar/fovica` | Pass |
@@ -155,8 +155,8 @@ replaces it when available.
 | **S5** Map surface | **Done** | 3D layout, camera, depth sort, packing, selected-only glow, click/hover, fit; semantic tiers (dot < 0.4, 512px thumbnail 0.4–1.2, enlarged thumbnail > 1.2), 120/24/6 edge budgets, dashed trait/group edges, shared-facet tooltip + live region, 3% region wash, query-winner/selected hull, 85-tick lens with exact home restore, world-grid hit testing | Live 120-node tuning and original-resolution assets remain deliberately out of scope |
 | **S6** Cluster card + inspector | **Done** | Answer sheet with grade, labelled counts, confidence sentence, evidence rows, facet chips, source popover, near-miss disclosure and a pinned honest runner-up footer; `nothing` still names its nearest rows; asset inspector stays in the window | Clusters page is still group strips, not cluster cards |
 | **S7** Review | **Done** | Derived four-section queue (uncertain, fact conflict, not-merged, `failed_permanent`), per-claim accept/reject/edit/retry, batch actions by section, durable `correction` writes, facet removal and conflict override; survives restart and is not resurrected by a later run | Not-merged rows are informational only; retry resets the budget but does not change the agent prompt |
-| **S8** Eval harness | **Missing** | None | `evals/` does not exist; no 12-query proxy run or human pass |
-| **S9** Shell + first run | **Partial** | Shell, menu, empty search state | No three-step first run, no OpenCode command, no anatomy figure, no honest empty-library path; fixture supplies 120 rows even with no library |
+| **S8** Eval harness | **Done (proxy gate)** | `evals/` copies the real DB, runs the real sidecar and the app engine over the same rows, and scores 12 labelled queries; mean rank 1.00, parity 12/12 | The 12-task timed human pass is still pending |
+| **S9** Shell + first run | **Done** | Three-step first run (add, enrich with the exact OpenCode command to copy, ask) with a labelled cluster-card anatomy; production shows no fixture rows; every page has an honest empty state; post-N10 the dev fixture is labelled | A packaged build still needs `fovica-mcp` on PATH |
 
 ---
 
@@ -431,23 +431,44 @@ Each slice ends in something visible or checkable.
 - **Remaining:** the 12-task timed human pass is manual and still pending.
 - **Accept met:** the proxy gate line; the human pass is the next measurement.
 
-### N9 — First run and honesty
+### N9 — First run and honesty — **Done**
 
-- Empty library path with the three steps: add references, enrich (with the
-  exact OpenCode command to copy), ask. Labelled anatomy of a cluster card.
-- No sample rows pretending to be real. Every page has an empty state.
-- **Accept:** a fresh install with no corpus is usable and honest; the fixture
-  never appears in a packaged build.
+- **First run:** `app/src/firstrun/FirstRun.tsx` renders in the search window and
+  as the body of Library, Clusters and Audit when the library is empty. Three
+  numbered steps: add references, enrich with the exact OpenCode V2 command
+  (`opencode mcp add fovica --global -- fovica-mcp`, copy button), ask. The
+  labelled anatomy marks grade, group/counts, evidence, refine chips and the
+  runner-up.
+- **No fake rows in a package:** `MapState` keeps the fixture behind
+  `import.meta.env.DEV`; a packaged build with no library renders the first run.
+  A dev-only `?empty=1` previews that state without removing the fixture.
+  While the first assets response is in flight the panel says “Reading the local
+  library…” rather than flashing an empty state.
+- **Fixture is labelled:** a dev-only banner reads “Synthetic demo data · not
+  your library”, so a tester never mistakes fixture rows for real files.
+- **Empty states:** Library, Clusters and Audit have honest copy; Upload and
+  Approve keep their existing empty states.
+- **Verified:** production preview with no reachable library shows the first run,
+  no mosaic and no fixture banner. Playwright adds first-run and fixture-banner
+  tests; the suite is **64/64**.
+- **Remaining:** the 12-task timed human pass from N8 is still manual.
 
-### N10 — Cleanup and stability
+### N10 — Cleanup and stability — **Done**
 
 - **Done:** thumbnail `sqlite3.InterfaceError` fixed (one SQLite connection per
   thread); `probe.spec.ts` and `scratch reorder*.py` removed.
-- Address the chunk-size warning (split Pixi) and the ineffective dynamic
-  imports.
-- Keep this file, `build-plan.md`, `field-design.md` and `field-rebuild-todo.md`
-  in sync.
-- **Accept:** one clean test run; no known crash; docs match the tree.
+- Removed the ineffective `await import('./data/client')`; `fetchSimilar` is now
+  a static import, so the build no longer reports `INEFFECTIVE_DYNAMIC_IMPORT`.
+- Pixi is one strongly connected module graph: splitting renderer/scene manually
+  is merged back by the bundler. The chunk limit is set to 650 kB with a comment,
+  so the build is clean without pretending the vendor chunk was split.
+- **Map appearance:** Settings now has a “Base edge brightness” slider (0.5×–3×,
+  default 100%, reset) that scales the unlit base web and dashed edges only; the
+  bluish selection/query signal is unchanged. The value persists through
+  `fovica.settings.v1` and is clamped on read.
+- **Verified:** build clean, lint warnings only, Playwright `64/64`, sidecar
+  `52/52`, eval gate passes.
+- **Accept met:** one clean test run; docs match the tree.
 
 ---
 
@@ -459,11 +480,11 @@ N1  desktop runtime
  │   └─ N3  facts
  │       └─ N5  enrichment
  │           └─ N6  review
- ├─ N4  answer card          (can start now on the fixture)
- └─ N7  map acceptance       (done on the fixture)
+ ├─ N4  answer card          (done on the fixture)
+ └─ N7  map acceptance       (done)
         N8  eval             (proxy gate done; human pass pending)
-        N9  first run        (after N1 + N2)
-        N10 cleanup          (last, or alongside)
+        N9  first run        (done)
+        N10 cleanup          (done)
 ```
 
 N4 is the highest visible value and does not depend on the sidecar work, so run
@@ -478,12 +499,16 @@ nothing after it should be treated as done before it passes.
   `90e1c7b` (N6). The follow-up review/map fix makes user-accepted claims
   terminal and wires the S5 120/24/6 edge budgets to the zoom tiers.
 - N7 (the full map acceptance pass) is committed as `4b590fa`.
-- N8 (the eval harness) is implemented and green in the working tree but
-  **not committed**: `evals/run.py`, `evals/client_query.ts`,
-  `evals/labels.json`, `evals/README.md`, `evals/report.md`, the source-origin
-  and conjunction-evidence fixes in `sidecar/fovica/cluster/engine.py` and
-  `app/src/lib/query.ts`, the regression test in `sidecar/tests/test_cluster.py`,
-  and `tsx` as an `app` devDependency.
+- N8 (the eval harness) is committed as `059a7a9`: `evals/run.py`,
+  `evals/client_query.ts`, `evals/labels.json`, `evals/README.md`,
+  `evals/report.md`, the source-origin and conjunction-evidence fixes in
+  `sidecar/fovica/cluster/engine.py` and `app/src/lib/query.ts`, the regression
+  test in `sidecar/tests/test_cluster.py`, and `tsx` as an `app` devDependency.
+- N9 (first run and honesty), N10 (cleanup) and the Settings edge-brightness
+  slider are implemented and green in the working tree but **not committed**:
+  `app/src/firstrun/`, the fixture/loading gates in `MapState`, the empty states
+  in `Pages`, the dev fixture banner, the new Playwright tests, and the cleaned
+  `vite.config.ts`.
 - The research and design files under `.claude/`, `DESIGN.md`, `PRODUCT.md`,
   `docs/field-*.md`, `docs/redesign-proposal.md`, `docs/slice-3-plan.md`,
   `docs/ui-audit/`, `reports/`, `research_notes/` and `skills-lock.json` are

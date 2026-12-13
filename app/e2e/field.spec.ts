@@ -259,6 +259,68 @@ test('menu: Settings opens as a takeover page', async ({ page }) => {
   await expect(page.locator('.fld-page-title', { hasText: 'Settings' })).toBeVisible()
 })
 
+test('settings: edge brightness reaches the scene and persists', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+
+  await page.getByRole('button', { name: 'Menu' }).click()
+  await page.getByRole('menuitem', { name: 'Settings' }).click()
+  await page.getByRole('button', { name: 'Map appearance' }).click()
+
+  const slider = page.getByLabel('Base edge brightness')
+  await expect(slider).toBeVisible()
+  await expect(page.locator('.settings-slider-value')).toHaveText('100%')
+
+  // Range inputs use keyboard steps: End is 3x, six left steps land on 2.4x.
+  await slider.focus()
+  await slider.press('End')
+  for (let step = 0; step < 6; step += 1) await slider.press('ArrowLeft')
+
+  await expect(page.locator('.settings-slider-value')).toHaveText('240%')
+  await expect
+    .poll(async () => (await sceneInfo(page)).edgeBrightness)
+    .toBeCloseTo(2.4, 5)
+
+  const stored = await page.evaluate(() => localStorage.getItem('fovica.settings.v1'))
+  expect(JSON.parse(stored ?? '{}').edgeBrightness).toBeCloseTo(2.4, 5)
+
+  await page.getByRole('button', { name: 'Reset to 100%' }).click()
+  await expect(page.locator('.settings-slider-value')).toHaveText('100%')
+  await expect
+    .poll(async () => (await sceneInfo(page)).edgeBrightness)
+    .toBeCloseTo(1, 5)
+})
+
+test('first run: an empty library teaches the three steps and the command', async ({ page }) => {
+  await page.goto('/?empty=1')
+  await expect(page.locator('.fld-status-name')).toHaveText('0 references', { timeout: 20000 })
+
+  const panel = page.locator('.first-run--panel')
+  await expect(panel).toBeVisible()
+  await expect(panel.getByRole('heading', { name: 'Start with three steps' })).toBeVisible()
+  await expect(panel.locator('.first-run-command code')).toHaveText(
+    'opencode mcp add fovica --global -- fovica-mcp',
+  )
+  // The anatomy is a labelled schematic, so no fixture row leaks in.
+  await expect(panel.locator('.first-run-anatomy')).toBeVisible()
+  await expect(page.locator('.fv-fixture-banner')).toHaveCount(0)
+  await expect(page.locator('.fld-grid')).toHaveCount(0)
+
+  // The same path replaces the body of a takeover page.
+  await page.getByRole('tab', { name: 'Library' }).click()
+  await expect(page.locator('.first-run--page')).toBeVisible()
+  await expect(page.locator('.fld-page-title')).toHaveCount(0)
+})
+
+test('fixture: synthetic rows are labelled, never passed off as a real library', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+
+  const banner = page.locator('.fv-fixture-banner')
+  await expect(banner).toBeVisible()
+  await expect(banner).toContainText('Synthetic demo data')
+})
+
 test('navbar: search in the right UI changes the mosaic', async ({ page }) => {
   await page.goto('/')
   await waitForMap(page)

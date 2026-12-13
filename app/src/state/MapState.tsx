@@ -39,6 +39,16 @@ import { buildClusterResult } from '../lib/query'
 
 const SETTINGS_KEY = 'fovica.settings.v1'
 
+/** The packaged app ships without the synthetic fixture. These empty arrays are
+    what a fresh install renders until real references arrive. */
+const EMPTY_LIBRARY = {
+  assets: [] as Asset[],
+  layout: [] as LayoutRow[],
+  edges: [] as Edge[],
+  reviewItems: [] as ReviewItem[],
+  captures: [] as CaptureItem[],
+}
+
 const DEFAULT_SETTINGS: AppSettings = {
   provider: 'OpenCode',
   model: 'vision-agent',
@@ -49,6 +59,15 @@ const DEFAULT_SETTINGS: AppSettings = {
   darkMode: true,
   highContrast: false,
   reducedMotion: false,
+  edgeBrightness: 1,
+}
+
+const EDGE_BRIGHTNESS_MIN = 0.5
+const EDGE_BRIGHTNESS_MAX = 3
+
+function clampEdgeBrightness(value: unknown): number {
+  const next = typeof value === 'number' && Number.isFinite(value) ? value : 1
+  return Math.min(EDGE_BRIGHTNESS_MAX, Math.max(EDGE_BRIGHTNESS_MIN, next))
 }
 
 interface MapStateValue {
@@ -56,6 +75,12 @@ interface MapStateValue {
   layout: LayoutRow[]
   edges: Edge[]
   regions: { id: string; name: string; count: number }[]
+  /** True when the dev build is showing synthetic sample rows. */
+  isFixture: boolean
+  /** True when the library has settled with no references. */
+  libraryEmpty: boolean
+  /** True while the first assets response has not arrived (packaged build). */
+  libraryLoading: boolean
   query: string
   result: ClusterResult | null
   selectedId: string | null
@@ -116,10 +141,12 @@ function readStoredSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY)
     if (!raw) return { ...DEFAULT_SETTINGS, reducedMotion: systemReducedMotion }
+    const stored = JSON.parse(raw) as Partial<AppSettings>
     return {
       ...DEFAULT_SETTINGS,
       reducedMotion: systemReducedMotion,
-      ...(JSON.parse(raw) as Partial<AppSettings>),
+      ...stored,
+      edgeBrightness: clampEdgeBrightness(stored.edgeBrightness),
     }
   } catch {
     return { ...DEFAULT_SETTINGS, reducedMotion: systemReducedMotion }
@@ -134,8 +161,22 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
   const sidecarAssets = assetsQuery.data?.items
   const sidecarActive = !!sidecarAssets && sidecarAssets.length > 0
 
-  const fallback = loadFallback()
-  const allAssets: Asset[] = sidecarAssets && sidecarAssets.length > 0 ? (sidecarAssets as Asset[]) : fallback.assets
+  // `?empty=1` is a development preview of an install with no library: it hides
+  // the fixture without changing the build. Packaged builds never need it.
+  const forceEmpty =
+    import.meta.env.DEV &&
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).has('empty')
+
+  // The fixture is a development aid. A packaged build never shows it: an empty
+  // library is an empty library, and the first-run path explains what to do.
+  const fixtureActive = import.meta.env.DEV && !sidecarActive && !forceEmpty
+  const fallback = fixtureActive ? loadFallback() : EMPTY_LIBRARY
+  const allAssets: Asset[] = sidecarActive ? (sidecarAssets as Asset[]) : fallback.assets
+  // Only a settled, empty result counts as empty. While the first response is in
+  // flight the UI shows a loading line instead of a premature first run.
+  const libraryLoading = !sidecarActive && !fixtureActive && assetsQuery.isPending
+  const libraryEmpty = !sidecarActive && !fixtureActive && !libraryLoading
 
   const [query, setQuery] = useState('')
   const [result, setResult] = useState<ClusterResult | null>(null)
@@ -153,8 +194,12 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
     // namesVersion re-reads renamed clusters from storage.
   }, [allAssets, namesVersion]) // eslint-disable-line react-hooks/exhaustive-deps
   const [settings, setSettingsState] = useState<AppSettings>(readStoredSettings)
-  const [reviewItems, setReviewItems] = useState<ReviewItem[]>(MOCK_REVIEW_ITEMS)
-  const [captures, setCaptures] = useState<CaptureItem[]>(MOCK_CAPTURES)
+  const [reviewItems, setReviewItems] = useState<ReviewItem[]>(() =>
+    import.meta.env.DEV ? MOCK_REVIEW_ITEMS : [],
+  )
+  const [captures, setCaptures] = useState<CaptureItem[]>(() =>
+    import.meta.env.DEV ? MOCK_CAPTURES : [],
+  )
   const [enrichment, setEnrichment] = useState<EnrichmentStatus | null>(null)
 
   useEffect(() => {
@@ -184,7 +229,7 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
   // queue honest while a batch lands in the background.
   useEffect(() => {
     if (!sidecarActive) {
-      setReviewItems(MOCK_REVIEW_ITEMS)
+      setReviewItems(import.meta.env.DEV ? MOCK_REVIEW_ITEMS : [])
       return
     }
     let cancelled = false
@@ -608,6 +653,9 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
     layout,
     edges,
     regions,
+    isFixture: fixtureActive,
+    libraryEmpty,
+    libraryLoading,
     query,
     result,
     selectedId,

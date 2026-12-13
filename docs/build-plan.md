@@ -290,8 +290,10 @@ pending.
 
 ### S9 — Shell and first run
 
-**Status (2026-12-09):** Partial — the shell exists; there is no three-step first
-run, anatomy figure or honest empty-library path. The fixture supplies 120 rows.
+**Status (2026-12-13):** Done — the shell, three-step first run and labelled
+anatomy exist. A packaged build with no library shows the first run instead of
+sample rows; the dev fixture carries a visible synthetic-data banner. The Map
+appearance section adds a base-edge-brightness slider (0.5×–3×) that persists.
 
 Inbox / Explore / Review. First run is three steps — add references, enrich (with the exact OpenCode command to copy), ask — plus a labelled anatomy figure of a cluster card. No fake library rows; the demo library is Phase 1.
 

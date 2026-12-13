@@ -35,6 +35,10 @@ export interface FieldPanelProps {
   selectedId: string | null
   onSelect: (assetId: string) => void
   onHover: (assetId: string | null) => void
+  /** Replaces the mosaic when the library has no references yet. */
+  firstRun?: ReactNode
+  /** True while the first library response is still in flight. */
+  loading?: boolean
 }
 
 /**
@@ -67,6 +71,8 @@ export function FieldPanel({
   selectedId,
   onSelect,
   onHover,
+  firstRun,
+  loading,
 }: FieldPanelProps) {
   const dockRef = useRef<HTMLDivElement>(null)
   const [dockHeight, setDockHeight] = useState(0)
@@ -155,6 +161,14 @@ export function FieldPanel({
             <h2 className="fld-page-title">{PAGE_TITLE[navPage]}</h2>
           ) : null}
           {page}
+        </div>
+      ) : firstRun ? (
+        <div className="fld-panel-scroll">{firstRun}</div>
+      ) : loading ? (
+        <div className="fld-panel-scroll">
+          <p className="fld-panel-loading" role="status">
+            Reading the local library…
+          </p>
         </div>
       ) : (
         <>

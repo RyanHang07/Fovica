@@ -1,6 +1,6 @@
 # Fovica eval — map and answer gate
 
-- Run: 2026-12-13 14:30
+- Run: 2026-12-13 14:53
 - Database: `C:\Users\ryanh\AppData\Roaming\com.fovica.app\fovica.db` (copy; the development library is untouched)
 - Corpus tags: `C:\Users\ryanh\Documents\GitHub\fovica\corpus\manifest.jsonl`
 - Assets: 120 · CLIP vectors: 40

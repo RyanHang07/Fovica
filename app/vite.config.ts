@@ -6,16 +6,20 @@ export default defineConfig({
   build: {
     target: 'es2022',
     cssCodeSplit: true,
-    chunkSizeWarningLimit: 500,
+    // Pixi v8 is one module graph: the renderer, scene and app packages import
+    // each other in a strong cycle, so a manual split is merged back into one
+    // chunk. 650 kB keeps the warning meaningful without flagging the one
+    // vendor chunk we knowingly ship.
+    chunkSizeWarningLimit: 650,
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (id.includes('node_modules')) {
-            if (id.includes('react') || id.includes('react-dom')) return 'vendor-react'
-            if (id.includes('pixi.js')) return 'vendor-pixi'
-            if (id.includes('@phosphor-icons')) return 'vendor-icons'
-            if (id.includes('@tanstack')) return 'vendor-query'
-          }
+          if (!id.includes('node_modules')) return
+          const path = id.replace(/\\/g, '/')
+          if (path.includes('react') || path.includes('react-dom')) return 'vendor-react'
+          if (path.includes('/pixi.js/')) return 'vendor-pixi'
+          if (path.includes('@phosphor-icons')) return 'vendor-icons'
+          if (path.includes('@tanstack')) return 'vendor-query'
         },
       },
     },

@@ -10,6 +10,7 @@ import { AnswerCard } from './answer/AnswerCard'
 import { FieldCanvas } from './field/FieldCanvas'
 import { Controller } from './field/Controller'
 import { FieldPanel } from './field/FieldPanel'
+import { FirstRun } from './firstrun/FirstRun'
 import {
   AuditPage,
   ClustersPage,
@@ -21,8 +22,9 @@ import {
 } from './field/Pages'
 import { assetKind, countKinds, shuffleRank, type KindFilter } from './field/kind'
 import { buildSearchIndex, searchAssets } from './field/search'
-import type { IngestResponse } from './data/client'
+import { fetchSimilar, type IngestResponse } from './data/client'
 import { isTauri } from './lib/platform'
+import { useSidecarInfo } from './lib/sidecar'
 import './field/field.css'
 
 function describeImport(result: IngestResponse): string {
@@ -42,6 +44,9 @@ function Shell() {
     layout,
     edges,
     regions,
+    isFixture,
+    libraryEmpty,
+    libraryLoading,
     query,
     result,
     selectedId,
@@ -88,6 +93,7 @@ function Shell() {
   }, [navPage])
 
   const expanded = isExpandedPage(navPage)
+  const sidecar = useSidecarInfo()
 
   useEffect(() => {
     setDraft(query)
@@ -403,32 +409,60 @@ function Shell() {
       />
     ) : null
 
+  const firstRunPage = libraryEmpty ? (
+    <div className="fld-page fld-page--firstrun">
+      <div className="fld-page-scroll">
+        <FirstRun
+          variant="page"
+          onAdd={() => void browseFiles()}
+          onAsk={() => goToPage('search')}
+          engineStatus={sidecar.status}
+          engineError={sidecar.error}
+        />
+      </div>
+    </div>
+  ) : null
+
+  const firstRunPanel = libraryEmpty ? (
+    <FirstRun
+      variant="panel"
+      onAdd={() => void browseFiles()}
+      onAsk={() => goToPage('search')}
+      engineStatus={sidecar.status}
+      engineError={sidecar.error}
+    />
+  ) : undefined
+
   const page =
     navPage === 'library' ? (
-      <LibraryPage
-        assets={libraryAssets}
-        total={allAssets.length}
-        kind={kind}
-        counts={kindCounts}
-        onKind={setKind}
-        status={libraryStatus}
-        statusCounts={statusCounts}
-        onStatus={setLibraryStatus}
-        sort={librarySort}
-        onSort={setLibrarySort}
-        searchText={query}
-        onClearSearch={clearSearch}
-        {...tiles}
-      />
+      firstRunPage ?? (
+        <LibraryPage
+          assets={libraryAssets}
+          total={allAssets.length}
+          kind={kind}
+          counts={kindCounts}
+          onKind={setKind}
+          status={libraryStatus}
+          statusCounts={statusCounts}
+          onStatus={setLibraryStatus}
+          sort={librarySort}
+          onSort={setLibrarySort}
+          searchText={query}
+          onClearSearch={clearSearch}
+          {...tiles}
+        />
+      )
     ) : navPage === 'clusters' ? (
-      <ClustersPage
-        regions={regions}
-        assets={matches}
-        litRegion={result?.winnerRegion ?? null}
-        onAsk={(name) => setDraft(name)}
-        onRename={renameRegion}
-        {...tiles}
-      />
+      firstRunPage ?? (
+        <ClustersPage
+          regions={regions}
+          assets={matches}
+          litRegion={result?.winnerRegion ?? null}
+          onAsk={(name) => setDraft(name)}
+          onRename={renameRegion}
+          {...tiles}
+        />
+      )
     ) : navPage === 'upload' ? (
       <CaptureInbox
         captures={captures}
@@ -461,7 +495,9 @@ function Shell() {
         onOpen={(assetId) => setDetailAssetId(assetId)}
       />
     ) : navPage === 'audit' ? (
-      <AuditPage assets={allAssets} edges={edges} enrichment={enrichment} onSelect={selectItem} />
+      firstRunPage ?? (
+        <AuditPage assets={allAssets} edges={edges} enrichment={enrichment} onSelect={selectItem} />
+      )
     ) : navPage === 'settings' ? (
       <Settings settings={settings} facets={FACET_DEFS} onChange={setSettings} onExport={exportBackup} />
     ) : null
@@ -482,6 +518,7 @@ function Shell() {
           hoveredId={hoveredId}
           reducedMotion={settings.reducedMotion}
           darkMode={settings.darkMode}
+          edgeBrightness={settings.edgeBrightness}
           onSelect={selectItem}
           onHover={hoverNode}
           resetKey={resetKey}
@@ -490,6 +527,12 @@ function Shell() {
           queryRegion={result?.winnerRegion ?? null}
         />
         <div className="fld-vignette" aria-hidden="true" />
+        {isFixture ? (
+          <div className="fv-fixture-banner" role="status">
+            <span className="fv-fixture-dot" aria-hidden="true" />
+            Synthetic demo data · not your library
+          </div>
+        ) : null}
         {expanded ? (
           <button
             type="button"
@@ -535,7 +578,6 @@ function Shell() {
                   setDetailAssetId(null)
                   selectNode(detailAsset.id)
                   try {
-                    const { fetchSimilar } = await import('./data/client')
                     const similar = await fetchSimilar(detailAsset.label, 20)
                     setToast(`Found ${similar.items.length} visually similar references`)
                   } catch {
@@ -569,6 +611,8 @@ function Shell() {
           onKind={setKind}
           onShuffle={() => setShuffleSeed((value) => value + 1)}
           searchText={query}
+          firstRun={firstRunPanel}
+          loading={libraryLoading}
           {...tiles}
         />
       </div>

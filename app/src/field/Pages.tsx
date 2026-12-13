@@ -91,6 +91,17 @@ export function LibraryPage({
   searchText: string
   onClearSearch: () => void
 }) {
+  if (!total) {
+    return (
+      <section className="fld-page fld-page--library" aria-label="Library">
+        <div className="fld-panel-empty">
+          <p>The library is empty.</p>
+          <span>Add references from the search window, the Upload page, or by dropping files.</span>
+        </div>
+      </section>
+    )
+  }
+
   return (
     <section className="fld-page fld-page--library" aria-label="Library">
       <div className="fld-page-bar">
@@ -149,7 +160,11 @@ export function LibraryPage({
           <Mosaic assets={assets} density="wide" {...tiles} />
         ) : (
           <div className="fld-panel-empty">
-            <p>Nothing in this type matches that word.</p>
+            <p>
+              {searchText
+                ? 'Nothing in this type matches that word.'
+                : 'No references match this filter.'}
+            </p>
             <button type="button" onClick={onClearSearch}>
               Clear search
             </button>
@@ -180,7 +195,8 @@ export function ClustersPage({
   return (
     <section className="fld-page fld-page--clusters" aria-label="Clusters">
       <div className="fld-page-scroll">
-        {regions.map((region) => {
+        {regions.length ? (
+          regions.map((region) => {
           const members = assets.filter((asset) => asset.region === region.id)
           return (
             <section
@@ -223,7 +239,13 @@ export function ClustersPage({
               <Mosaic assets={members} density="strip" {...tiles} />
             </section>
           )
-        })}
+          })
+        ) : (
+          <div className="fld-panel-empty">
+            <p>No groups yet.</p>
+            <span>Groups appear once the library has references to cluster.</span>
+          </div>
+        )}
       </div>
     </section>
   )
@@ -248,6 +270,9 @@ export function AuditPage({
   return (
     <section className="fld-page fld-page--audit" aria-label="Library audit">
       <div className="fld-page-scroll">
+        {!assets.length ? (
+          <p className="fld-audit-muted">The library is empty. There is nothing to audit yet.</p>
+        ) : null}
         <dl className="fld-audit-stats">
           <div>
             <dt>Assets</dt>

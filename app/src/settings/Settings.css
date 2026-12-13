@@ -308,6 +308,101 @@
   line-height: 1.5;
 }
 
+.settings-slider-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.settings-slider {
+  appearance: none;
+  flex: 1 1 auto;
+  height: 44px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.settings-slider::-webkit-slider-runnable-track {
+  height: 2px;
+  border-radius: 2px;
+  background: var(--line-strong);
+}
+
+.settings-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -7px;
+  border: 1px solid var(--accent);
+  border-radius: 50%;
+  background: var(--bg);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.settings-slider::-moz-range-track {
+  height: 2px;
+  border-radius: 2px;
+  background: var(--line-strong);
+}
+
+.settings-slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--accent);
+  border-radius: 50%;
+  background: var(--bg);
+}
+
+.settings-slider:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 999px;
+}
+
+.settings-slider-value {
+  min-width: 48px;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: var(--text-12);
+  text-align: right;
+}
+
+.settings-slider-scale {
+  display: flex;
+  justify-content: space-between;
+  margin-top: -2px;
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-11);
+}
+
+.settings-edge-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+
+.settings-edge-preview span {
+  display: block;
+  width: 100%;
+  height: 1px;
+  background: var(--ink-3);
+}
+
+.settings-edge-preview span:nth-child(2n) {
+  width: 74%;
+}
+
+.settings-edge-preview span:nth-child(3n) {
+  margin-left: auto;
+  width: 58%;
+}
+
 .settings-error {
   color: var(--accent-2);
   font-size: var(--text-11);
@@ -374,6 +469,12 @@
 
 .settings-link:hover {
   color: var(--ink);
+}
+
+.settings-link:disabled {
+  color: var(--ink-3);
+  cursor: default;
+  text-decoration: none;
 }
 
 .settings-fineprint {

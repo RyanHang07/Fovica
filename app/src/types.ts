@@ -263,6 +263,9 @@ export interface AppSettings {
   darkMode: boolean
   highContrast: boolean
   reducedMotion: boolean
+  /** Multiplier on the base-field edge alpha. 1 is the designed value;
+      higher values make the unlit web easier to read over thumbnails. */
+  edgeBrightness: number
 }
 
 /** Read-only view of the enrichment loop. The sidecar owns every number. */

@@ -1248,6 +1248,46 @@
   opacity: 0.8;
 }
 
+.fld-panel-loading {
+  margin: 0;
+  padding: 40px 4px;
+  color: var(--ink-3);
+  font-size: var(--text-12);
+}
+
+/* A dev build renders synthetic rows so the map has something to show. Say so,
+   so an empty install and a fixture library are never confused. */
+.fv-fixture-banner {
+  position: absolute;
+  top: 16px;
+  left: 20px;
+  z-index: 21;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--surface) 74%, transparent);
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-11);
+  letter-spacing: 0.02em;
+  backdrop-filter: blur(12px);
+  pointer-events: none;
+}
+
+.fv-fixture-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--signal);
+}
+
+.fv-app--field.is-expanded .fv-fixture-banner {
+  display: none;
+}
+
 @media (max-width: 1180px) {
   .fld-hud-hint {
     display: none;

@@ -55,7 +55,12 @@ Shared files: `src/App.tsx`, `src/types.ts`, `src/state/MapState.tsx`, `src/data
 
 ## Fixture
 
-`src/data/mock.ts` builds 120 synthetic references from `synthetic-data.js` (copied from the map prototype). Thumbnails are deterministic local SVG previews. The fixture is the fallback for browser-only dev and Playwright; it is not a demo library and must not appear in a packaged build. Query results come from `src/lib/query.ts` and cover the five states:
+`src/data/mock.ts` builds 120 synthetic references from `synthetic-data.js` (copied from the map prototype). Thumbnails are deterministic local SVG previews. The fixture is the fallback for browser-only dev and Playwright; it is not a demo library and must not appear in a packaged build. Only `import.meta.env.DEV` can activate it, and the map then shows a “Synthetic demo data · not your library” banner.
+
+Append `?empty=1` to the dev URL to preview a fresh install: the fixture is
+suppressed and the three-step first run appears. A packaged build with no library
+does the same without the flag. Query results come from `src/lib/query.ts` and
+cover the five states:
 
 | Query | State |
 |---|---|

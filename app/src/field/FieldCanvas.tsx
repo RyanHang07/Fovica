@@ -11,6 +11,7 @@ export interface FieldCanvasProps {
   hoveredId: string | null
   reducedMotion: boolean
   darkMode: boolean
+  edgeBrightness: number
   onSelect: (assetId: string | null) => void
   onHover: (assetId: string | null) => void
   /** Bump to fly back to the fitted view. */
@@ -32,6 +33,7 @@ export function FieldCanvas({
   hoveredId,
   reducedMotion,
   darkMode,
+  edgeBrightness,
   onSelect,
   onHover,
   resetKey,
@@ -54,7 +56,7 @@ export function FieldCanvas({
     let cancelled = false
     const scene = new FieldScene(
       host,
-      { reducedMotion: false, darkMode: true },
+      { reducedMotion: false, darkMode: true, edgeBrightness: 1 },
       {
         onSelect: (id) => selectRef.current(id),
         onHover: (id) => hoverRef.current(id),
@@ -99,6 +101,11 @@ export function FieldCanvas({
     if (!ready) return
     sceneRef.current?.setReducedMotion(reducedMotion)
   }, [ready, reducedMotion])
+
+  useEffect(() => {
+    if (!ready) return
+    sceneRef.current?.setEdgeBrightness(edgeBrightness)
+  }, [ready, edgeBrightness])
 
   useEffect(() => {
     if (!ready) return

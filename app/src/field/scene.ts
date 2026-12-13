@@ -77,6 +77,8 @@ export interface SceneData {
 export interface SceneOptions {
   reducedMotion: boolean
   darkMode: boolean
+  /** Multiplier on the base-field edge alpha. */
+  edgeBrightness?: number
 }
 
 interface SceneNode {
@@ -347,6 +349,9 @@ export class FieldScene {
   private frame = 0
 
   private reducedMotion: boolean
+  /** Base-field edge alpha multiplier from Settings. Selection glow is not
+      affected; only the unlit web that carries the cluster shape. */
+  private edgeBrightness: number
   private colors: RGB
   private dataKey = ''
   private disposed = false
@@ -358,6 +363,7 @@ export class FieldScene {
     this.callbacks = callbacks
     this.reducedMotion = options.reducedMotion
     this.darkMode = options.darkMode
+    this.edgeBrightness = clamp(options.edgeBrightness ?? 1, 0.5, 3)
     this.colors = options.darkMode ? DARK : LIGHT
   }
 
@@ -503,6 +509,14 @@ export class FieldScene {
 
   setReducedMotion(reduced: boolean): void {
     this.reducedMotion = reduced
+  }
+
+  /** Scale the unlit base field without touching the selection glow. */
+  setEdgeBrightness(value: number): void {
+    const next = clamp(value, 0.5, 3)
+    if (next === this.edgeBrightness) return
+    this.edgeBrightness = next
+    if (this.started) this.render(performance.now())
   }
 
   /** Ease the camera to a point. Slow-in, slow-out, and a duration that grows
@@ -771,6 +785,7 @@ export class FieldScene {
         insetRight: this.insetRight,
         thumbs: this.visibleThumbs,
         edgeHover: this.hoveredEdge ? 1 : 0,
+        edgeBrightness: this.edgeBrightness,
       },
     }
   }
@@ -1705,6 +1720,9 @@ export class FieldScene {
       const locality = a.asset.regionName === b.asset.regionName ? 1 : 0.35
       const baseAlpha =
         (0.08 + strength * 0.16) * (0.5 + near * 0.8) * lengthFade * locality
+      // Settings can raise the base web so it stays legible over thumbnails.
+      // Clamp so the brightest edge still reads as a line, not a band.
+      const litAlpha = clamp(baseAlpha * this.edgeBrightness, 0, 1)
       // Trait and group edges claim shared vocabulary, not likeness. Dashes
       // keep that distinction visible without a second colour.
       if (relation.kind === 'trait' || relation.kind === 'group') {
@@ -1714,7 +1732,7 @@ export class FieldScene {
         edge
           .moveTo(a.sx, a.sy)
           .lineTo(b.sx, b.sy)
-          .stroke({ width: 1, color: c.edge, alpha: baseAlpha })
+          .stroke({ width: 1, color: c.edge, alpha: litAlpha })
       }
     }
 
@@ -1724,7 +1742,7 @@ export class FieldScene {
       dash.stroke({
         width: 1,
         color: c.edge,
-        alpha: this.darkMode ? 0.16 : 0.22,
+        alpha: clamp((this.darkMode ? 0.16 : 0.22) * this.edgeBrightness, 0, 1),
       })
     }
 
