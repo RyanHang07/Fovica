@@ -110,7 +110,9 @@ def test_didone_reports_one_count_for_the_panel_and_the_field(engine):
     assert result["stats"].get("partial") is None
 
 
-def test_conjunctions_name_partial_matches_separately(engine):
+def test_conjunctions_name_partial_matches_separately(engine, corpus):
+    assets, _regions = corpus
+    by_id = {asset["id"]: asset for asset in assets}
     for query in ("didone poster", "brutalist web"):
         result = engine.build(query)
         assert result["grade"] == "thin-conjunction", query
@@ -118,6 +120,43 @@ def test_conjunctions_name_partial_matches_separately(engine):
         assert result["stats"]["partial"] == len(result["memberIds"]) > 0
         # The card can name both anchors.
         assert "×" in result["anchor"]
+        slots = engine.parse_query(query)["slots"]
+        covered = {
+            slot["facet"]
+            for item in result["evidence"]
+            for slot in slots
+            if engine.slot_matches(by_id[item["assetId"]], slot)
+        }
+        for slot in slots:
+            # The fixture has no brutalist style; only require anchors that
+            # actually exist in this corpus.
+            if any(engine.slot_matches(asset, slot) for asset in assets):
+                assert slot["facet"] in covered, query
+
+
+def test_origin_key_recovers_a_flattened_source_url(engine):
+    archive = {
+        "sources": [
+            {
+                "host": "local",
+                "collection": "corpus",
+                "uri": "https://archive.org/details/centuryillustra00projgoog",
+            }
+        ]
+    }
+    assert engine.origin_key(archive) == "archive.org/centuryillustra00projgoog"
+    aic = {
+        "sources": [
+            {
+                "host": "local",
+                "collection": "corpus",
+                "uri": "https://www.artic.edu/artworks/105719",
+            }
+        ]
+    }
+    assert engine.origin_key(aic) == "www.artic.edu/corpus"
+    local = {"sources": [{"host": "local", "collection": "corpus", "uri": "C:/files/a.jpg"}]}
+    assert engine.origin_key(local) == "local/corpus"
 
 
 def test_nothing_lights_the_nearest_rows_it_names(engine):

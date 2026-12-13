@@ -20,17 +20,20 @@ committed corpus manifest. The eval harness is not.
 | `npm run build` | Pass (Vite chunk-size / ineffective-dynamic-import warnings only) |
 | `npm run lint` | Pass; warnings only (pre-existing, plus deliberate effect dependencies) |
 | `cargo check` (`app/src-tauri`) | Pass |
-| Playwright `field.spec.ts` + `viewports.spec.ts` | **61 of 61 pass** in 3.1 min |
+| Playwright `field.spec.ts` + `viewports.spec.ts` | **61 of 61 pass** in 3.3 min |
+| `python evals/run.py` | **PASS** — mean rank 1.00, state 12/12, stable 12/12, dead ends 0, parity 12/12 |
 | `graphify update . --no-cluster` | Pass; 2,871 nodes / 5,610 edges, AST-only |
 | `python -m compileall sidecar/fovica` | Pass |
-| Sidecar tests (`python -m pytest tests -q`) | **51 pass** (29 existing + 10 enrichment + 4 MCP/stdio + 8 review) |
+| Sidecar tests (`python -m pytest tests -q`) | **52 pass** (29 existing + 10 enrichment + 4 MCP/stdio + 8 review + 1 conjunction/origin regression) |
 | `fovica.backfill --facts` on the real DB | 120 assets / 4,082 facts; 40/40 font families, weights and widths match the manifest; palette + dHash on 80 rasters |
 
 The suite passes against the synthetic fixture: it runs at `localhost:5173`
 with no sidecar on `127.0.0.1:8765`. Starting the sidecar switches the app to
-the real corpus, whose seeded sources are all `local/corpus`; the fixture
-therefore reports different origins and grades. In both modes the panel's
-number counts exactly the rows the field lights. Run the e2e suite Vite-only.
+the real corpus. Seed rows store `local/corpus`, so both query engines recover
+the origin host from the source URL and keep an Internet Archive item id as its
+own publication; the fixture keeps its synthetic origins. In both modes the
+panel's number counts exactly the rows the field lights. Run the e2e suite
+Vite-only.
 
 `graphify` was refreshed with `--no-cluster`, which re-extracts code through the
 local AST and does not call an LLM or analyse documents. Two scratch files,
@@ -407,12 +410,26 @@ Each slice ends in something visible or checkable.
   and Playwright is **61/61**.
 - **Accept met:** the S5 line, with a test for each budget and the restore.
 
-### N8 — Eval harness
+### N8 — Eval harness — **Done (proxy gate)**
 
-- `evals/run.py` → `report.md`; the 12 queries; `first_good_rank`,
-  `state_correct`, `field_stable`, `dead_end`.
-- Run against the real corpus and sidecar, not the fixture.
-- **Accept:** mean rank ≤ 3.0, state correct ≥ 10/12, stable 12/12, no dead end.
+- `evals/run.py` copies the real database, starts the sidecar against the copy,
+  runs the 12 queries twice, runs `app/src/lib/query.ts` over the same rows and
+  writes `evals/report.md`. The development library is never touched.
+- `evals/labels.json` is the committed expectation table. Labels come from the
+  corpus `demo_tags` and README coverage; `first_good_rank` reads the six
+  evidence rows, and the `nothing` query is excluded from the mean because it
+  has no labelled-good row.
+- The gate exposed two drifts and both are fixed: seed rows stored every source
+  as `local/corpus`, so four publications looked like one origin; and the
+  sidecar's conjunction evidence stopped at three rows while the client sampled
+  three per anchor. Both engines now recover the host from `sources[0].uri`
+  (keeping an Internet Archive item id distinct), and the sidecar shows three
+  samples per anchor, up to six.
+- **Verified:** mean rank `1.00` over 11 ranked queries, state `12/12`, stable
+  `12/12`, dead ends `0`, client parity `12/12`, layout digest unchanged.
+  Sidecar tests `52/52`, Playwright `61/61`, build passes, lint warnings only.
+- **Remaining:** the 12-task timed human pass is manual and still pending.
+- **Accept met:** the proxy gate line; the human pass is the next measurement.
 
 ### N9 — First run and honesty
 
@@ -444,7 +461,7 @@ N1  desktop runtime
  │           └─ N6  review
  ├─ N4  answer card          (can start now on the fixture)
  └─ N7  map acceptance       (done on the fixture)
-        N8  eval             (after N4 + N5)
+        N8  eval             (proxy gate done; human pass pending)
         N9  first run        (after N1 + N2)
         N10 cleanup          (last, or alongside)
 ```
@@ -460,10 +477,13 @@ nothing after it should be treated as done before it passes.
 - N1–N6 are committed: `38c8ea9` (N1–N3), `7510f33` (N4), `30f9093` (N5) and
   `90e1c7b` (N6). The follow-up review/map fix makes user-accepted claims
   terminal and wires the S5 120/24/6 edge budgets to the zoom tiers.
-- N7 (the full map acceptance pass) is implemented and green in the working
-  tree but **not committed**: `app/src/field/scene.ts`,
-  `app/src/field/explain.ts`, `app/src/field/lens.ts`,
-  `app/src/field/FieldCanvas.tsx`, `app/src/App.tsx` and `app/e2e/field.spec.ts`.
+- N7 (the full map acceptance pass) is committed as `4b590fa`.
+- N8 (the eval harness) is implemented and green in the working tree but
+  **not committed**: `evals/run.py`, `evals/client_query.ts`,
+  `evals/labels.json`, `evals/README.md`, `evals/report.md`, the source-origin
+  and conjunction-evidence fixes in `sidecar/fovica/cluster/engine.py` and
+  `app/src/lib/query.ts`, the regression test in `sidecar/tests/test_cluster.py`,
+  and `tsx` as an `app` devDependency.
 - The research and design files under `.claude/`, `DESIGN.md`, `PRODUCT.md`,
   `docs/field-*.md`, `docs/redesign-proposal.md`, `docs/slice-3-plan.md`,
   `docs/ui-audit/`, `reports/`, `research_notes/` and `skills-lock.json` are

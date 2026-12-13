@@ -3,6 +3,7 @@ import re
 import json
 import os
 from typing import Any
+from urllib.parse import urlparse
 
 STOPWORDS = {'a','an','and','are','around','as','at','be','by','for','from','has','have','in','into','is','it','of','on','or','that','the','their','them','this','to','with','without','no','not','very','more','most','show','showing','look','like','find','me','some'}
 
@@ -165,10 +166,28 @@ class ClusterEngine:
         return sum(1 for t in terms if t in haystack)
 
     def origin_key(self, asset):
+        """A stable identity for the institution behind a reference.
+
+        Seeded rows historically stored `local/corpus` for every asset, which
+        made a library from four institutions look like one origin. When the
+        stored host is local, recover it from the source URL; an Internet
+        Archive item is its own publication, so keep the item id.
+        """
         srcs = asset.get('sources', [])
-        if srcs:
-            return f"{srcs[0].get('host','unknown')}/{srcs[0].get('collection','unknown')}"
-        return 'unknown/unknown'
+        if not srcs:
+            return 'unknown/unknown'
+        src = srcs[0]
+        host = (src.get('host') or '').strip()
+        collection = (src.get('collection') or '').strip()
+        uri = src.get('uri') or ''
+        parsed = urlparse(uri)
+        if parsed.scheme in ('http', 'https') and parsed.hostname:
+            if not host or host == 'local':
+                host = parsed.hostname
+            parts = [part for part in parsed.path.split('/') if part]
+            if len(parts) >= 2 and parts[0] == 'details':
+                collection = parts[1]
+        return f"{host or 'unknown'}/{collection or 'unknown'}"
 
     def unique_origins(self, assets):
         return list(set(self.origin_key(a) for a in assets))
@@ -417,14 +436,19 @@ class ClusterEngine:
 
         if conjunction:
             evidence_assets = []
+            seen = set()
+            # Three samples per anchor, up to six: a conjunction has to show
+            # both sides, not only whichever anchor happens to sort first.
             for s in slots:
+                taken = 0
                 for a in assets:
-                    if self.slot_matches(a, s) and a['id'] not in [e['id'] if isinstance(e, dict) else e for e in evidence_assets]:
-                        evidence_assets.append(a)
-                        if len(evidence_assets) >= 3:
-                            break
-                if len(evidence_assets) >= 3:
-                    break
+                    if taken >= 3:
+                        break
+                    if a['id'] in seen or not self.slot_matches(a, s):
+                        continue
+                    evidence_assets.append(a)
+                    seen.add(a['id'])
+                    taken += 1
             evidence_assets = evidence_assets[:6]
         else:
             evidence_assets = cluster_assets[:6]

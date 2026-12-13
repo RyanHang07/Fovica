@@ -152,7 +152,21 @@ function summaryHits(asset: Asset, terms: string[]): number {
 }
 
 function originKey(asset: Asset): string {
-  return `${asset.sources[0]?.host ?? 'unknown'}/${asset.sources[0]?.collection ?? 'unknown'}`
+  const source = asset.sources[0]
+  if (!source) return 'unknown/unknown'
+  let host = source.host?.trim() ?? ''
+  let collection = source.collection?.trim() ?? ''
+  if (source.uri) {
+    try {
+      const url = new URL(source.uri)
+      if (!host || host === 'local') host = url.hostname
+      const parts = url.pathname.split('/').filter(Boolean)
+      if (parts.length >= 2 && parts[0] === 'details') collection = parts[1]
+    } catch {
+      // A local path has no host; keep the stored identity.
+    }
+  }
+  return `${host || 'unknown'}/${collection || 'unknown'}`
 }
 
 function uniqueOrigins(assets: Asset[]): string[] {

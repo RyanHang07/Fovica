@@ -1,0 +1,76 @@
+{
+  "queries": [
+    {
+      "query": "dithering",
+      "expect": "thin",
+      "goodTagsAny": ["dithering"],
+      "note": "One deliberate process example; a thin card is the honest answer."
+    },
+    {
+      "query": "red",
+      "expect": "emerging",
+      "goodTagsAny": ["red"],
+      "note": "AIC posters and textiles plus Wikimedia files: two origins."
+    },
+    {
+      "query": "wide font",
+      "expect": "thin",
+      "goodTagsAny": ["wide"],
+      "note": "Six wide-axis specimens, all from one font source."
+    },
+    {
+      "query": "halftone",
+      "expect": "emerging",
+      "goodTagsAny": ["halftone"],
+      "note": "AIC and Wikimedia process examples: two origins."
+    },
+    {
+      "query": "website heroes",
+      "expect": "thin",
+      "goodTagsAny": ["website_hero"],
+      "note": "Twenty captures from one template source."
+    },
+    {
+      "query": "editorial spreads",
+      "expect": "strong",
+      "goodTagsAny": ["editorial"],
+      "note": "Twenty periodical pages across four Internet Archive publications."
+    },
+    {
+      "query": "didone",
+      "expect": "strong",
+      "goodTagsAny": ["didone"],
+      "note": "Didone specimens plus tagged periodical pages across five origins."
+    },
+    {
+      "query": "grotesque",
+      "expect": "thin",
+      "goodTagsAny": ["grotesque"],
+      "note": "The grotesque tag sits on the font specimen set, one source."
+    },
+    {
+      "query": "didone editorial",
+      "expect": "strong",
+      "goodTagsAny": ["didone_editorial"],
+      "note": "The hand-tagged Didone x editorial pages."
+    },
+    {
+      "query": "didone poster",
+      "expect": "thin-conjunction",
+      "goodTagsAny": ["didone", "poster"],
+      "note": "No single reference carries both anchors; partial matches only."
+    },
+    {
+      "query": "editorial",
+      "expect": "strong",
+      "goodTagsAny": ["editorial"],
+      "note": "Control: the single anchor must beat the pair."
+    },
+    {
+      "query": "diagonal gradient mesh",
+      "expect": "nothing",
+      "goodTagsAny": [],
+      "note": "Control: nothing yet, but the card still offers nearest references."
+    }
+  ]
+}

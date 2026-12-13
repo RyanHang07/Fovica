@@ -258,7 +258,10 @@ Four sections with counts: `uncertain` claims (confidence < 0.5), fact conflicts
 
 ### S8 — Eval harness
 
-**Status (2026-12-09):** Not started — `evals/` does not exist.
+**Status (2026-12-13):** Proxy gate done — `evals/run.py` copies the real
+database, starts the sidecar against the copy, scores the 12 queries and runs
+the app engine in parallel for parity. The 12-task timed human pass is still
+pending.
 
 `evals/run.py` → `report.md`.
 
@@ -281,7 +284,7 @@ Four sections with counts: `uncertain` claims (confidence < 0.5), fact conflicts
 
 **Proxy metrics per query:** `first_good_rank` (1-based position of the first labelled-good asset in the region's evidence, 99 if absent), `state_correct` (does the grade bucket match the label), `field_stable` (same query twice returns the same layout), `dead_end` (bool).
 
-**Pass:** mean `first_good_rank` ≤ 3.0 · `state_correct` ≥ 10/12 · `field_stable` = 12/12 · `dead_end` = 0.
+**Pass (proxy, verified):** mean `first_good_rank` ≤ 3.0 · `state_correct` ≥ 10/12 · `field_stable` = 12/12 · `dead_end` = 0 · client parity 12/12. The labels live in `evals/labels.json` and are derived from corpus `demo_tags`; the `nothing` query is excluded from the mean rank.
 
 **Human pass:** 12 timed tasks, map + inspector vs. filtered grid, same corpus. Record seconds to first useful reference and preference. Run once, after the proxy passes.
 
