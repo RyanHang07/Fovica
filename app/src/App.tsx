@@ -487,6 +487,7 @@ function Shell() {
           resetKey={resetKey}
           compact={expanded}
           insetRight={panelInset}
+          queryRegion={result?.winnerRegion ?? null}
         />
         <div className="fld-vignette" aria-hidden="true" />
         {expanded ? (

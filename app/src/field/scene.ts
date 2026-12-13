@@ -1,5 +1,7 @@
-import { Application, Container, Graphics, Rectangle, Sprite, Text, Texture } from 'pixi.js'
+import { Application, Assets, Container, Graphics, Rectangle, Sprite, Text, Texture } from 'pixi.js'
 import type { Asset, Edge, LayoutRow } from '../types'
+import { explainEdge, type EdgeExplanation } from './explain'
+import { computeLensTargets } from './lens'
 
 /**
  * The field: a small 3D projection of the library, drawn with Pixi.
@@ -18,6 +20,22 @@ const DEPTH = 260
     starts as soon as nodes carry thumbnails; detail is the close inspection
     tier, where only the selected node's strongest links survive. */
 const EDGE_BUDGETS = { library: 120, region: 24, detail: 6 } as const
+/** S5 semantic zoom boundaries. Thumbnails are visible from 0.4 up; above 1.2
+    the same preview is reused larger rather than loading a second original. */
+const ZOOM_THUMB = 0.4
+const ZOOM_ASSET = 1.2
+const THUMB_MIN = 10
+const THUMB_MAX = 24
+const ASSET_MIN = 42
+const ASSET_MAX = 110
+/** Spatial index cell and edge pick tolerance, both in screen pixels. The
+    world 128-unit cell projects to roughly this after the fitted camera. */
+const HIT_CELL = 128
+const EDGE_TOLERANCE = 8
+/** Samples per edge when filling the spatial index; denser than the cell so no
+    cell an edge crosses is missed. */
+const EDGE_SAMPLES = 24
+const LENS_DURATION = 680
 const DOT = 3.35
 /** Looser packing than the sidecar layout: more room between nodes to look through. */
 const SPREAD = 1.2
@@ -47,6 +65,7 @@ const SPREAD_TARGET = 165
 export interface SceneCallbacks {
   onSelect: (assetId: string | null) => void
   onHover: (assetId: string | null) => void
+  onEdgeHover: (explanation: EdgeExplanation | null) => void
 }
 
 export interface SceneData {
@@ -65,14 +84,32 @@ interface SceneNode {
   x: number
   y: number
   z: number
+  /** Positions before any query lens. Clearing a query returns to these. */
+  homeX: number
+  homeY: number
+  homeZ: number
   sx: number
   sy: number
   scale: number
   near: number
   /** Stable star size. Most nodes sit near 1; a few carry the field. */
   mass: number
+  screenRadius: number
+  hitRadius: number
   dot: Sprite
   glow: Sprite
+  thumb: Sprite
+  thumbUrl: string
+  thumbAspect: number
+  thumbReady: boolean
+  lensFromX: number
+  lensFromY: number
+  lensFromZ: number
+  lensToX: number
+  lensToY: number
+  lensToZ: number
+  lensDelay: number
+  lensDuration: number
 }
 
 interface RGB {
@@ -81,6 +118,11 @@ interface RGB {
   signal: number
   signalHi: number
   ink: number
+}
+
+interface ScreenPoint {
+  x: number
+  y: number
 }
 
 const DARK: RGB = {
@@ -153,6 +195,25 @@ function makeGlowTexture(): Texture {
   return Texture.from(canvas)
 }
 
+/** A wide, soft wash for the 3% region tint. No hard edge, because a crisp
+    boundary would imply membership the data does not have. */
+function makeRegionTexture(): Texture {
+  const canvas = document.createElement('canvas')
+  canvas.width = 128
+  canvas.height = 128
+  const ctx = canvas.getContext('2d')
+  if (ctx) {
+    const half = 64
+    const gradient = ctx.createRadialGradient(half, half, 0, half, half, half)
+    gradient.addColorStop(0, 'rgba(255,255,255,0.55)')
+    gradient.addColorStop(0.45, 'rgba(255,255,255,0.32)')
+    gradient.addColorStop(1, 'rgba(255,255,255,0)')
+    ctx.fillStyle = gradient
+    ctx.fillRect(0, 0, 128, 128)
+  }
+  return Texture.from(canvas)
+}
+
 export class FieldScene {
   private app: Application | null = null
   private host: HTMLElement
@@ -165,10 +226,53 @@ export class FieldScene {
   private edgeTierBudget: number = EDGE_BUDGETS.library
   private texture: Texture | null = null
   private glowTexture: Texture | null = null
+  private regionTexture: Texture | null = null
+  private regionTintLayer = new Container()
+  private regionHull = new Graphics()
+  private regionSprites = new Map<string, Sprite>()
   private edgeLayer = new Graphics()
+  private dashLayer = new Graphics()
   private nodeLayer = new Container()
   private overlay = new Container()
   private ring = new Graphics()
+  private tooltip = new Container()
+  private tooltipBg = new Graphics()
+  private tooltipTitle = new Text({
+    text: '',
+    style: {
+      fontFamily: 'Noto Sans, system-ui, sans-serif',
+      fontSize: 11,
+      fontWeight: '600',
+      fill: '#f2f1f4',
+    },
+  })
+  private tooltipDetail = new Text({
+    text: '',
+    style: {
+      fontFamily: 'Noto Sans, system-ui, sans-serif',
+      fontSize: 10,
+      fontWeight: '400',
+      fill: '#a6a4ae',
+      wordWrap: true,
+      wordWrapWidth: 230,
+      lineHeight: 14,
+    },
+  })
+  private thumbnailCache = new Map<string, Texture>()
+  private loadingThumbnails = new Set<string>()
+  private nodeGrid = new Map<string, SceneNode[]>()
+  private edgeGrid = new Map<string, Edge[]>()
+  private hoveredEdge: Edge | null = null
+  private pinnedEdge: Edge | null = null
+  private tooltipPoint = { x: 0, y: 0 }
+  private queryRegion: string | null = null
+  private lensRunning = false
+  private lensStart = 0
+  private queryFocusTimer: number | null = null
+  private darkMode = true
+  private visibleThumbs = 0
+  /** Region that currently owns the hull. Exposed for the dev-only tests. */
+  private hullRegionId: string | null = null
   private label = new Text({
     text: '',
     style: {
@@ -253,6 +357,7 @@ export class FieldScene {
     this.host = host
     this.callbacks = callbacks
     this.reducedMotion = options.reducedMotion
+    this.darkMode = options.darkMode
     this.colors = options.darkMode ? DARK : LIGHT
   }
 
@@ -277,7 +382,13 @@ export class FieldScene {
 
     this.texture = makeDotTexture()
     this.glowTexture = makeGlowTexture()
+    this.regionTexture = makeRegionTexture()
+    app.stage.addChild(this.regionTintLayer)
     app.stage.addChild(this.edgeLayer)
+    app.stage.addChild(this.dashLayer)
+    // The hull sits above the edges so its 1px line stays legible, but below
+    // the nodes so thumbnails always sit on top of it.
+    app.stage.addChild(this.regionHull)
     app.stage.addChild(this.nodeLayer)
     app.stage.addChild(this.overlay)
     this.nodeLayer.sortableChildren = true
@@ -297,6 +408,17 @@ export class FieldScene {
     this.labelSub.resolution = 2
     this.overlay.addChild(this.labelSub)
 
+    this.tooltip.visible = false
+    this.tooltip.eventMode = 'none'
+    this.tooltipTitle.anchor.set(0, 0)
+    this.tooltipTitle.resolution = 2
+    this.tooltipDetail.anchor.set(0, 0)
+    this.tooltipDetail.resolution = 2
+    this.tooltip.addChild(this.tooltipBg)
+    this.tooltip.addChild(this.tooltipTitle)
+    this.tooltip.addChild(this.tooltipDetail)
+    this.overlay.addChild(this.tooltip)
+
     this.bind()
     this.resize()
     this.observer = new ResizeObserver(() => this.resize())
@@ -306,30 +428,51 @@ export class FieldScene {
   }
 
   setData(data: SceneData): void {
-    const key = data.layout.map((row) => `${row.assetId}:${row.x}:${row.y}:${row.z ?? 0}`).join('|')
+    const layoutKey = data.layout
+      .map((row) => `${row.assetId}:${row.x}:${row.y}:${row.z ?? 0}`)
+      .join('|')
     this.allEdges = [...data.edges].sort((a, b) => (b.a ?? 0) - (a.a ?? 0))
     this.refreshEdgeBudget()
-    if (key === this.dataKey) return
-    this.dataKey = key
+    if (layoutKey === this.dataKey) {
+      // Layout is stable but labels, thumbnails or facets may have changed.
+      // Refresh the asset references without resetting the camera or home
+      // coordinates.
+      this.updateAssets(data.assets)
+      if (this.selectedId) this.computeNeighbourhood()
+      if (this.started) this.render(performance.now())
+      return
+    }
+    this.dataKey = layoutKey
     this.buildNodes(data.assets, data.layout)
     this.computeNeighbourhood()
+    if (this.lit.size) this.applyLens()
     if (this.started) {
       this.applyHighlight()
       this.fit(false)
     }
   }
 
-  setHighlight(litIds: Set<string>, selectedId: string | null, hoveredId: string | null): void {
+  setHighlight(
+    litIds: Set<string>,
+    selectedId: string | null,
+    hoveredId: string | null,
+    queryRegion: string | null = null,
+  ): void {
     const changedSelection = selectedId !== this.selectedId
+    const changedLens = litIds !== this.lit || queryRegion !== this.queryRegion
     this.lit = litIds
     this.selectedId = selectedId
     this.hoveredId = hoveredId
+    this.queryRegion = queryRegion
+    if (changedLens) this.clearEdgeHover(true)
     if (changedSelection) {
+      this.clearEdgeHover(true)
       // Detail keeps only the selected node's strongest edges, so a new
       // selection can change the visible edge set even before the camera lands.
       if (this.edgeTierBudget === EDGE_BUDGETS.detail) this.refreshEdgeBudget()
       this.computeNeighbourhood()
     }
+    if (changedLens) this.applyLens()
     this.applyHighlight()
     if (changedSelection && selectedId) {
       const node = this.nodes.get(selectedId)
@@ -338,16 +481,23 @@ export class FieldScene {
         // the view is still near the fitted overview.
         const fit = this.fitZoom()
         const toZoom = clamp(Math.max(this.zoom, fit * 1.2), this.zoom, this.zoom * 1.25)
-        this.focusOn(node.x, node.y, toZoom)
+        this.focusOn(node.homeX, node.homeY, toZoom)
       }
     }
     if (this.started) this.render(performance.now())
   }
 
   setTheme(darkMode: boolean): void {
+    this.darkMode = darkMode
     this.colors = darkMode ? DARK : LIGHT
     this.label.style.fill = darkMode ? '#f2f1f4' : '#101014'
     this.labelSub.style.fill = darkMode ? '#a6a4ae' : '#4b4a52'
+    this.tooltipTitle.style.fill = darkMode ? '#f2f1f4' : '#101014'
+    this.tooltipDetail.style.fill = darkMode ? '#a6a4ae' : '#4b4a52'
+    if (this.hoveredEdge) {
+      const explanation = this.explainFor(this.hoveredEdge)
+      if (explanation) this.showEdgeTooltip(explanation, this.tooltipPoint)
+    }
     this.applyHighlight()
   }
 
@@ -395,6 +545,98 @@ export class FieldScene {
       }))
       .sort((a, b) => a.d - b.d)
     for (const entry of ranked.slice(0, NEAREST)) this.nearby.add(entry.id)
+  }
+
+  // ---- query lens ----------------------------------------------------------
+
+  /** Compute targets once, off the paint path, then let the renderer tween. */
+  private applyLens(): void {
+    if (!this.order.length) return
+    const targets = computeLensTargets(
+      this.order.map((node) => ({
+        id: node.asset.id,
+        x: node.homeX,
+        y: node.homeY,
+        z: node.homeZ,
+      })),
+      this.lit,
+    )
+    const now = performance.now()
+    for (const node of this.order) {
+      const target = targets.get(node.asset.id)
+      if (!target) continue
+      node.lensFromX = node.x
+      node.lensFromY = node.y
+      node.lensFromZ = node.z
+      node.lensToX = target.x
+      node.lensToY = target.y
+      node.lensToZ = target.z
+      node.lensDelay = target.delay
+      node.lensDuration = 560 + (target.delay / 260) * 240
+    }
+    this.lensStart = now
+    this.lensRunning = true
+    if (this.reducedMotion) {
+      this.snapLens()
+      this.lensRunning = false
+    }
+    if (this.lit.size) this.scheduleQueryFocus()
+    else this.clearQueryFocus()
+  }
+
+  private snapLens(): void {
+    for (const node of this.order) {
+      node.x = node.lensToX
+      node.y = node.lensToY
+      node.z = node.lensToZ
+    }
+  }
+
+  private updateLens(now: number): void {
+    let done = true
+    for (const node of this.order) {
+      const local = now - this.lensStart - node.lensDelay
+      const t = clamp(local / Math.max(1, node.lensDuration), 0, 1)
+      const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
+      node.x = node.lensFromX + (node.lensToX - node.lensFromX) * e
+      node.y = node.lensFromY + (node.lensToY - node.lensFromY) * e
+      node.z = node.lensFromZ + (node.lensToZ - node.lensFromZ) * e
+      if (t < 1) done = false
+    }
+    if (done) this.lensRunning = false
+  }
+
+  private clearQueryFocus(): void {
+    if (this.queryFocusTimer !== null) window.clearTimeout(this.queryFocusTimer)
+    this.queryFocusTimer = null
+  }
+
+  /** Move the camera only when most of the winning region is off-screen. */
+  private scheduleQueryFocus(): void {
+    this.clearQueryFocus()
+    if (!this.queryRegion || !this.lit.size) return
+    this.queryFocusTimer = window.setTimeout(() => {
+      this.queryFocusTimer = null
+      if (this.disposed || !this.queryRegion || !this.lit.size) return
+      const nodes = this.order.filter((node) => node.asset.region === this.queryRegion)
+      if (!nodes.length) return
+      const left = 40
+      const right = Math.max(left + 1, this.width - this.insetRight - 40)
+      const top = 40
+      const bottom = Math.max(top + 1, this.height - 40)
+      let visible = 0
+      for (const node of nodes) {
+        if (node.sx >= left && node.sx <= right && node.sy >= top && node.sy <= bottom) {
+          visible += 1
+        }
+      }
+      if (visible / nodes.length >= 0.5) return
+      const centre = nodes.reduce(
+        (sum, node) => ({ x: sum.x + node.homeX / nodes.length, y: sum.y + node.homeY / nodes.length }),
+        { x: 0, y: 0 },
+      )
+      this.focusOn(centre.x, centre.y, this.zoom)
+    }, 300)
   }
 
   /** Centre the cloud on the origin and rescale it to SPREAD_TARGET. */
@@ -474,6 +716,7 @@ export class FieldScene {
     if (compact) {
       this.label.visible = false
       this.labelSub.visible = false
+      this.clearEdgeHover(true)
     }
   }
 
@@ -498,6 +741,8 @@ export class FieldScene {
 
   destroy(): void {
     this.disposed = true
+    if (this.queryFocusTimer !== null) window.clearTimeout(this.queryFocusTimer)
+    this.queryFocusTimer = null
     this.unbind()
     this.observer?.disconnect()
     this.observer = null
@@ -524,11 +769,18 @@ export class FieldScene {
         lit: this.lit.size,
         zoom: this.zoom,
         insetRight: this.insetRight,
+        thumbs: this.visibleThumbs,
+        edgeHover: this.hoveredEdge ? 1 : 0,
       },
     }
   }
 
   // ---- data ----------------------------------------------------------------
+
+  /** Development-only: the region that owns the hull this frame. */
+  get hullRegion(): string | null {
+    return this.hullRegionId
+  }
 
   private buildNodes(assets: Asset[], layout: LayoutRow[]): void {
     this.nodeLayer.removeChildren().forEach((child) => child.destroy())
@@ -536,7 +788,7 @@ export class FieldScene {
     this.order = []
     const assetById = new Map(assets.map((asset) => [asset.id, asset]))
     const degree = new Map<string, number>()
-    for (const relation of this.edges) {
+    for (const relation of this.allEdges) {
       degree.set(relation.source, (degree.get(relation.source) ?? 0) + 1)
       degree.set(relation.target, (degree.get(relation.target) ?? 0) + 1)
     }
@@ -561,15 +813,25 @@ export class FieldScene {
       glow.alpha = 0
       glow.tint = this.colors.signalHi
       this.nodeLayer.addChild(glow)
+      const thumb = new Sprite(Texture.WHITE)
+      thumb.anchor.set(0.5)
+      thumb.eventMode = 'none'
+      thumb.visible = false
+      this.nodeLayer.addChild(thumb)
       const node: SceneNode = {
         asset,
         x: row.x * SPREAD,
         y: row.y * SPREAD,
         z,
+        homeX: row.x * SPREAD,
+        homeY: row.y * SPREAD,
+        homeZ: z,
         sx: -9999,
         sy: -9999,
         scale: 1,
         near: 0.5,
+        screenRadius: 8,
+        hitRadius: 10,
         // Hubs earn their light from connection count, with a little breath
         // from the stable hash so two equal degrees do not look stamped.
         mass:
@@ -580,18 +842,87 @@ export class FieldScene {
           ),
         dot,
         glow,
+        thumb,
+        thumbUrl: '',
+        thumbAspect: asset.width && asset.height ? asset.width / asset.height : 0.8,
+        thumbReady: false,
+        lensFromX: row.x * SPREAD,
+        lensFromY: row.y * SPREAD,
+        lensFromZ: z,
+        lensToX: row.x * SPREAD,
+        lensToY: row.y * SPREAD,
+        lensToZ: z,
+        lensDelay: 0,
+        lensDuration: LENS_DURATION,
       }
       this.nodes.set(asset.id, node)
       this.order.push(node)
       // Start hidden; the first render places them.
       dot.position.set(-9999, -9999)
       glow.position.set(-9999, -9999)
+      thumb.position.set(-9999, -9999)
+      this.loadThumbnail(node, asset.thumbnail)
     }
 
     this.normaliseSpace()
     this.normaliseDepth()
     this.spreadNodes()
     this.spreadInView()
+    for (const node of this.order) {
+      node.homeX = node.x
+      node.homeY = node.y
+      node.homeZ = node.z
+      node.lensFromX = node.x
+      node.lensFromY = node.y
+      node.lensFromZ = node.z
+      node.lensToX = node.x
+      node.lensToY = node.y
+      node.lensToZ = node.z
+    }
+  }
+
+  /** Refresh node metadata without rebuilding layout or resetting the camera. */
+  private updateAssets(assets: Asset[]): void {
+    const byId = new Map(assets.map((asset) => [asset.id, asset]))
+    for (const node of this.order) {
+      const next = byId.get(node.asset.id)
+      if (!next) continue
+      node.asset = next
+      node.thumbAspect = next.width && next.height ? next.width / next.height : 0.8
+      if (next.thumbnail !== node.thumbUrl) this.loadThumbnail(node, next.thumbnail)
+    }
+  }
+
+  /** Load one preview into the shared texture cache. Failures stay dots. */
+  private loadThumbnail(node: SceneNode, url: string): void {
+    node.thumbUrl = url
+    node.thumbReady = false
+    node.thumb.visible = false
+    if (!url) return
+    const cached = this.thumbnailCache.get(url)
+    if (cached) {
+      node.thumb.texture = cached
+      node.thumbReady = true
+      return
+    }
+    if (this.loadingThumbnails.has(url)) return
+    this.loadingThumbnails.add(url)
+    void Assets.load(url)
+      .then((texture) => {
+        this.thumbnailCache.set(url, texture)
+        if (this.disposed) return
+        for (const candidate of this.order) {
+          if (candidate.thumbUrl !== url) continue
+          candidate.thumb.texture = texture
+          candidate.thumbReady = true
+        }
+      })
+      .catch(() => {
+        // A broken preview leaves the node as a dot.
+      })
+      .finally(() => {
+        this.loadingThumbnails.delete(url)
+      })
   }
 
   /**
@@ -828,21 +1159,315 @@ export class FieldScene {
   private hitTest(x: number, y: number): SceneNode | null {
     let best: SceneNode | null = null
     let bestScore = Infinity
-    for (const node of this.order) {
-      if (node.sx < -9000) continue
-      const dx = x - node.sx
-      const dy = y - node.sy
-      const distance = Math.hypot(dx, dy)
-      const reach = Math.max(10, node.scale * 4.4)
-      if (distance > reach) continue
-      // Nearer nodes win a tie: add depth, which is positive away from camera.
-      const score = distance + node.near * -6
-      if (score < bestScore) {
-        bestScore = score
-        best = node
+    const cellX = Math.floor(x / HIT_CELL)
+    const cellY = Math.floor(y / HIT_CELL)
+    const buckets: SceneNode[][] = []
+    for (let dx = -1; dx <= 1; dx += 1) {
+      for (let dy = -1; dy <= 1; dy += 1) {
+        const bucket = this.nodeGrid.get(`${cellX + dx},${cellY + dy}`)
+        if (bucket) buckets.push(bucket)
+      }
+    }
+    // Before the first frame the index is empty, so fall back to a linear scan.
+    const candidates = buckets.length ? buckets : [this.order]
+    for (const bucket of candidates) {
+      for (const node of bucket) {
+        if (node.sx < -9000) continue
+        const distance = Math.hypot(x - node.sx, y - node.sy)
+        if (distance > node.hitRadius) continue
+        // Nearer nodes win a tie: subtract their depth so the top mark is hit.
+        const score = distance - node.near * 6
+        if (score < bestScore) {
+          bestScore = score
+          best = node
+        }
       }
     }
     return best
+  }
+
+  private hitEdge(x: number, y: number): Edge | null {
+    const cellX = Math.floor(x / HIT_CELL)
+    const cellY = Math.floor(y / HIT_CELL)
+    const seen = new Set<string>()
+    let best: Edge | null = null
+    let bestDistance = EDGE_TOLERANCE
+    for (let dx = -1; dx <= 1; dx += 1) {
+      for (let dy = -1; dy <= 1; dy += 1) {
+        const bucket = this.edgeGrid.get(`${cellX + dx},${cellY + dy}`)
+        if (!bucket) continue
+        for (const relation of bucket) {
+          if (seen.has(relation.id)) continue
+          seen.add(relation.id)
+          const a = this.nodes.get(relation.source)
+          const b = this.nodes.get(relation.target)
+          if (!a || !b || a.sx < -9000 || b.sx < -9000) continue
+          const distance = this.segmentDistance(x, y, a.sx, a.sy, b.sx, b.sy)
+          if (distance < bestDistance) {
+            bestDistance = distance
+            best = relation
+          }
+        }
+      }
+    }
+    return best
+  }
+
+  private segmentDistance(
+    px: number,
+    py: number,
+    ax: number,
+    ay: number,
+    bx: number,
+    by: number,
+  ): number {
+    const dx = bx - ax
+    const dy = by - ay
+    const lengthSq = dx * dx + dy * dy
+    if (lengthSq === 0) return Math.hypot(px - ax, py - ay)
+    const t = clamp(((px - ax) * dx + (py - ay) * dy) / lengthSq, 0, 1)
+    return Math.hypot(px - (ax + dx * t), py - (ay + dy * t))
+  }
+
+  /** Refresh the world-grid index that both hit tests read. It is rebuilt from
+      the projected positions each frame, so the index can never lag the paint. */
+  private rebuildSpatialIndex(): void {
+    this.nodeGrid.clear()
+    for (const node of this.order) {
+      if (node.sx < -9000) continue
+      const key = `${Math.floor(node.sx / HIT_CELL)},${Math.floor(node.sy / HIT_CELL)}`
+      const bucket = this.nodeGrid.get(key)
+      if (bucket) bucket.push(node)
+      else this.nodeGrid.set(key, [node])
+    }
+    this.edgeGrid.clear()
+    for (const relation of this.edges) {
+      const a = this.nodes.get(relation.source)
+      const b = this.nodes.get(relation.target)
+      if (!a || !b || a.sx < -9000 || b.sx < -9000) continue
+      let last = ''
+      for (let sample = 0; sample <= EDGE_SAMPLES; sample += 1) {
+        const t = sample / EDGE_SAMPLES
+        const key = `${Math.floor((a.sx + (b.sx - a.sx) * t) / HIT_CELL)},${Math.floor(
+          (a.sy + (b.sy - a.sy) * t) / HIT_CELL,
+        )}`
+        if (key === last) continue
+        last = key
+        const bucket = this.edgeGrid.get(key)
+        if (bucket) bucket.push(relation)
+        else this.edgeGrid.set(key, [relation])
+      }
+    }
+  }
+
+  // ---- region tint and hull ------------------------------------------------
+
+  /** A 3% radial wash per region, plus one 1px hull on the region that owns the
+      current question: the query winner when a query is active, otherwise the
+      selected asset's region. */
+  private drawRegions(): void {
+    const texture = this.regionTexture
+    const hull = this.regionHull
+    hull.clear()
+    this.hullRegionId = null
+    if (!texture) return
+
+    const byRegion = new Map<string, SceneNode[]>()
+    for (const node of this.order) {
+      if (node.sx < -9000) continue
+      const group = byRegion.get(node.asset.region)
+      if (group) group.push(node)
+      else byRegion.set(node.asset.region, [node])
+    }
+
+    const c = this.colors
+    const tint = this.darkMode ? c.signalHi : c.signal
+    for (const [region, nodes] of byRegion) {
+      let sprite = this.regionSprites.get(region)
+      if (!sprite) {
+        sprite = new Sprite(texture)
+        sprite.anchor.set(0.5)
+        sprite.eventMode = 'none'
+        this.regionTintLayer.addChild(sprite)
+        this.regionSprites.set(region, sprite)
+      }
+      let cx = 0
+      let cy = 0
+      for (const node of nodes) {
+        cx += node.sx
+        cy += node.sy
+      }
+      cx /= nodes.length
+      cy /= nodes.length
+      let spread = 0
+      for (const node of nodes) {
+        spread = Math.max(spread, Math.hypot(node.sx - cx, node.sy - cy))
+      }
+      const radius = Math.max(46, spread * 1.5)
+      sprite.position.set(cx, cy)
+      sprite.width = radius * 2
+      sprite.height = radius * 2
+      sprite.tint = tint
+      // The wash texture peaks at 0.55, so 0.06 lands at roughly a 3% tint.
+      sprite.alpha = 0.06
+    }
+    for (const [region, sprite] of [...this.regionSprites]) {
+      if (byRegion.has(region)) continue
+      sprite.destroy()
+      this.regionSprites.delete(region)
+    }
+
+    const selectedRegion = this.selectedId
+      ? this.nodes.get(this.selectedId)?.asset.region ?? null
+      : null
+    const hullRegion = this.queryRegion ?? selectedRegion
+    this.hullRegionId = hullRegion
+    if (!hullRegion) return
+    const nodes = byRegion.get(hullRegion)
+    if (!nodes?.length) return
+
+    let hx = 0
+    let hy = 0
+    for (const node of nodes) {
+      hx += node.sx
+      hy += node.sy
+    }
+    hx /= nodes.length
+    hy /= nodes.length
+    const points = nodes.map((node) => ({ x: node.sx, y: node.sy }))
+    const outline = this.hull(points)
+    if (outline.length >= 3) {
+      const padded = outline.map((point) => {
+        const dx = point.x - hx
+        const dy = point.y - hy
+        const distance = Math.hypot(dx, dy) || 1
+        return { x: point.x + (dx / distance) * 12, y: point.y + (dy / distance) * 12 }
+      })
+      hull.moveTo(padded[0].x, padded[0].y)
+      for (let index = 1; index < padded.length; index += 1) {
+        hull.lineTo(padded[index].x, padded[index].y)
+      }
+      hull.closePath()
+      hull.stroke({ width: 1, color: c.signalHi, alpha: 0.42 })
+    } else {
+      hull.circle(hx, hy, 22).stroke({ width: 1, color: c.signalHi, alpha: 0.42 })
+    }
+  }
+
+  /** Andrew's monotone chain: the convex outline of a region's projected
+      nodes. Returns the input untouched when there are fewer than three. */
+  private hull(points: ScreenPoint[]): ScreenPoint[] {
+    if (points.length < 3) return points
+    const sorted = [...points].sort((a, b) => a.x - b.x || a.y - b.y)
+    const cross = (o: ScreenPoint, a: ScreenPoint, b: ScreenPoint): number =>
+      (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
+    const build = (list: ScreenPoint[]): ScreenPoint[] => {
+      const stack: ScreenPoint[] = []
+      for (const point of list) {
+        while (
+          stack.length >= 2 &&
+          cross(stack[stack.length - 2], stack[stack.length - 1], point) <= 0
+        ) {
+          stack.pop()
+        }
+        stack.push(point)
+      }
+      stack.pop()
+      return stack
+    }
+    return [...build(sorted), ...build([...sorted].reverse())]
+  }
+
+  // ---- edge explanation ----------------------------------------------------
+
+  private explainFor(edge: Edge): EdgeExplanation | null {
+    const a = this.nodes.get(edge.source)
+    const b = this.nodes.get(edge.target)
+    if (!a || !b) return null
+    return explainEdge(edge, a.asset, b.asset)
+  }
+
+  /** One canvas tooltip for every edge. The text also goes to the hidden live
+      region through `onEdgeHover`, so the explanation is not pointer-only. */
+  private showEdgeTooltip(explanation: EdgeExplanation, point: ScreenPoint): void {
+    this.tooltipPoint = { x: point.x, y: point.y }
+    this.tooltipTitle.text = explanation.title
+    this.tooltipDetail.text = explanation.detail
+    const padX = 9
+    const padY = 7
+    const gap = 14
+    const titleH = this.tooltipTitle.height
+    const detailH = this.tooltipDetail.height
+    const w = Math.ceil(Math.max(this.tooltipTitle.width, this.tooltipDetail.width) + padX * 2)
+    const h = Math.ceil(titleH + detailH + 4 + padY * 2)
+    let x = point.x + gap
+    let y = point.y + gap
+    if (x + w > this.width - 8) x = point.x - gap - w
+    if (y + h > this.height - 8) y = point.y - gap - h
+    x = clamp(x, 8, Math.max(8, this.width - w - 8))
+    y = clamp(y, 8, Math.max(8, this.height - h - 8))
+    this.tooltip.position.set(Math.round(x), Math.round(y))
+    this.tooltipTitle.position.set(padX, padY)
+    this.tooltipDetail.position.set(padX, padY + titleH + 4)
+    this.tooltipBg.clear()
+    this.tooltipBg
+      .roundRect(0, 0, w, h, 7)
+      .fill({ color: this.darkMode ? 0x141217 : 0xffffff, alpha: this.darkMode ? 0.94 : 0.96 })
+      .stroke({ width: 1, color: this.darkMode ? 0x3a3644 : 0xd6d3dc, alpha: 0.9 })
+    this.tooltip.visible = true
+  }
+
+  private setHoveredEdge(edge: Edge | null, point: ScreenPoint): void {
+    if (edge === this.hoveredEdge) {
+      if (edge) {
+        const explanation = this.explainFor(edge)
+        if (explanation) this.showEdgeTooltip(explanation, point)
+      }
+      return
+    }
+    this.hoveredEdge = edge
+    if (!edge) {
+      this.tooltip.visible = false
+      this.callbacks.onEdgeHover(null)
+      return
+    }
+    const explanation = this.explainFor(edge)
+    if (!explanation) {
+      this.hoveredEdge = null
+      this.tooltip.visible = false
+      this.callbacks.onEdgeHover(null)
+      return
+    }
+    this.showEdgeTooltip(explanation, point)
+    this.callbacks.onEdgeHover(explanation)
+  }
+
+  /** Clear edge hover. A pinned edge survives unless `force` is set. */
+  private clearEdgeHover(force = false): void {
+    if (this.pinnedEdge && !force) return
+    if (force) this.pinnedEdge = null
+    this.setHoveredEdge(null, this.tooltipPoint)
+  }
+
+  private dashedLine(
+    g: Graphics,
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+  ): void {
+    const dx = x2 - x1
+    const dy = y2 - y1
+    const length = Math.hypot(dx, dy)
+    if (length < 1) return
+    const dash = 5
+    const step = dash + 4
+    const ux = dx / length
+    const uy = dy / length
+    for (let d = 0; d < length; d += step) {
+      const end = Math.min(d + dash, length)
+      g.moveTo(x1 + ux * d, y1 + uy * d).lineTo(x1 + ux * end, y1 + uy * end)
+    }
   }
 
   // ---- render --------------------------------------------------------------
@@ -893,6 +1518,7 @@ export class FieldScene {
       if (t >= 1) this.focusMove = null
     }
     this.zoom += (this.targetZoom - this.zoom) * 0.16
+    if (this.lensRunning) this.updateLens(now)
     if (this.budgetForZoom() !== this.edgeTierBudget) {
       this.refreshEdgeBudget()
       this.computeNeighbourhood()
@@ -908,6 +1534,10 @@ export class FieldScene {
     const drift = this.reducedMotion ? 0 : Math.sin(now * 0.00011) * 0.025
     const yaw = this.yaw + this.parallaxX * 0.055 + drift
     const pitch = clamp(this.pitch + this.parallaxY * 0.04, -0.7, 0.7)
+
+    const thumbTier: 'dot' | 'thumb' | 'asset' =
+      this.zoom >= ZOOM_ASSET ? 'asset' : this.zoom >= ZOOM_THUMB ? 'thumb' : 'dot'
+    let visibleThumbs = 0
 
     for (const node of this.order) {
       const point = this.project(node, this.zoom, yaw, pitch, this.camX, this.camY)
@@ -943,23 +1573,69 @@ export class FieldScene {
       else dot.tint = this.colors.dot
       dot.zIndex = -point.depth
 
+      // S5 semantic zoom: a dot at library scale, the 512px preview as a small
+      // thumbnail in the region tier, then the same preview enlarged in the
+      // detail tier. No full-resolution originals ever reach the paint path.
+      const showThumb = thumbTier !== 'dot' && node.thumbReady && !this.compact
+      if (showThumb) {
+        visibleThumbs += 1
+        const aspect = clamp(node.thumbAspect || 1, 0.45, 2.4)
+        const base =
+          thumbTier === 'asset'
+            ? clamp(ASSET_MIN + (this.zoom - ZOOM_ASSET) * 26, ASSET_MIN, ASSET_MAX)
+            : clamp(
+                THUMB_MIN +
+                  ((this.zoom - ZOOM_THUMB) / (ZOOM_ASSET - ZOOM_THUMB)) *
+                    (THUMB_MAX - THUMB_MIN),
+                THUMB_MIN,
+                THUMB_MAX,
+              )
+        const depth = 0.84 + node.near * 0.34
+        const target = base * depth * (selected ? 1.12 : hovered ? 1.06 : 1)
+        const thumbW = aspect >= 1 ? target : target * aspect
+        const thumbH = aspect >= 1 ? target / aspect : target
+        node.thumb.position.set(point.x, point.y)
+        node.thumb.width = thumbW
+        node.thumb.height = thumbH
+        node.thumb.alpha =
+          lit || selected || hovered
+            ? 1
+            : this.selectedId || this.lit.size
+              ? 0.38 + node.near * 0.3
+              : 0.62 + node.near * 0.3
+        node.thumb.zIndex = -point.depth + 0.25
+        node.thumb.visible = true
+        node.screenRadius = Math.hypot(thumbW, thumbH) / 2
+        node.hitRadius = Math.max(12, node.screenRadius * 0.86)
+        dot.visible = false
+      } else {
+        node.thumb.visible = false
+        dot.visible = true
+        node.screenRadius = scale * 3.2
+        node.hitRadius = Math.max(10, scale * 4.4)
+      }
+
       const glow = node.glow
       glow.position.set(point.x, point.y)
       glow.tint = this.colors.signalHi
-      const glowSize = size * 2.8
-      glow.scale.set(glowSize)
+      const glowSize = node.screenRadius * 3.4
+      glow.width = glowSize
+      glow.height = glowSize
       glow.alpha = selected ? 0.2 : 0
       glow.zIndex = -point.depth - 0.5
     }
 
+    this.drawRegions()
     this.drawEdges()
+    this.rebuildSpatialIndex()
+    this.visibleThumbs = visibleThumbs
 
     const focus = this.hoveredId ?? this.selectedId
     const focusNode = focus ? this.nodes.get(focus) ?? null : null
     if (focusNode) {
       const selected = this.selectedId === focusNode.asset.id
       const pulse = this.reducedMotion ? 0 : (Math.sin(now * 0.0032) + 1) / 2
-      const radius = focusNode.scale * (3 + (selected ? pulse * 0.7 : 0))
+      const radius = focusNode.screenRadius + (selected ? 3 + pulse * 2 : 2)
       this.ring.visible = true
       this.ring.position.set(focusNode.sx, focusNode.sy)
       this.ring.clear()
@@ -1004,9 +1680,12 @@ export class FieldScene {
   private drawEdges(): void {
     const edge = this.edgeLayer
     edge.clear()
+    const dash = this.dashLayer
+    dash.clear()
     if (!this.edges.length) return
     const c = this.colors
     const litEdges: Array<[SceneNode, SceneNode, number]> = []
+    let hasDash = false
 
     for (const relation of this.edges) {
       const a = this.nodes.get(relation.source)
@@ -1026,10 +1705,27 @@ export class FieldScene {
       const locality = a.asset.regionName === b.asset.regionName ? 1 : 0.35
       const baseAlpha =
         (0.08 + strength * 0.16) * (0.5 + near * 0.8) * lengthFade * locality
-      edge
-        .moveTo(a.sx, a.sy)
-        .lineTo(b.sx, b.sy)
-        .stroke({ width: 1, color: c.edge, alpha: baseAlpha })
+      // Trait and group edges claim shared vocabulary, not likeness. Dashes
+      // keep that distinction visible without a second colour.
+      if (relation.kind === 'trait' || relation.kind === 'group') {
+        this.dashedLine(dash, a.sx, a.sy, b.sx, b.sy)
+        hasDash = true
+      } else {
+        edge
+          .moveTo(a.sx, a.sy)
+          .lineTo(b.sx, b.sy)
+          .stroke({ width: 1, color: c.edge, alpha: baseAlpha })
+      }
+    }
+
+    // All dashes share one stroke call; otherwise a dashed library tier would
+    // generate thousands of geometry batches every frame.
+    if (hasDash) {
+      dash.stroke({
+        width: 1,
+        color: c.edge,
+        alpha: this.darkMode ? 0.16 : 0.22,
+      })
     }
 
     for (const [a, b, strength] of litEdges) {
@@ -1071,6 +1767,20 @@ export class FieldScene {
           .stroke({ width, color: this.colors.signalHi, alpha })
       }
     }
+
+    // The edge under the pointer, or a pinned one, gets a solid highlight so
+    // the connection the tooltip describes is unambiguous.
+    const focusEdge = this.pinnedEdge ?? this.hoveredEdge
+    if (focusEdge) {
+      const a = this.nodes.get(focusEdge.source)
+      const b = this.nodes.get(focusEdge.target)
+      if (a && b && a.sx >= -9000 && b.sx >= -9000) {
+        edge
+          .moveTo(a.sx, a.sy)
+          .lineTo(b.sx, b.sy)
+          .stroke({ width: 2.4, color: c.signalHi, alpha: 0.9 })
+      }
+    }
   }
 
   // ---- input ---------------------------------------------------------------
@@ -1106,6 +1816,7 @@ export class FieldScene {
     // Left drag orbits; middle or right drag pans the cloud.
     if (event.button !== 0 && event.button !== 1 && event.button !== 2) return
     this.focusMove = null
+    if (!this.pinnedEdge && this.hoveredEdge) this.setHoveredEdge(null, this.tooltipPoint)
     this.dragging = true
     this.dragMode = event.button === 0 ? 'orbit' : 'pan'
     this.dragDistance = 0
@@ -1140,7 +1851,22 @@ export class FieldScene {
       this.applyHighlight()
       this.callbacks.onHover(id)
     }
-    this.host.style.cursor = id ? 'pointer' : 'grab'
+
+    // A pinned edge keeps its explanation until the user clicks elsewhere.
+    if (this.pinnedEdge) {
+      this.host.style.cursor = id ? 'pointer' : 'grab'
+      return
+    }
+
+    if (id) {
+      if (this.hoveredEdge) this.setHoveredEdge(null, point)
+      this.host.style.cursor = 'pointer'
+      return
+    }
+
+    const edge = this.hitEdge(point.x, point.y)
+    this.setHoveredEdge(edge, point)
+    this.host.style.cursor = edge ? 'crosshair' : 'grab'
   }
 
   private onPointerUp = (event: PointerEvent): void => {
@@ -1151,11 +1877,36 @@ export class FieldScene {
       this.host.releasePointerCapture(event.pointerId)
     }
     // Pan drags should not collapse nodes: only orbit gestures select.
-    if (this.dragMode === 'orbit' && this.dragDistance <= 4) {
-      const point = this.localPoint(event)
-      const node = this.hitTest(point.x, point.y)
-      this.callbacks.onSelect(node?.asset.id ?? null)
+    if (this.dragMode !== 'orbit' || this.dragDistance > 4) return
+    const point = this.localPoint(event)
+    const node = this.hitTest(point.x, point.y)
+    if (node) {
+      if (this.pinnedEdge) this.clearEdgeHover(true)
+      this.callbacks.onSelect(node.asset.id)
+      return
     }
+
+    const edge = this.hitEdge(point.x, point.y)
+    if (edge && this.pinnedEdge?.id === edge.id) {
+      // Clicking the pinned edge again releases it.
+      this.clearEdgeHover(true)
+      return
+    }
+    if (edge) {
+      const explanation = this.explainFor(edge)
+      if (explanation) {
+        this.pinnedEdge = edge
+        this.hoveredEdge = edge
+        this.showEdgeTooltip(explanation, point)
+        this.callbacks.onEdgeHover(explanation)
+      }
+      return
+    }
+
+    const hadPin = Boolean(this.pinnedEdge)
+    this.clearEdgeHover(true)
+    if (!hadPin && this.hoveredEdge) this.setHoveredEdge(null, point)
+    this.callbacks.onSelect(null)
   }
 
   private onPointerLeave = (): void => {
@@ -1167,6 +1918,7 @@ export class FieldScene {
       this.applyHighlight()
       this.callbacks.onHover(null)
     }
+    if (!this.pinnedEdge) this.setHoveredEdge(null, this.tooltipPoint)
   }
 
   private onWheel = (event: WheelEvent): void => {

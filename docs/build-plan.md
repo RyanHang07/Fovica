@@ -203,9 +203,11 @@ Parent terms expand through `query_expansions` in the dictionary — `serif` →
 
 ### S5 — Map surface
 
-**Status (2026-12-09):** Partial — the 3D field, camera, packing, edge cap and
-selected-only glow are built; semantic-zoom tiers, per-tier edge budgets, edge
-explain and exact home restore are not verified.
+**Status (2026-12-13):** Done for the fixture — the 3D field, camera, packing,
+selected-only glow, semantic-zoom tiers, per-tier edge budgets, dashed trait
+edges, edge explanation, 3% region wash, hull ownership and exact home restore
+all run in the scene. Thumbnails reuse the 512px preview at every close tier;
+no full-resolution original is on the paint path.
 
 The primary surface. One canvas, one camera transform, one force model — but the simulation never runs on the paint path.
 
@@ -228,7 +230,7 @@ Forces: charge −900 (θ 0.9, cut at 1,800), one spring per edge with rest leng
 
 **Semantic zoom.** Dot below 0.4, thumbnail 0.4–1.2, full asset above 1.2. **The field stays a field at every zoom** — thumbnails grow in place, and nodes push apart radially inside the selected region so they do not overlap. The evidence grid lives in the right column and never replaces the map. Edge budgets: ≤120 at library zoom, ≤24 at region and references, ≤6 at detail.
 
-**Region boundary.** A 3% ink radial tint always; a 1px hairline hull only on the selected region. Hulls everywhere would imply crisp membership the data does not have.
+**Region boundary.** A 3% ink radial tint always; a 1px hairline hull only on the selected region, or on the query winner while a query is active (the winner takes priority if both exist). Hulls everywhere would imply crisp membership the data does not have.
 
 **Hit testing.** Pointer resolves against a world-space grid (cell 128 units), edges sampled every 24 units, tolerance constant at 8 screen pixels. No node is an HTML element.
 

@@ -5,6 +5,15 @@ async function scene(page: Page) {
   return page.evaluate(() => (window as unknown as { __fieldScene: any }).__fieldScene)
 }
 
+/** Live camera/edge/thumbnail numbers from the running scene. */
+async function sceneInfo(page: Page): Promise<Record<string, number>> {
+  return page.evaluate(
+    () =>
+      (window as unknown as { __fieldScene: { snapshot: () => { info: Record<string, number> } } })
+        .__fieldScene.snapshot().info,
+  )
+}
+
 /** The map is ready when the controller shows the default status and all 120 nodes exist. */
 async function waitForMap(page: Page) {
   await expect(page.locator('.fld-status-name')).toHaveText('120 references', { timeout: 20000 })
@@ -579,4 +588,193 @@ test('empty state: closest result stays, empty panel says so', async ({ page }) 
     null,
     { timeout: 5000 },
   )
+})
+
+test('map tiers: dot below 0.4, thumbnails 0.4-1.2, enlarged assets above 1.2', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+
+  const setZoom = (value: number) =>
+    page.evaluate((zoom) => {
+      const field = (window as unknown as { __fieldScene: any }).__fieldScene
+      field.targetZoom = zoom
+      field.zoom = zoom
+    }, value)
+
+  await setZoom(0.3)
+  await expect
+    .poll(async () => (await sceneInfo(page)).thumbs, { timeout: 10000 })
+    .toBe(0)
+
+  await setZoom(0.8)
+  await expect
+    .poll(async () => (await sceneInfo(page)).thumbs, { timeout: 10000 })
+    .toBeGreaterThan(100)
+
+  await setZoom(2.4)
+  await expect
+    .poll(async () => (await sceneInfo(page)).thumbs, { timeout: 10000 })
+    .toBeGreaterThan(100)
+  const info = await sceneInfo(page)
+  expect(info.edges).toBe(6)
+})
+
+test('edge budgets: 120 at the library, 24 in a region, 6 at detail and incident to the selection', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+
+  const setZoom = (value: number) =>
+    page.evaluate((zoom) => {
+      const field = (window as unknown as { __fieldScene: any }).__fieldScene
+      field.targetZoom = zoom
+      field.zoom = zoom
+    }, value)
+
+  await expect(await scene(page)).toBeTruthy()
+  expect((await sceneInfo(page)).edges).toBe(120)
+  await setZoom(1.5)
+  await expect.poll(async () => (await sceneInfo(page)).edges).toBe(24)
+  await setZoom(3)
+  await expect.poll(async () => (await sceneInfo(page)).edges).toBe(6)
+
+  const check = await page.evaluate(() => {
+    const field = (window as unknown as { __fieldScene: any }).__fieldScene
+    const id = field.order[0].asset.id
+    field.focusMove = null
+    field.setHighlight(new Set(), id, null, null)
+    field.focusMove = null
+    field.targetZoom = 3
+    field.zoom = 3
+    return id
+  })
+  await expect
+    .poll(async () =>
+      page.evaluate((selected) => {
+        const field = (window as unknown as { __fieldScene: any }).__fieldScene
+        return (
+          field.zoom >= 2.99 &&
+          field.edges.length === 6 &&
+          field.edges.every(
+            (edge: { source: string; target: string }) =>
+              edge.source === selected || edge.target === selected,
+          )
+        )
+      }, check),
+    )
+    .toBe(true)
+})
+
+test('edge tooltip: canvas hover, live region, click to pin and release', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+
+  const pick = await page.evaluate(() => {
+    const field = (window as unknown as { __fieldScene: any }).__fieldScene
+    let best: { mx: number; my: number; length: number } | null = null
+    for (const edge of field.edges) {
+      const a = field.nodes.get(edge.source)
+      const b = field.nodes.get(edge.target)
+      if (!a || !b || a.sx < -9000 || b.sx < -9000) continue
+      const mx = (a.sx + b.sx) / 2
+      const my = (a.sy + b.sy) / 2
+      const crowded = field.order.some(
+        (node: { sx: number; sy: number }) => Math.hypot(node.sx - mx, node.sy - my) < 26,
+      )
+      if (crowded) continue
+      const length = Math.hypot(b.sx - a.sx, b.sy - a.sy)
+      if (!best || length > best.length) best = { mx, my, length }
+    }
+    return best
+  })
+  expect(pick).not.toBeNull()
+  if (!pick) return
+
+  const live = page.locator('.fld-main .fv-sr-only[aria-live]')
+  await page.mouse.move(pick.mx, pick.my)
+  await expect(live).not.toHaveText('')
+  await expect.poll(async () => (await sceneInfo(page)).edgeHover).toBe(1)
+
+  await page.mouse.down()
+  await page.mouse.up()
+  await page.mouse.move(pick.mx - 220, pick.my - 120)
+  await expect(live).not.toHaveText('')
+  await expect.poll(async () => (await sceneInfo(page)).edgeHover).toBe(1)
+
+  await page.mouse.move(pick.mx, pick.my)
+  await page.mouse.down()
+  await page.mouse.up()
+  await expect(live).toHaveText('')
+  await expect.poll(async () => (await sceneInfo(page)).edgeHover).toBe(0)
+})
+
+test('query lens: gathers matches, hull follows the winner, home restores exactly', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+  const search = page.getByRole('searchbox', { name: 'Search the library' })
+
+  await search.fill('didone')
+  await page.waitForFunction(
+    () => {
+      const field = (window as unknown as { __fieldScene: any }).__fieldScene
+      return field?.lit?.size > 0 && field?.queryRegion && !field?.lensRunning
+    },
+    null,
+    { timeout: 15000 },
+  )
+
+  const during = await page.evaluate(() => {
+    const field = (window as unknown as { __fieldScene: any }).__fieldScene
+    let moved = 0
+    for (const node of field.order) {
+      if (Math.hypot(node.x - node.homeX, node.y - node.homeY) > 1) moved += 1
+    }
+    const other = field.order.find(
+      (node: { asset: { region: string } }) => node.asset.region !== field.queryRegion,
+    )
+    const winner = field.queryRegion
+    field.setHighlight(field.lit, other.asset.id, null, winner)
+    return { moved, winner, other: other.asset.region, otherId: other.asset.id }
+  })
+  expect(during.moved).toBeGreaterThan(0)
+  expect(during.winner).not.toBe(during.other)
+  // The query winner owns the hull even while another asset is selected.
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as unknown as { __fieldScene: { hullRegion: string | null } }).__fieldScene.hullRegion,
+      ),
+    )
+    .toBe(during.winner)
+
+  await search.fill('')
+  await page.waitForFunction(
+    () => {
+      const field = (window as unknown as { __fieldScene: any }).__fieldScene
+      return field?.lit?.size === 0 && !field?.lensRunning
+    },
+    null,
+    { timeout: 15000 },
+  )
+  const after = await page.evaluate(() => {
+    const field = (window as unknown as { __fieldScene: any }).__fieldScene
+    let max = 0
+    for (const node of field.order) {
+      max = Math.max(max, Math.hypot(node.x - node.homeX, node.y - node.homeY, node.z - node.homeZ))
+    }
+    return { max }
+  })
+  expect(after.max).toBeLessThan(0.001)
+
+  // With no query, the hull falls back to the selected asset's region.
+  await page.evaluate((id) => {
+    const field = (window as unknown as { __fieldScene: any }).__fieldScene
+    field.setHighlight(new Set(), id, null, null)
+  }, during.otherId)
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as unknown as { __fieldScene: { hullRegion: string | null } }).__fieldScene.hullRegion,
+      ),
+    )
+    .toBe(during.other)
 })

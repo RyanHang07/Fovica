@@ -19,6 +19,8 @@ export interface FieldCanvasProps {
   compact: boolean
   /** Width of the library window on the right, so the cloud centres beside it. */
   insetRight: number
+  /** Region that owns an active query's winning cluster; null when idle. */
+  queryRegion?: string | null
 }
 
 export function FieldCanvas({
@@ -35,10 +37,12 @@ export function FieldCanvas({
   resetKey,
   compact,
   insetRight,
+  queryRegion = null,
 }: FieldCanvasProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const sceneRef = useRef<FieldScene | null>(null)
   const [ready, setReady] = useState(false)
+  const [edgeHint, setEdgeHint] = useState<string | null>(null)
   const selectRef = useRef(onSelect)
   const hoverRef = useRef(onHover)
   selectRef.current = onSelect
@@ -54,6 +58,8 @@ export function FieldCanvas({
       {
         onSelect: (id) => selectRef.current(id),
         onHover: (id) => hoverRef.current(id),
+        onEdgeHover: (explanation) =>
+          setEdgeHint(explanation ? `${explanation.title}. ${explanation.detail}` : null),
       },
     )
     sceneRef.current = scene
@@ -81,8 +87,8 @@ export function FieldCanvas({
 
   useEffect(() => {
     if (!ready) return
-    sceneRef.current?.setHighlight(litIds, selectedId, hoveredId)
-  }, [ready, litIds, selectedId, hoveredId])
+    sceneRef.current?.setHighlight(litIds, selectedId, hoveredId, queryRegion)
+  }, [ready, litIds, selectedId, hoveredId, queryRegion])
 
   useEffect(() => {
     if (!ready) return
@@ -109,5 +115,12 @@ export function FieldCanvas({
     sceneRef.current?.fit(true)
   }, [ready, resetKey])
 
-  return <div ref={hostRef} className="fld-canvas-host" aria-hidden="true" />
+  return (
+    <>
+      <div ref={hostRef} className="fld-canvas-host" aria-hidden="true" />
+      <p className="fv-sr-only" role="status" aria-live="polite">
+        {edgeHint ?? ''}
+      </p>
+    </>
+  )
 }

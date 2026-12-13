@@ -20,7 +20,7 @@ committed corpus manifest. The eval harness is not.
 | `npm run build` | Pass (Vite chunk-size / ineffective-dynamic-import warnings only) |
 | `npm run lint` | Pass; warnings only (pre-existing, plus deliberate effect dependencies) |
 | `cargo check` (`app/src-tauri`) | Pass |
-| Playwright `field.spec.ts` + `viewports.spec.ts` | **57 of 57 pass** in 3.2 min |
+| Playwright `field.spec.ts` + `viewports.spec.ts` | **61 of 61 pass** in 3.1 min |
 | `graphify update . --no-cluster` | Pass; 2,871 nodes / 5,610 edges, AST-only |
 | `python -m compileall sidecar/fovica` | Pass |
 | Sidecar tests (`python -m pytest tests -q`) | **51 pass** (29 existing + 10 enrichment + 4 MCP/stdio + 8 review) |
@@ -149,7 +149,7 @@ replaces it when available.
 | **S2** Deterministic facts | **Done** | `fact` table (one row per measurement, multi-value ordinals); image LAB k-means palette (k=5), 64-bit dHash and dominant colour; fontTools family/weight/width/licence; per-page PDF facts; Playwright 1440×900 viewport + 3-screen capture with private-host blocking; facts returned by `/assets` and shown in AssetDetail; `python -m fovica.backfill --facts` fills seeded rows | Facts are local; the MCP enrichment loop does not read them yet (N5) |
 | **S3** MCP enrichment | **Done** | Stdio shim (`fovica_next_batch`, `fovica_submit_result`, `fovica_fail_job`), one job per asset with 15-minute leases, homogeneous six-asset batches, structural/vocabulary/fact gates, one repair round, hypothesis promotion inside cardinality, abstain and `failed_permanent`, Audit status; offline tests drive 20 assets and the failure paths | The live six-image OpenCode spike is still unrun; offline tests prove wire shape, not model ordering |
 | **S4** Cluster engine | **Partial** | Python engine + TS fallback; five grades; never-empty chain; evidence, runner-up, near-misses and facet chips; both engines take the live region list; `test_cluster.py` runs the 12 labelled queries and asserts count/member parity | No shared Python/TS parity fixture; the 12 queries are exercised in Python only |
-| **S5** Map surface | **Partial** | 3D layout, camera, depth sort, packing, edge cap, selected-only glow, click/hover, fit | No semantic-zoom tiers or per-tier edge budgets (120/24/6); no edge explain/tooltip; hit test is linear screen-space, not the planned world grid; exact home-restore and query-lens tween are not verified |
+| **S5** Map surface | **Done** | 3D layout, camera, depth sort, packing, selected-only glow, click/hover, fit; semantic tiers (dot < 0.4, 512px thumbnail 0.4–1.2, enlarged thumbnail > 1.2), 120/24/6 edge budgets, dashed trait/group edges, shared-facet tooltip + live region, 3% region wash, query-winner/selected hull, 85-tick lens with exact home restore, world-grid hit testing | Live 120-node tuning and original-resolution assets remain deliberately out of scope |
 | **S6** Cluster card + inspector | **Done** | Answer sheet with grade, labelled counts, confidence sentence, evidence rows, facet chips, source popover, near-miss disclosure and a pinned honest runner-up footer; `nothing` still names its nearest rows; asset inspector stays in the window | Clusters page is still group strips, not cluster cards |
 | **S7** Review | **Done** | Derived four-section queue (uncertain, fact conflict, not-merged, `failed_permanent`), per-claim accept/reject/edit/retry, batch actions by section, durable `correction` writes, facet removal and conflict override; survives restart and is not resurrected by a later run | Not-merged rows are informational only; retry resets the budget but does not change the agent prompt |
 | **S8** Eval harness | **Missing** | None | `evals/` does not exist; no 12-query proxy run or human pass |
@@ -377,14 +377,35 @@ Each slice ends in something visible or checkable.
 - **Accept line met:** rejecting a field changes the next query; restart
   preserves it; re-running the agent does not resurrect it.
 
-### N7 — Map acceptance pass
+### N7 — Map acceptance pass — **Done**
 
-- Semantic zoom tiers (dot < 0.4, thumbnail 0.4–1.2, asset > 1.2) and the
-  120/24/6 edge budgets.
-- Edge explain/tooltip with the traits behind a link; world-grid hit testing.
-- Query lens tween and exact home restore from `layout_rows`.
-- Region 3% tint and selected-only hull.
-- **Accept:** the S5 acceptance line, with a test for each budget and restore.
+- `FieldScene` now renders three semantic tiers from the same node: a dot below
+  `0.4`, the 512px preview at `0.4–1.2`, and the same preview enlarged above
+  `1.2`. Thumbnails load lazily into one texture cache; a failed or missing
+  preview stays a dot. `setData` refreshes labels, facets and thumbnails from the
+  asset list even when the layout key is unchanged, without resetting the camera
+  or home coordinates.
+- Edge budgets are wired to the tiers: `120` at the library, `24` from `1.2`,
+  and `6` from `2`. Detail keeps only edges incident to the selection. Likeness
+  edges are solid; shared-trait and group edges are dashed.
+- Hovering an edge draws one Pixi tooltip with the pair, likeness or shared-trait
+  reason, and the same sentence is mirrored into a hidden `aria-live` region.
+  Clicking pins the explanation; clicking the pinned edge or empty space
+  releases it. Explanations are computed client-side from shared facets, not the
+  stubbed sidecar route.
+- Every region gets a 3% radial wash. One 1px convex hull belongs to the query
+  winner while a query is active, otherwise to the selected asset's region.
+- The query lens runs `85` fixed ticks off the paint path and produces one target
+  array; the renderer tweens to it. Clearing the query returns to the stored home
+  coordinates exactly. The camera only re-centres when the winner is mostly
+  off-screen, after a 300 ms delay.
+- Hit testing uses a screen-space world grid (`128` px cells), edge samples every
+  `24` steps, and an `8` px edge tolerance. No node or edge is a DOM element.
+- **Verified:** four new Playwright tests cover tiers, all three budgets plus
+  incidence, tooltip/live region/pin, and lens movement + hull priority + exact
+  restore (max drift `1.8e-15`). `npm run build` passes, lint is warnings only,
+  and Playwright is **61/61**.
+- **Accept met:** the S5 line, with a test for each budget and the restore.
 
 ### N8 — Eval harness
 
@@ -422,7 +443,7 @@ N1  desktop runtime
  │       └─ N5  enrichment
  │           └─ N6  review
  ├─ N4  answer card          (can start now on the fixture)
- └─ N7  map acceptance       (can start now on the fixture)
+ └─ N7  map acceptance       (done on the fixture)
         N8  eval             (after N4 + N5)
         N9  first run        (after N1 + N2)
         N10 cleanup          (last, or alongside)
@@ -439,6 +460,10 @@ nothing after it should be treated as done before it passes.
 - N1–N6 are committed: `38c8ea9` (N1–N3), `7510f33` (N4), `30f9093` (N5) and
   `90e1c7b` (N6). The follow-up review/map fix makes user-accepted claims
   terminal and wires the S5 120/24/6 edge budgets to the zoom tiers.
+- N7 (the full map acceptance pass) is implemented and green in the working
+  tree but **not committed**: `app/src/field/scene.ts`,
+  `app/src/field/explain.ts`, `app/src/field/lens.ts`,
+  `app/src/field/FieldCanvas.tsx`, `app/src/App.tsx` and `app/e2e/field.spec.ts`.
 - The research and design files under `.claude/`, `DESIGN.md`, `PRODUCT.md`,
   `docs/field-*.md`, `docs/redesign-proposal.md`, `docs/slice-3-plan.md`,
   `docs/ui-audit/`, `reports/`, `research_notes/` and `skills-lock.json` are
