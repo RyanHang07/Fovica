@@ -30,6 +30,28 @@ python -m fovica --port 8765 --token dev `
 supposed to spawn it that way, but Tauri does not do so yet. See
 [`../docs/current-state.md`](../docs/current-state.md) (N1).
 
+## Audit
+
+The performance and clarity audit runs against a production build and the real
+library, not the fixture. From the repo root, start the sidecar on a copy of the
+real DB:
+
+```powershell
+python audit/runtime.py
+```
+
+In a second terminal:
+
+```powershell
+cd app
+npm run audit
+```
+
+`npm run audit` builds the app, serves it on `:4173`, and writes JSON plus
+screenshots to `audit/artifacts/<run>/`. Set `FOVICA_AUDIT_HEADED=1` to watch the
+run. The plan, metric definitions and findings are in
+[`../docs/audit/`](../docs/audit/).
+
 ## Structure
 
 One screen: a full-bleed PixiJS field with one library window on the right. Search keeps the window beside the map. Every other page (Library, Clusters, Upload, Approve, Audit, Settings) takes over the screen; the map shrinks to a live corner preview that returns home on click. The takeover runs inside a View Transition (`document.startViewTransition`), so the browser morphs the window and the map and nothing reflows per frame.

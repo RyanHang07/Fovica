@@ -36,5 +36,16 @@ Thumbs.db
 # Local planning exports (session dumps, not source)
 docs/planning-visual-design-knowledge-graph.json
 
+# Audit run data (DB copies, traces, screenshots)
+audit/.work/
+audit/artifacts/
+
 # Graphify's local knowledge-graph output (regenerate with `graphify extract`)
 graphify-out/
+
+# Secrets and local environment files
+.env*
+
+# Playwright output
+test-results/
+playwright-report/

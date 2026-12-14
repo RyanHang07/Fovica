@@ -3,6 +3,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from ..config import default_cors_origins
 from .health import router as health_router
 from .ingest import router as ingest_router
 from .assets import router as assets_router
@@ -15,10 +16,13 @@ def create_app(cfg):
     app = FastAPI(title="Fovica sidecar", version="0.1.0")
     app.state.cfg = cfg
 
+    # The token travels in an Authorization header, not a cookie, so credentialed
+    # CORS is unnecessary. Echoing a fixed origin list also avoids the browser
+    # rule that rejects a wildcard origin on a credentialed request.
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
+        allow_origins=getattr(cfg, "cors_origins", None) or default_cors_origins(),
+        allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],
     )

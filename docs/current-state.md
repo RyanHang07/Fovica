@@ -1,6 +1,6 @@
 # Fovica — current state and next slices
 
-Updated 2026-12-11. This file records what the working tree actually does, then
+Updated 2026-12-13. This file records what the working tree actually does, then
 breaks the remaining work into slices. It supersedes older status claims where
 they disagree.
 
@@ -25,6 +25,7 @@ committed corpus manifest. The eval harness is not.
 | `graphify update . --no-cluster` | Pass; 2,871 nodes / 5,610 edges, AST-only |
 | `python -m compileall sidecar/fovica` | Pass |
 | Sidecar tests (`python -m pytest tests -q`) | **52 pass** (29 existing + 10 enrichment + 4 MCP/stdio + 8 review + 1 conjunction/origin regression) |
+| Audit P0 baseline (real DB, production build) | **Pass** in 5 runs: 120 nodes, no fixture rows, 0 console/page/network errors; startup and frame artifacts under `audit/artifacts/` |
 | `fovica.backfill --facts` on the real DB | 120 assets / 4,082 facts; 40/40 font families, weights and widths match the manifest; palette + dHash on 80 rasters |
 
 The suite passes against the synthetic fixture: it runs at `localhost:5173`
@@ -470,6 +471,181 @@ Each slice ends in something visible or checkable.
   `52/52`, eval gate passes.
 - **Accept met:** one clean test run; docs match the tree.
 
+### Audit P0 — Runtime and baseline — **Done**
+
+- **Runtime:** `audit/runtime.py` copies the real DB to `audit/.work/` and starts
+  the real sidecar on `127.0.0.1:8765` with token `dev`; the dev library is only
+  read for thumbnails. The app runs as a production build on `:4173`, not the
+  Vite dev server.
+- **CORS prep:** `create_app` now uses `cfg.cors_origins` (including `:4173`) and
+  no longer sends credentials. The token is an `Authorization` header, and a
+  credentialed wildcard origin is rejected by browsers. Tests 52/52.
+- **Instrumentation:** `?audit=1` exposes the read-only scene handle from a
+  production build. Without the flag a package has no global.
+- **Harness:** `audit/runtime.py`, `app/playwright.audit.config.ts`,
+  `app/audit/support.ts`, `app/audit/baseline.spec.ts`, and `npm run audit`.
+  It records paints, the assets response, long tasks, rAF deltas, input latency,
+  scene snapshots, console/network failures and screenshots.
+- **Verified:** 5 runs at 1440×900 rendered exactly 120 nodes / 120 edges with no
+  fixture banner and no errors. Startup: assets 368–446 ms, canvas 307–638 ms,
+  FCP 884–936 ms, 120th node 601–1040 ms. Idle/orbit/zoom/query p95 4.3–8.4 ms.
+  The renderer was an NVIDIA RTX 2060 SUPER via ANGLE D3D11, not SwiftShader.
+- **Provisional signals:** one 104–229 ms hover frame per sweep in 5/5 runs with
+  no long-task entry; selection paint 18–167 ms; the home field reads near-black
+  at 1440×900. P2/P3 must confirm each before a fix.
+- **Docs:** `docs/audit/plan.md`, `metrics.md`, `report.md`, `issues.md`.
+
+### Audit P1 — Startup and load — **Done (one P1 issue: A-004)**
+
+- **Harness:** added `app/audit/startup.spec.ts` (cold load, warm reload, CPU
+  profile, bundle inventory) and a `--once` startup timer in `audit/runtime.py`.
+- **App load:** cold FCP 848 ms, canvas 305 ms, assets 353 ms, 120th node 954 ms;
+  warm reload FCP 328 ms, nodes 564 ms; first query 856 ms. All inside the
+  proposed budgets.
+- **Long tasks:** four cold-load tasks totalling 428 ms, attributed to app
+  bootstrap (74 ms), Pixi module init (120 ms), scene packing (129 ms) and first
+  Pixi render (105 ms). No application function exceeds 23 ms.
+- **Bundle:** JS 1,157,928 B raw / 332,006 B gzip; CSS 109,497 B / 16,062 B;
+  Pixi is 600 kB raw. 38 font faces load on the first screen. No bundle issue
+  raised.
+- **Sidecar:** cold start is 11.5–14.5 s because `fovica/ingest/__init__.py`
+  eagerly imports the image pipeline and therefore `torch`/`transformers`.
+  Recorded as **A-004 (P1)**; the fix slice is deferred until the report is
+  approved.
+- **Budget decision:** keep FCP ≤ 1.0 s, canvas ≤ 0.8 s, assets ≤ 1.0 s, 120
+  nodes ≤ 2.5 s. Sidecar readiness is tracked separately.
+- **Verified:** the production build reports no console, page or network errors;
+  the renderer stays hardware ANGLE D3D11 on the RTX 2060 SUPER.
+
+### Audit P2 — Map interaction — **Done (A-001/A-002/A-005: panel blur)**
+
+- **Harness:** `app/audit/interaction.spec.ts` covers idle, orbit, zoom, hover,
+  map-only select, full select, double-click focus, Fit, edge hover, edge pin,
+  query and clear. It records frame stats, Event Timing, Long Animation Frames,
+  worst-frame attribution and a CPU profile of hover and selection.
+- **Map budget:** p95 4.3 ms in every map state (idle, orbit, zoom, hover,
+  select, focus, Fit, edge hover, pin). Map-only selection paints in 5.0 ms.
+- **Hover:** one to three 96–217 ms frames per sweep, with zero JS and no style
+  or layout in the Long Animation Frame. Two-round diagnosis: baseline 204.1 ms;
+  React hover callback stubbed 8.4 ms; panel `backdrop-filter: none` 8.4 ms;
+  panel hidden 4.3 ms. The panel blur repaint is the cause (**A-001**).
+- **Selection:** pointerup to next frame 18.6 ms, detail visible 34.1 ms, worst
+  frame 45.9 ms; map half is 5 ms. The tail is the same blur repaint plus about
+  16 ms of React commit (**A-002**).
+- **Query:** first paint 117–133 ms; removing the blur leaves 62 ms once and
+  38 ms warm. The rest is first-mount cost for the answer card (**A-005**).
+- **Cleared:** orbit, zoom, Fit, focus, edge hover, edge pin and pointer latency
+  are inside budget; no long task over 50 ms was recorded.
+- **Evidence:** `audit/artifacts/2026-12-14_04-51-57/interaction-p2.json`, plus
+  `2026-12-14_04-53-57/hover-diagnosis.json` and
+  `2026-12-14_04-54-46/panel-diagnosis.json`.
+
+### Audit P3 — Map clarity — **Done (A-003 P1: blank field)**
+
+- **Harness:** `app/audit/clarity.spec.ts` captures the library (0.25), fitted
+  region (1.03), region (0.9) and asset (2.2) tiers in dark, plus selection,
+  query, base-edge 3×, a forced dot-fallback control and light mode. It writes
+  `clarity-p3.json` and runs `audit/luminance.py` over the exposed map area
+  (x 0.02–0.55, y 0.12–0.90).
+- **Result:** the default field is blank at every thumbnail tier. Dark p99 is
+  20.9/255, no pixel exceeds 63, and 59% of the map is under 8. Forcing
+  `thumbReady` false (dot fallback) makes the same frame legible (p99 126.5).
+  The 0.25 dot tier and the query web are legible.
+- **Cause:** thumbnails resolve to Pixi's 1×1 `EMPTY` texture while
+  `thumbReady` is true. The sidecar route has no file extension and returns
+  `application/octet-stream`; Windows `mimetypes` has no `.webp` mapping and the
+  previews are WebP. The panel's `<img>` sniffs the bytes and renders, so the
+  mosaic hides it; the scene hides the dot fallback, so the node draws nothing.
+- **Other verified:** light mode is the same blank field on near-white; base
+  edge 3× raises dark p99 to 43.0 without touching the signal; query lights 19
+  references and the answer card agrees; glow discipline holds at rest.
+- **Shell:** choosing a theme leaves the menu open and its scrim swallows the
+  next Menu click (**A-006**).
+- **Deferred:** label and close-zoom thumbnail legibility cannot be judged until
+  A-003 is fixed.
+- **Evidence:** `audit/artifacts/2026-12-14_05-08-58/clarity-p3.json` and the
+  tier screenshots.
+
+### Audit P4 — Read surfaces — **Done (A-007 P1: fixture leak; A-008 P2: contrast)**
+
+- **Harness:** `app/audit/read-surfaces.spec.ts` records a screenshot, frame
+  trace, scroll reach, horizontal overflow, WCAG contrast and clipping for
+  Search, the answer sheet (strong, nothing, two-anchor near-miss), detail from
+  answer and Library, Library in both themes, Clusters, Upload, Approve, Audit
+  and Settings. It also traces Tab order and closes detail with Escape.
+- **Contrast method:** a run is graded only when it is on screen and on top; a
+  five-point `elementFromPoint` test drops text under loaded thumbnails, the
+  answer sheet or the viewport edge. This cut home from 137 measured runs to 17,
+  removing all 122 false failures from clipped tile initials.
+- **Real failures:** `--ink-3` at 10–12 px is 3.57–3.91:1 dark and 3.67–3.69:1
+  light, so counts, evidence reasons, fact keys, helper text, audit keys, filter
+  labels and thumb-less tile initials miss AA 4.5:1 (**A-008**). The 1.61 bar
+  slash is decorative and `aria-hidden`.
+- **Honesty:** evidence and tile labels match the sidecar exactly, but a real
+  asset claims `Synthetic fixture`, `vision-agent (fixture)`,
+  `assoc-prompt v0.4` and “Values are invented for the fixture” (**A-007**, P1).
+- **Near misses:** `font sans` yields 12 references and three real near misses,
+  but the reasons leak raw slugs (`serif_didone`, `sans_humanist`, `display`)
+  and `actual` is always `"no value"`. The sidecar calls the module-level
+  `make_near_misses`, not the class method that resolves labels (**A-009**).
+- **Focus:** detail opens on `.asset-close`; Escape leaves focus on `BODY` from
+  both entry points (**A-010**).
+- **Modes:** Settings has eight sections and zero contrast controls although
+  `highContrast` and its tokens exist (**A-011**); theme remains Menu-only
+  (**A-006**).
+- **Structure:** Library scrolls 0 → 7688 px (its maximum); no body scroll or
+  panel horizontal overflow; tile ellipsis is the only intentional clipping and
+  the full name is in `title`/`aria-label`; zoom controls clip 7 px.
+- **Frames:** steady surfaces hold p95 4.3 ms; transitions repeat the P2 tails
+  (answer 133 ms, detail 104 ms, Library 121 ms), already owned by
+  A-001/A-002/A-005.
+- **Evidence:** `audit/artifacts/2026-12-14_05-25-00/read-surfaces-p4.json`,
+  `surfaces.json` and `screenshots/read-surfaces/`.
+
+### Audit P5 — Viewport and mode matrix — **Done (A-012/A-013/A-016 P2; A-014/A-015 P3)**
+
+- **Harness:** `app/audit/matrix.spec.ts` runs nine window shapes × dark, light
+  and high contrast, captures 99 screenshots and records theme, clipping,
+  document overflow, panel bounds, answer overflow, corner-preview reach, input
+  gating and reduced-motion behaviour. `FOVICA_AUDIT_MATRIX_VIEWPORTS` and
+  `FOVICA_AUDIT_MATRIX_MODES` subset it while iterating.
+- **Answer overflow:** the card is content-sized at 517 px, so the dock hides
+  the runner-up receipt at 1024×768 (24 px), 1280×720 (46 px) and 900×700
+  (59 px), and at 1366×600 also hides one evidence row and all three refine
+  chips (127 px). Five larger shapes pass (**A-012**).
+- **Input gate:** while `startViewTransition` is pending or playing, Chromium
+  retargets clicks to `<html>`. On a visible Library page the first landed click
+  arrives 653–898 ms after the page appears, with 2–3 clicks lost, at all nine
+  shapes; transitions run 523–592 ms (**A-013**).
+- **Reduced motion:** honoured on a fresh install (`data-reduced-motion`,
+  scene flag, 0 animations over 50 ms), then ignored once settings are saved,
+  because the derived default is persisted as a choice (**A-014**).
+- **First run:** at 1440×900 the empty corner preview covers step 03 and its
+  “Go to search” button; the page scrolls 638 px to clear it (**A-015**).
+- **Held:** theme and contrast applied in 27/27 combinations, panel inside the
+  viewport, no document scroll or horizontal overflow, no clipped text or
+  control outside the answer sheet, Library reaches its end with 0 controls
+  under the preview, and all 120 marks stay distinct at every shape (nearest
+  pair 15.0–32.9 px; field covers 7.3–24.4% of the map box).
+- **Evidence:** `audit/artifacts/2026-12-14_06-12-07/matrix-p5.json`,
+  `console.json` and `screenshots/matrix/` (99 images).
+
+### Audit P6 — Memory and long session — **Done (no leak)**
+
+- **Harness:** `app/audit/memory.spec.ts` runs ten laps (query → evidence detail
+  → orbit and zoom → Library swap → tile detail → back), then a 45 s idle
+  window. Heap is read after a forced GC via CDP; DOM nodes, Pixi managed
+  textures and scene nodes are recorded with each reading.
+- **Result:** heap 10.8 MB baseline → 13.3 MB at lap 5 → 13.6 MB at lap 10 →
+  13.6 MB after idle. The 2.9 MB is first-use allocation for the answer, detail
+  and Library surfaces; from the warmed session growth is 2.6% and the idle
+  window adds 3 KB.
+- **Stable:** DOM 553, managed textures 13, 120 scene nodes, 120 edges, 120
+  thumbnails ready and p95/p99 4.3 ms at every checkpoint; 10/10 laps opened both
+  details; 0 console, page or HTTP errors.
+- **Evidence:** `audit/artifacts/2026-12-14_06-22-07/memory-p6.json`,
+  `console.json` and `screenshots/memory/`.
+
 ---
 
 ## 6. Recommended order
@@ -485,6 +661,14 @@ N1  desktop runtime
         N8  eval             (proxy gate done; human pass pending)
         N9  first run        (done)
         N10 cleanup          (done)
+        audit P0             (done)
+         └─ audit P1         (done; A-004 deferred)
+             └─ audit P2     (done; A-001/A-002/A-005 defer fixes)
+                 └─ audit P3 (done; A-003 P1, A-006)
+                     └─ audit P4 (done; A-007 P1, A-008 P2)
+                         └─ audit P5 (done; A-012/A-013 P2, A-014/A-015)
+                             └─ audit P6 (done; no leak)
+                                 └─ F1…F4 fix slices (awaiting approval)
 ```
 
 N4 is the highest visible value and does not depend on the sidecar work, so run
@@ -505,10 +689,11 @@ nothing after it should be treated as done before it passes.
   `sidecar/fovica/cluster/engine.py` and `app/src/lib/query.ts`, the regression
   test in `sidecar/tests/test_cluster.py`, and `tsx` as an `app` devDependency.
 - N9 (first run and honesty), N10 (cleanup) and the Settings edge-brightness
-  slider are implemented and green in the working tree but **not committed**:
-  `app/src/firstrun/`, the fixture/loading gates in `MapState`, the empty states
-  in `Pages`, the dev fixture banner, the new Playwright tests, and the cleaned
-  `vite.config.ts`.
+  slider are committed as `c62b5ec` (“Complete first run and cleanup, add edge
+  brightness setting”).
+- The audit P0 work is in the working tree and not committed: `audit/runtime.py`,
+  the audit Playwright config and harness under `app/audit/`, the CORS origin
+  fix, the `?audit=1` scene handle, and `docs/audit/`.
 - The research and design files under `.claude/`, `DESIGN.md`, `PRODUCT.md`,
   `docs/field-*.md`, `docs/redesign-proposal.md`, `docs/slice-3-plan.md`,
   `docs/ui-audit/`, `reports/`, `research_notes/` and `skills-lock.json` are

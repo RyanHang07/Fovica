@@ -15,16 +15,23 @@ class Config:
     cors_origins: list[str]
 
 
+def default_cors_origins() -> list[str]:
+    """Origins allowed to call the loopback API from a browser/dev preview."""
+    return [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:4173",
+        "http://127.0.0.1:4173",
+        "tauri://localhost",
+        "https://tauri.localhost",
+    ]
+
+
 def load_config(args) -> Config:
     db_path = os.environ.get("FOVICA_DB", args.db)
     library_path = os.environ.get("FOVICA_LIBRARY", args.library)
     corpus_path = os.environ.get("FOVICA_CORPUS", args.corpus)
-    cors = os.environ.get("FOVICA_CORS_ORIGINS", "").split(",") if os.environ.get("FOVICA_CORS_ORIGINS") else [
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "tauri://localhost",
-        "https://tauri.localhost",
-    ]
+    cors = os.environ.get("FOVICA_CORS_ORIGINS", "").split(",") if os.environ.get("FOVICA_CORS_ORIGINS") else default_cors_origins()
     return Config(
         host=args.host,
         port=args.port,

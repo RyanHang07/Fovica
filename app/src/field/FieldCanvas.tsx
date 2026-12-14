@@ -2,6 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import type { Asset, Edge, LayoutRow } from '../types'
 import { FieldScene } from './scene'
 
+/** `?audit=1` exposes the scene in a production build for the audit harness. */
+function hasAuditFlag(): boolean {
+  return typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('audit')
+}
+
 export interface FieldCanvasProps {
   assets: Asset[]
   layout: LayoutRow[]
@@ -65,7 +70,10 @@ export function FieldCanvas({
       },
     )
     sceneRef.current = scene
-    if (import.meta.env.DEV) {
+    // Dev uses the handle for debugging. The audit harness also needs it from a
+    // production build, so `?audit=1` opts in explicitly; a normal package has
+    // neither the flag nor the global.
+    if (import.meta.env.DEV || hasAuditFlag()) {
       ;(window as unknown as { __fieldScene?: FieldScene }).__fieldScene = scene
     }
     void scene.init().then(() => {
@@ -75,7 +83,7 @@ export function FieldCanvas({
     return () => {
       cancelled = true
       sceneRef.current = null
-      if (import.meta.env.DEV) {
+      if (import.meta.env.DEV || hasAuditFlag()) {
         delete (window as unknown as { __fieldScene?: FieldScene }).__fieldScene
       }
       scene.destroy()
