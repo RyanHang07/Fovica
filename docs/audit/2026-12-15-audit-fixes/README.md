@@ -412,3 +412,24 @@ closes it on any outside click, so nothing else was wrong.
 Menu opens it again`. It fails before the fix (the menu is still there) and
 passes after, along with the existing Settings menu test. The full suite
 runs with A-011.
+
+## A-011 High contrast has no control
+
+**Symptom.** The app ships high contrast tokens (`data-contrast="high"`, wired
+to `settings.highContrast`), but nothing in the app turns them on.
+
+**Root cause probed.** Settings had no control bound to `highContrast`. The
+tokens and the dataset wiring already work.
+
+**Spec.** Settings, Map appearance, gets a High contrast switch in the same
+style as the Local-only switch, above Motion. The section intro mentions
+contrast and motion. Default stays off.
+
+**Test.** New browser test `settings: high contrast switches the tokens and
+persists`: the switch flips `data-contrast` to `high`, `--ink-3` changes, and
+it survives a reload. The A-008 contrast sweep with high contrast on, both
+themes: 0 faint labels under 4.5:1 (the same dev-only banner artifact as
+A-008; it reads back as white at 92% opacity, about 5.7:1 in fact).
+Screenshot at 1440×900 matches the existing switch.
+
+Browser suite: 74 passed (with the A-006 and A-011 tests).

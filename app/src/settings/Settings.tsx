@@ -66,7 +66,7 @@ const SECTION_COPY: Record<SectionId, { kicker: string; title: string; lede: str
   appearance: {
     kicker: 'Settings / 04',
     title: 'Map appearance',
-    lede: 'Keep the base lines readable behind thumbnails, and choose how much the field moves.',
+    lede: 'Keep the base lines readable behind thumbnails, and set contrast and motion.',
   },
   depth: {
     kicker: 'Settings / 05',
@@ -529,6 +529,33 @@ export function Settings({ settings, facets, onChange, onExport }: SettingsProps
                 }}
               />
             ))}
+          </div>
+
+          <div className="settings-switch-row">
+            <div className="settings-switch-copy">
+              <h3 id="settings-contrast-label">High contrast</h3>
+              <p id="settings-contrast-description">
+                Stronger secondary text and dividers across the app, in both themes.
+              </p>
+            </div>
+            <div className="settings-switch-control">
+              <button
+                type="button"
+                className="settings-switch"
+                role="switch"
+                aria-checked={settings.highContrast}
+                aria-labelledby="settings-contrast-label"
+                aria-describedby="settings-contrast-description"
+                onClick={() => onChange({ highContrast: !settings.highContrast })}
+              >
+                <span className="settings-switch-track" aria-hidden="true">
+                  <span className="settings-switch-thumb" />
+                </span>
+              </button>
+              <span className="settings-switch-state" aria-hidden="true">
+                {settings.highContrast ? 'On' : 'Off'}
+              </span>
+            </div>
           </div>
 
           <fieldset className="settings-fieldset">

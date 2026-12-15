@@ -292,6 +292,32 @@ test('menu: Settings opens as a takeover page', async ({ page }) => {
   await expect(page.locator('.fld-page-title', { hasText: 'Settings' })).toBeVisible()
 })
 
+test('settings: high contrast switches the tokens and persists', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+  const state = () =>
+    page.evaluate(() => ({
+      contrast: document.documentElement.dataset.contrast,
+      ink3: getComputedStyle(document.documentElement).getPropertyValue('--ink-3').trim(),
+    }))
+  const normal = await state()
+  expect(normal.contrast).toBe('normal')
+
+  await page.getByRole('button', { name: 'Menu' }).click()
+  await page.getByRole('menuitem', { name: 'Settings' }).click()
+  await page.getByRole('button', { name: 'Map appearance' }).click()
+  const toggle = page.getByRole('switch', { name: 'High contrast' })
+  await expect(toggle).toHaveAttribute('aria-checked', 'false')
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-checked', 'true')
+  await expect.poll(async () => (await state()).contrast).toBe('high')
+  expect((await state()).ink3).not.toBe(normal.ink3)
+
+  await page.reload()
+  await waitForMap(page)
+  await expect.poll(async () => (await state()).contrast).toBe('high')
+})
+
 test('settings: motion follows the system until a choice is made, then keeps it', async ({ page }) => {
   const reduced = () =>
     page.evaluate(() => ({
