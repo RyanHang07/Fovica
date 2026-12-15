@@ -213,3 +213,29 @@ without torch, `import fovica.api.app` now takes about 0.33 s. The real
 cold-start number needs a run on your PC: the rest of the 39.5 s is likely
 the first-run seed and layout, which this does not change.
 Sidecar suite 58 passed, 2 skipped.
+
+## A-001, A-002, A-005 (P2): backdrop blur over the map
+
+**Symptom.** Hover and pan on the map hitch while the window is open.
+
+**Root cause (probed).** The window (`.fld-panel`, `blur(18px)
+saturate(1.15)`), the Fit/HUD buttons and the fixture banner (`blur(12px)`)
+use `backdrop-filter` over the WebGL canvas, so the browser re-samples and
+blurs the map under them on every map frame. The window is already 93%
+opaque, so the blur is barely visible.
+
+**Spec (design default).** Remove all three blurs. The window becomes
+fully opaque `--surface-2`; the HUD buttons and banner go from 68 to 74%
+opacity up to 92% so text stays as readable without the blur. Nothing else
+changes.
+
+**Result.** Hover sweep over 30 nodes, dev fixture, three runs each
+(software renderer, so direction only; real GPUs differ):
+
+| | p95 frame | Frames over 50 ms | Frames drawn |
+| --- | --- | --- | --- |
+| Before | 167 to 183 ms | 72 to 75 | 101 to 105 |
+| After | 117 to 150 ms | 53 to 69 | 111 to 124 |
+
+A screenshot at 1440×900 looks the same as before.
+Browser suite: 70 passed.

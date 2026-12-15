@@ -351,9 +351,11 @@
   overflow: hidden;
   border: 1px solid var(--line-strong);
   border-radius: 13px;
-  background: color-mix(in srgb, var(--surface-2) 93%, transparent);
+  /* Opaque, no backdrop blur: a blur over the WebGL map re-samples it on
+     every map frame, which showed up as hover and pan hitches. At 93% the
+     blur was barely visible anyway. */
+  background: var(--surface-2);
   box-shadow: var(--field-shadow);
-  backdrop-filter: blur(18px) saturate(1.15);
 }
 
 .fld-panel-head {
@@ -1457,11 +1459,11 @@
   padding: 0 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--surface) 68%, transparent);
+  /* No backdrop blur over the map (see .fld-panel); more opaque instead. */
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
   color: var(--ink-2);
   font-family: var(--font-ui);
   font-size: var(--text-11);
-  backdrop-filter: blur(12px);
   transition:
     color var(--dur-micro) var(--ease-out),
     border-color var(--dur-micro) var(--ease-out);
@@ -1496,12 +1498,11 @@
   padding: 5px 10px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--surface) 74%, transparent);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
   color: var(--ink-3);
   font-family: var(--font-mono);
   font-size: var(--text-11);
   letter-spacing: 0.02em;
-  backdrop-filter: blur(12px);
   pointer-events: none;
 }
 
