@@ -50,3 +50,51 @@ was re-run against the patched sidecar with old Starlette behaviour.
 
 The new test fails on Starlette 1.6.0 without the change and passes with it.
 Sidecar suite: 54 passed, 2 skipped (corpus-only tests).
+
+## A-007 (P1): fixture copy and invented values on real records
+
+**Symptom.** Opening a real reference shows "Synthetic fixture", provider
+"Local fixture", model "vision-agent (fixture)", "Values are invented for the
+fixture", an invented latency, and a percent confidence on every concept.
+
+**Root cause (probed).** `AssetDetail` has no idea whether it is showing
+fixture data. The fixture only loads in a dev build with no sidecar
+(`MapState`), so in the desktop app every record is real, yet the panel
+always prints fixture copy. The concept confidences come from the asset's
+seed, the evidence lines from a template, the latency from the seed, and the
+web address is built from the source name when the record has none.
+
+The sidecar does keep the real values: the `run` table records analyzer,
+prompt version, model, agent, latency and time per analysis, and the
+`hypothesis` table keeps each proposed tag with its confidence and evidence.
+None of it reached the app.
+
+**Spec.**
+- New sidecar route `GET /api/v1/assets/{id}/analysis` returns the latest
+  run and its hypotheses, or `run: null` when the record was never analyzed.
+- The app fetches it when a reference opens, only when the sidecar is live.
+- `AssetDetail` takes `isFixture`. With fixture data nothing changes.
+- With real data:
+  - no "Synthetic fixture" chips or fixture hints;
+  - Provenance shows the recorded agent, model, prompt version, latency and
+    date, or "Not analyzed yet";
+  - a concept shows the agent's confidence and evidence when a hypothesis
+    backs it, and otherwise says it came from the record's tags, with no
+    percentage;
+  - the web address shows only a recorded URL.
+- Out of scope: what "Re-analyze" does, and seeding accept/reject state from
+  hypothesis status.
+
+**Test.** Sidecar test for the new route with and without a run. Browser
+check against a scratch sidecar: no fixture text on a real record, and real
+run values shown after a scratch enrichment.
+
+**Result.** Scratch sidecar with one scratch agent run:
+- Analyzed record: no fixture text; Provenance shows the recorded agent,
+  model, prompt version, latency (1 ms) and date; each concept shows the
+  agent's own confidence and evidence.
+- Unanalyzed record: "Not analyzed yet"; concepts show without a
+  percentage and say they came from the record's tags.
+- Dev fixture: unchanged, still labelled as fixture.
+
+Sidecar suite 57 passed, 2 skipped. Browser suite 70 passed.

@@ -2,6 +2,7 @@ import { apiFetch } from '../lib/api'
 import { sidecarBase } from '../lib/platform'
 import type {
   Asset,
+  AssetAnalysis,
   Edge,
   EnrichmentStatus,
   FacetName,
@@ -133,6 +134,10 @@ export async function ingestUrls(urls: string[]): Promise<IngestResponse> {
 export async function fetchAssets(): Promise<{ items: Asset[]; total: number }> {
   const payload = await apiFetch<{ items: ApiAsset[]; total: number }>('/api/v1/assets')
   return { items: payload.items.map(normaliseAsset), total: payload.total }
+}
+
+export async function fetchAnalysis(assetId: string): Promise<AssetAnalysis> {
+  return apiFetch<AssetAnalysis>(`/api/v1/assets/${encodeURIComponent(assetId)}/analysis`)
 }
 
 export async function fetchLayout(): Promise<{ rows: LayoutRow[]; layoutVersion: number }> {

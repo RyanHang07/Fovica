@@ -25,6 +25,7 @@ import {
 import { assetKind, countKinds, shuffleRank, type KindFilter } from './field/kind'
 import { buildSearchIndex, searchAssets } from './field/search'
 import { fetchSimilar, type IngestResponse } from './data/client'
+import { useAssetAnalysis } from './data/hooks'
 import { isTauri } from './lib/platform'
 import { useSidecarInfo } from './lib/sidecar'
 import type { FacetName } from './types'
@@ -248,6 +249,13 @@ function Shell() {
   ).length
   const foundDetail = allAssets.find((asset) => asset.id === detailAssetId) ?? null
   const detailAsset = foundDetail ? withTagEdits(foundDetail, tagEdits[foundDetail.id]) : null
+  // Real records show the recorded agent run; the fixture keeps its own copy.
+  const analysisQuery = useAssetAnalysis(detailAsset?.id ?? null, !isFixture)
+  const detailAnalysis = isFixture
+    ? undefined
+    : analysisQuery.isError
+      ? null
+      : analysisQuery.data
   const [focusTagsKey, setFocusTagsKey] = useState(0)
 
   const kindCounts = useMemo(() => countKinds(allAssets), [allAssets])
@@ -788,6 +796,8 @@ function Shell() {
                 position={stepIndex >= 0 ? `${stepIndex + 1} of ${stepIds.length}` : undefined}
                 focusTagsKey={focusTagsKey}
                 onUndoTags={() => undoTagChange().then(({ problem }) => problem)}
+                isFixture={isFixture}
+                analysis={detailAnalysis}
               />
             ) : null
           }

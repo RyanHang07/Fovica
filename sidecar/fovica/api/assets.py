@@ -89,6 +89,45 @@ def get_asset(asset_id: str, request: Request):
     return d
 
 
+@router.get("/assets/{asset_id}/analysis")
+def asset_analysis(asset_id: str, request: Request):
+    """The latest agent run for one asset and the tags it proposed.
+
+    The detail panel shows these instead of invented values. `run` is null
+    when the asset has never been analyzed.
+    """
+    conn = request.app.state.db
+    if not conn.execute("SELECT 1 FROM assets WHERE id=?", (asset_id,)).fetchone():
+        raise HTTPException(status_code=404, detail="not found")
+    run = conn.execute(
+        "SELECT id, analyzer, prompt_version, model, agent, latency_ms, abstained, created_at "
+        "FROM run WHERE asset_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1",
+        (asset_id,),
+    ).fetchone()
+    if not run:
+        return {"run": None, "hypotheses": []}
+    hypotheses = conn.execute(
+        "SELECT facet, value, confidence, evidence, status FROM hypothesis "
+        "WHERE run_id=? ORDER BY confidence DESC",
+        (run[0],),
+    ).fetchall()
+    return {
+        "run": {
+            "analyzer": run[1],
+            "promptVersion": run[2],
+            "model": run[3],
+            "agent": run[4],
+            "latencyMs": run[5],
+            "abstained": bool(run[6]),
+            "createdAt": run[7],
+        },
+        "hypotheses": [
+            {"facet": h[0], "value": h[1], "confidence": h[2], "evidence": h[3], "status": h[4]}
+            for h in hypotheses
+        ],
+    }
+
+
 @router.get("/layout")
 def layout(request: Request):
     """Persisted positions. Computed once per library change, never per request."""

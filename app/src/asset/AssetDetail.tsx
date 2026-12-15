@@ -24,7 +24,7 @@ import {
   X,
 } from '@phosphor-icons/react'
 import { FACET_DEFS, valueLabel } from '../data/mock'
-import type { Asset, AssetFact, FacetName } from '../types'
+import type { Asset, AssetAnalysis, AssetFact, FacetName } from '../types'
 import { TagEditor, type TagChange } from './TagEditor'
 import './AssetDetail.css'
 
@@ -52,6 +52,10 @@ export interface AssetDetailProps {
   focusTagsKey?: number
   /** Reverse the last tag change; resolves with the reason it couldn't. */
   onUndoTags?: () => Promise<string | null>
+  /** True only for the dev fixture. Real records never show fixture copy. */
+  isFixture?: boolean
+  /** The recorded agent run. Undefined while loading, null if it could not load. */
+  analysis?: AssetAnalysis | null
 }
 
 const KIND_LABEL: Record<Asset['kind'], string> = {
@@ -105,13 +109,20 @@ type Association = {
   facetLabel: string
   value: string
   concept: string
-  confidence: number
+  /** Null when no agent proposal backs the tag. */
+  confidence: number | null
   evidence: string
 }
 
 type AssocState = 'accepted' | 'rejected'
 
-function buildAssociations(asset: Asset): Association[] {
+const FROM_RECORD = 'Set on the record, not proposed by the agent.'
+
+function buildAssociations(
+  asset: Asset,
+  isFixture: boolean,
+  analysis: AssetAnalysis | null | undefined,
+): Association[] {
   const seen = new Set<string>()
   const list: Association[] = []
   let rank = 0
@@ -123,8 +134,14 @@ function buildAssociations(asset: Asset): Association[] {
     const key = concept.toLowerCase()
     if (seen.has(key)) return
     seen.add(key)
-    const confidence =
-      Math.round((0.64 + (((asset.seed >>> ((rank * 5) % 28)) % 30) / 100)) * 100) / 100
+    // The fixture invents a confidence from the seed. Real records only show
+    // what the agent recorded for this exact tag.
+    const hypothesis = isFixture
+      ? undefined
+      : analysis?.hypotheses.find((entry) => entry.facet === facet && entry.value === value)
+    const confidence = isFixture
+      ? Math.round((0.64 + (((asset.seed >>> ((rank * 5) % 28)) % 30) / 100)) * 100) / 100
+      : (hypothesis?.confidence ?? null)
     list.push({
       id: `${facet}:${value}`,
       facet,
@@ -132,12 +149,12 @@ function buildAssociations(asset: Asset): Association[] {
       value,
       concept,
       confidence,
-      evidence: EVIDENCE[facet](concept),
+      evidence: isFixture ? EVIDENCE[facet](concept) : (hypothesis?.evidence ?? FROM_RECORD),
     })
     rank += 1
   })
 
-  return list.sort((a, b) => b.confidence - a.confidence).slice(0, 5)
+  return list.sort((a, b) => (b.confidence ?? -1) - (a.confidence ?? -1)).slice(0, 5)
 }
 
 // Only known values: free text here used to save typos as new concepts.
@@ -217,6 +234,17 @@ function buildPalette(asset: Asset): { hex: string; share: number }[] {
   }))
 }
 
+function formatLatency(ms: number | null): string {
+  if (ms === null) return 'Not recorded'
+  return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`
+}
+
+function formatRunDate(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  return date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+}
+
 function fontStackFor(asset: Asset): string {
   const classes = asset.facets.type_class.join(' ')
   if (classes.includes('mono')) return 'var(--font-mono)'
@@ -251,12 +279,21 @@ export function AssetDetail({
   position,
   focusTagsKey,
   onUndoTags,
+  isFixture = false,
+  analysis,
 }: AssetDetailProps) {
-  const associations = useMemo(() => buildAssociations(asset), [asset])
+  const associations = useMemo(
+    () => buildAssociations(asset, isFixture, analysis),
+    [asset, isFixture, analysis],
+  )
   const description = useMemo(() => buildDescription(asset), [asset])
   const factRows = useMemo(() => buildFactRows(asset), [asset])
   const palette = useMemo(() => buildPalette(asset), [asset])
-  const webUrl = fixtureWebUrl(asset)
+  const webUrl = isFixture
+    ? fixtureWebUrl(asset)
+    : asset.kind === 'web'
+      ? asset.sources[0]?.uri
+      : undefined
 
   const [notes, setNotes] = useState('')
   const [noteKept, setNoteKept] = useState(false)
@@ -304,6 +341,7 @@ export function AssetDetail({
         : '0',
   }
   const latency = `${(1.2 + ((asset.seed >>> 5) % 19) / 10).toFixed(1)} s`
+  const run = analysis?.run
   const sourceLine = primarySource
     ? `${primarySource.name} · ${primarySource.host} / ${primarySource.collection}`
     : 'No source on record'
@@ -587,10 +625,22 @@ export function AssetDetail({
           <div className="asset-specimen-foot">
             <img src={asset.thumbnail} alt="" />
             <div>
-              <span>Synthetic specimen</span>
-              <p>
-                The fixture draws this glyph locally. The source font file is not bundled.
-              </p>
+              {isFixture ? (
+                <>
+                  <span>Synthetic specimen</span>
+                  <p>
+                    The fixture draws this glyph locally. The source font file is not bundled.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <span>Stand-in specimen</span>
+                  <p>
+                    Drawn in an app typeface of the same class. The thumbnail comes from the font
+                    file.
+                  </p>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -713,12 +763,14 @@ export function AssetDetail({
     if (asset.kind === 'pdf') {
       return (
         <>
-          <span className="asset-preview-hint">One page in this fixture</span>
+          <span className="asset-preview-hint">
+            {isFixture ? 'One page in this fixture' : 'PDF'}
+          </span>
           <div className="asset-page-nav" role="group" aria-label="Page navigation">
             <button type="button" className="asset-control" aria-label="Previous page" disabled>
               <CaretLeft size={13} aria-hidden="true" />
             </button>
-            <span className="asset-page-count">Page 1 of 1</span>
+            <span className="asset-page-count">Page 1 of {isFixture ? 1 : (asset.pageCount ?? 1)}</span>
             <button type="button" className="asset-control" aria-label="Next page" disabled>
               <CaretRight size={13} aria-hidden="true" />
             </button>
@@ -730,7 +782,9 @@ export function AssetDetail({
     if (asset.kind === 'web') {
       return (
         <>
-          <span className="asset-preview-hint">Fixture screenshot · {primarySource?.host ?? 'web'}</span>
+          <span className="asset-preview-hint">
+            {isFixture ? 'Fixture screenshot' : 'Screenshot'} · {primarySource?.host ?? 'web'}
+          </span>
           <span className="asset-preview-meta">Web capture</span>
         </>
       )
@@ -738,7 +792,9 @@ export function AssetDetail({
 
     return (
       <>
-        <span className="asset-preview-hint">Synthetic specimen sheet</span>
+        <span className="asset-preview-hint">
+          {isFixture ? 'Synthetic specimen sheet' : 'Specimen sheet'}
+        </span>
         <span className="asset-preview-meta">{typeStyleLabel}</span>
       </>
     )
@@ -760,7 +816,7 @@ export function AssetDetail({
           <span className="asset-status-chip" data-status={asset.status ?? 'new'}>
             {STATUS_LABEL[asset.status ?? 'new']}
           </span>
-          <span className="asset-fixture-chip">Synthetic fixture</span>
+          {isFixture ? <span className="asset-fixture-chip">Synthetic fixture</span> : null}
         </div>
         {onPrev || onNext ? (
           <div className="asset-step" role="group" aria-label="Step through references">
@@ -830,7 +886,9 @@ export function AssetDetail({
               <dt>License</dt>
               <dd>
                 {license}
-                {license === 'Not recorded' ? <span>No license in the fixture record.</span> : null}
+                {license === 'Not recorded' ? (
+                  <span>{isFixture ? 'No license in the fixture record.' : 'No license on record.'}</span>
+                ) : null}
               </dd>
             </div>
             <div className="asset-fact">
@@ -904,7 +962,7 @@ export function AssetDetail({
               <h3 className="asset-section-title" id="asset-reading-title">
                 Agent reading
               </h3>
-              <span className="asset-mini-chip">Synthetic</span>
+              {isFixture ? <span className="asset-mini-chip">Synthetic</span> : null}
             </div>
             <p className="asset-reading">{description}</p>
           </section>
@@ -914,14 +972,17 @@ export function AssetDetail({
               <h3 className="asset-section-title" id="asset-concepts-title">
                 Concept associations
               </h3>
-              <span className="asset-section-count">{associations.length} proposed</span>
+              <span className="asset-section-count">
+                {associations.length} {isFixture ? 'proposed' : 'on record'}
+              </span>
             </div>
 
             <ul className="asset-assoc-list" role="list">
               {associations.map((association) => {
                 const state = assocStates[association.id]
                 const concept = conceptFor(association)
-                const confidence = Math.round(association.confidence * 100)
+                const confidence =
+                  association.confidence === null ? null : Math.round(association.confidence * 100)
                 const isEditing = editingId === association.id
                 return (
                   <li
@@ -938,12 +999,16 @@ export function AssetDetail({
                           {association.facetLabel}
                         </p>
                       </div>
-                      <span className="asset-assoc-confidence">{confidence}% confidence</span>
+                      {confidence === null ? null : (
+                        <span className="asset-assoc-confidence">{confidence}% confidence</span>
+                      )}
                     </div>
 
-                    <span className="asset-assoc-meter" aria-hidden="true">
-                      <span style={{ width: `${confidence}%` }} />
-                    </span>
+                    {confidence === null ? null : (
+                      <span className="asset-assoc-meter" aria-hidden="true">
+                        <span style={{ width: `${confidence}%` }} />
+                      </span>
+                    )}
                     <p className="asset-assoc-evidence">{association.evidence}</p>
 
                     {isEditing ? (
@@ -1055,30 +1120,74 @@ export function AssetDetail({
               <h3 className="asset-section-title" id="asset-provenance-title">
                 Provenance
               </h3>
-              <span className="asset-mini-chip">Synthetic fixture</span>
+              {isFixture ? <span className="asset-mini-chip">Synthetic fixture</span> : null}
             </div>
-            <dl className="asset-provenance">
-              <div>
-                <dt>Provider</dt>
-                <dd>Local fixture</dd>
-              </div>
-              <div>
-                <dt>Model</dt>
-                <dd>vision-agent (fixture)</dd>
-              </div>
-              <div>
-                <dt>Prompt version</dt>
-                <dd>assoc-prompt v0.4</dd>
-              </div>
-              <div>
-                <dt>Latency</dt>
-                <dd>{latency}</dd>
-              </div>
-            </dl>
-            <p className="asset-provenance-note">
-              <Info size={12} aria-hidden="true" />
-              Values are invented for the fixture. No provider was called.
-            </p>
+            {isFixture ? (
+              <>
+                <dl className="asset-provenance">
+                  <div>
+                    <dt>Provider</dt>
+                    <dd>Local fixture</dd>
+                  </div>
+                  <div>
+                    <dt>Model</dt>
+                    <dd>vision-agent (fixture)</dd>
+                  </div>
+                  <div>
+                    <dt>Prompt version</dt>
+                    <dd>assoc-prompt v0.4</dd>
+                  </div>
+                  <div>
+                    <dt>Latency</dt>
+                    <dd>{latency}</dd>
+                  </div>
+                </dl>
+                <p className="asset-provenance-note">
+                  <Info size={12} aria-hidden="true" />
+                  Values are invented for the fixture. No provider was called.
+                </p>
+              </>
+            ) : run ? (
+              <>
+                <dl className="asset-provenance">
+                  <div>
+                    <dt>Agent</dt>
+                    <dd>{run.agent ?? run.analyzer}</dd>
+                  </div>
+                  <div>
+                    <dt>Model</dt>
+                    <dd>{run.model ?? 'Not recorded'}</dd>
+                  </div>
+                  <div>
+                    <dt>Prompt version</dt>
+                    <dd>{run.promptVersion}</dd>
+                  </div>
+                  <div>
+                    <dt>Latency</dt>
+                    <dd>{formatLatency(run.latencyMs)}</dd>
+                  </div>
+                  <div>
+                    <dt>Analyzed</dt>
+                    <dd>{formatRunDate(run.createdAt)}</dd>
+                  </div>
+                </dl>
+                {run.abstained ? (
+                  <p className="asset-provenance-note">
+                    <Info size={12} aria-hidden="true" />
+                    The agent abstained on this reference.
+                  </p>
+                ) : null}
+              </>
+            ) : (
+              <p className="asset-provenance-note">
+                <Info size={12} aria-hidden="true" />
+                {analysis === undefined
+                  ? 'Loading the analysis record.'
+                  : analysis === null
+                    ? 'The analysis record could not be loaded.'
+                    : 'Not analyzed yet. Concepts above come from the record’s tags.'}
+              </p>
+            )}
           </section>
 
           <section className="asset-section" aria-labelledby="asset-actions-title">
