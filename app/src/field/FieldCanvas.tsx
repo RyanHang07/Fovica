@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Asset, Edge, LayoutRow } from '../types'
 import { FieldScene } from './scene'
 
@@ -115,7 +115,9 @@ export function FieldCanvas({
     sceneRef.current?.setEdgeBrightness(edgeBrightness)
   }, [ready, edgeBrightness])
 
-  useEffect(() => {
+  // Layout effect: the scene must know it is compact before the host's resize
+  // is observed, or it reallocates the canvas for the corner preview.
+  useLayoutEffect(() => {
     if (!ready) return
     const scene = sceneRef.current
     if (!scene) return

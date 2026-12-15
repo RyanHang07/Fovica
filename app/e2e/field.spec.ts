@@ -652,33 +652,34 @@ test('empty state: closest result stays, empty panel says so', async ({ page }) 
   )
 })
 
-test('map tiers: dot below 0.4, thumbnails 0.4-1.2, enlarged assets above 1.2', async ({ page }) => {
+test('map tiers: dots at the overview, previews from 1.5x the fit, detail edges from 2.5x', async ({ page }) => {
   await page.goto('/')
   await waitForMap(page)
 
-  const setZoom = (value: number) =>
-    page.evaluate((zoom) => {
+  // Tiers are relative to the fitted overview, so the test scales by it.
+  const setRelative = (value: number) =>
+    page.evaluate((relative) => {
       const field = (window as unknown as { __fieldScene: any }).__fieldScene
-      field.targetZoom = zoom
-      field.zoom = zoom
+      field.focusMove = null
+      field.targetZoom = field.fitRef * relative
+      field.zoom = field.fitRef * relative
     }, value)
 
-  await setZoom(0.3)
+  await setRelative(1)
   await expect
     .poll(async () => (await sceneInfo(page)).thumbs, { timeout: 10000 })
     .toBe(0)
 
-  await setZoom(0.8)
+  await setRelative(1.8)
   await expect
     .poll(async () => (await sceneInfo(page)).thumbs, { timeout: 10000 })
-    .toBeGreaterThan(100)
+    .toBeGreaterThan(10)
 
-  await setZoom(2.4)
+  await setRelative(3)
   await expect
     .poll(async () => (await sceneInfo(page)).thumbs, { timeout: 10000 })
-    .toBeGreaterThan(100)
-  const info = await sceneInfo(page)
-  expect(info.edges).toBe(6)
+    .toBeGreaterThan(5)
+  await expect.poll(async () => (await sceneInfo(page)).edges).toBe(6)
 })
 
 test('edge budgets: 120 at the library, 24 in a region, 6 at detail and incident to the selection', async ({ page }) => {
@@ -694,9 +695,13 @@ test('edge budgets: 120 at the library, 24 in a region, 6 at detail and incident
 
   await expect(await scene(page)).toBeTruthy()
   expect((await sceneInfo(page)).edges).toBe(120)
-  await setZoom(1.5)
+  // Budgets follow the same fit-relative tiers as the previews.
+  const fitRef = await page.evaluate(
+    () => (window as unknown as { __fieldScene: any }).__fieldScene.fitRef as number,
+  )
+  await setZoom(fitRef * 1.8)
   await expect.poll(async () => (await sceneInfo(page)).edges).toBe(24)
-  await setZoom(3)
+  await setZoom(fitRef * 3)
   await expect.poll(async () => (await sceneInfo(page)).edges).toBe(6)
 
   const check = await page.evaluate(() => {
@@ -705,8 +710,8 @@ test('edge budgets: 120 at the library, 24 in a region, 6 at detail and incident
     field.focusMove = null
     field.setHighlight(new Set(), id, null, null)
     field.focusMove = null
-    field.targetZoom = 3
-    field.zoom = 3
+    field.targetZoom = field.fitRef * 3
+    field.zoom = field.fitRef * 3
     return id
   })
   await expect
@@ -714,7 +719,7 @@ test('edge budgets: 120 at the library, 24 in a region, 6 at detail and incident
       page.evaluate((selected) => {
         const field = (window as unknown as { __fieldScene: any }).__fieldScene
         return (
-          field.zoom >= 2.99 &&
+          field.zoom >= field.fitRef * 2.99 &&
           field.edges.length === 6 &&
           field.edges.every(
             (edge: { source: string; target: string }) =>
