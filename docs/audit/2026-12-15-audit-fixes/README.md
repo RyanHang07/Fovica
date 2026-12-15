@@ -158,3 +158,34 @@ sizes where it already fit.
 scrolls, and nothing is cut once scrolled (0 px). 1440×900 is unchanged.
 
 Browser suite 70 passed.
+
+## A-016 (P2): Settings sidebar under the corner map
+
+**Symptom.** On Settings, the last sidebar items (Export and backup,
+Local-only mode, the Agent calls toggle) sit under the corner map preview
+and cannot be clicked.
+
+**Root cause (probed).** The sidebar is `position: sticky; top: 0` and 441
+px tall. The preview is fixed at the bottom-left, 180 px tall. The page's
+210 px bottom padding lets the content column scroll clear of the preview,
+but a sticky sidebar never moves up, so at any window shorter than about
+860 px its bottom items stay covered. At 1280×720, 1024×768 and 900×700 the
+page does not scroll at all.
+
+**Spec.** Keep the sidebar sticky and keep the preview. On a full-window
+page, cap the sidebar's height so it ends 12 px above the preview, and let
+it scroll on its own. The cap is measured from the preview's position and
+updated when the window, the page or the preview changes size. Floor of
+160 px for very short windows.
+
+**Result.** Controls under the preview after scrolling, before and after:
+
+| Viewport | Before | After |
+| --- | --- | --- |
+| 1280×720 | 2 | 0 |
+| 1366×600 | 3 | 0 |
+| 1024×768 | 2 | 0 |
+| 900×700 | 3 | 0 |
+| 1440×900 | 0 | 0 (sidebar not capped below its height) |
+
+Browser suite 70 passed.

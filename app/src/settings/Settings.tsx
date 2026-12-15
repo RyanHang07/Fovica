@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Brain,
   Check,
@@ -143,6 +143,11 @@ function modelOptionsFor(provider: string, currentModel: string) {
   return currentModel ? [{ value: currentModel, label: currentModel }, ...options] : options
 }
 
+/** Space kept between the sidebar and the corner map preview. */
+const SIDEBAR_PREVIEW_GAP = 12
+/** Below this the sidebar stops shrinking; a very short window scrolls the page. */
+const SIDEBAR_MIN_HEIGHT = 160
+
 export function Settings({ settings, facets, onChange, onExport }: SettingsProps) {
   const [active, setActive] = useState<SectionId>('model')
   const [saveNote, setSaveNote] = useState('')
@@ -150,6 +155,8 @@ export function Settings({ settings, facets, onChange, onExport }: SettingsProps
   const [budgetError, setBudgetError] = useState<string | null>(null)
   const [taxonomyQuery, setTaxonomyQuery] = useState('')
   const headingRef = useRef<HTMLHeadingElement>(null)
+  const shellRef = useRef<HTMLDivElement>(null)
+  const sidebarRef = useRef<HTMLElement>(null)
   const saveTimer = useRef<number | null>(null)
   const firstSaveEffect = useRef(true)
   const firstFocusEffect = useRef(true)
@@ -752,9 +759,41 @@ export function Settings({ settings, facets, onChange, onExport }: SettingsProps
     )
   }
 
+  // On a full-window page the map preview sits in the bottom-left corner,
+  // over the sticky sidebar. Cap the sidebar so it ends above the preview and
+  // scrolls on its own when the window is short.
+  useLayoutEffect(() => {
+    const shell = shellRef.current
+    const sidebar = sidebarRef.current
+    if (!shell || !sidebar) return
+    const fit = () => {
+      const preview = document.querySelector<HTMLElement>('.fv-app--field.is-expanded .fld-main')
+      const previewBox = preview?.getBoundingClientRect()
+      if (!previewBox || !previewBox.height) {
+        sidebar.style.removeProperty('--settings-sidebar-max')
+        return
+      }
+      const scroller = shell.closest<HTMLElement>('.fld-panel-page')
+      // Where the sidebar sits before any scroll: the most it can need.
+      const restingTop = shell.getBoundingClientRect().top + (scroller?.scrollTop ?? 0)
+      const room = Math.floor(previewBox.top - SIDEBAR_PREVIEW_GAP - restingTop)
+      sidebar.style.setProperty('--settings-sidebar-max', `${Math.max(SIDEBAR_MIN_HEIGHT, room)}px`)
+    }
+    fit()
+    // Anything that moves the sidebar or the preview changes one of these sizes.
+    const observer = new ResizeObserver(fit)
+    observer.observe(document.documentElement)
+    observer.observe(shell)
+    const scroller = shell.closest<HTMLElement>('.fld-panel-page')
+    if (scroller) observer.observe(scroller)
+    const preview = document.querySelector<HTMLElement>('.fld-main')
+    if (preview) observer.observe(preview)
+    return () => observer.disconnect()
+  }, [])
+
   return (
-    <div className="settings-shell">
-      <aside className="settings-sidebar">
+    <div className="settings-shell" ref={shellRef}>
+      <aside className="settings-sidebar" ref={sidebarRef}>
         <nav aria-label="Settings sections">
           <ul className="settings-nav-list">
             {SECTIONS.map((section) => {

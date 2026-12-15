@@ -12,6 +12,11 @@
   flex-direction: column;
   gap: var(--space-2);
   min-width: 0;
+  /* Set from Settings.tsx so the sidebar ends above the corner map preview. */
+  max-height: var(--settings-sidebar-max, none);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 
 .settings-sidebar-label {
