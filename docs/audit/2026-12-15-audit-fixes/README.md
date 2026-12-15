@@ -98,3 +98,36 @@ run values shown after a scratch enrichment.
 - Dev fixture: unchanged, still labelled as fixture.
 
 Sidecar suite 57 passed, 2 skipped. Browser suite 70 passed.
+
+## A-013 (P2): clicks lost while a page transition runs
+
+**Symptom.** Right after moving between the map and a full page (Library,
+Settings), the first clicks on the new page do nothing for about half a
+second.
+
+**Root cause (probed).** `goToPage` runs the change inside
+`document.startViewTransition`. While the transition animates, its overlay
+covers the page and every pointer event targets the page root: a probe
+logged `pointerdown` on `HTML` for each lost click, and the first click
+landed only after the transition finished (615 to 714 ms after the nav
+click). `::view-transition { pointer-events: none }` was tried and does not
+change this in Chromium. Element-scoped transitions would, but they need
+Chromium 147 and would still block the app root, which is the scope here.
+
+**Spec.**
+- Keep the animation.
+- A left press while a page transition runs skips the rest of it, then the
+  press is passed to the control under the pointer as a real click (with
+  Ctrl, Shift and Cmd, so tile picking still works), or focuses a field.
+- Presses on anything else (the map canvas) just end the animation.
+
+**Test.** Probe at 1440×900, 1280×720 and 900×700 clicking a Library tile
+as soon as the page appears.
+
+| Viewport | Before: first click lands | After |
+| --- | --- | --- |
+| 1440×900 | 615 ms, 7th try | 159 ms, 1st try |
+| 1280×720 | 714 ms, 8th try | 136 ms, 1st try |
+| 900×700 | 650 ms, 7th try (with the CSS-only try) | 123 ms, 1st try |
+
+Browser suite 70 passed.

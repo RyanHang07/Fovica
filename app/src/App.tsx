@@ -39,6 +39,10 @@ function describeImport(result: IngestResponse): string {
   return parts.join(' · ') || 'Nothing to import'
 }
 
+/** Controls a press during a page transition is handed to once it ends. */
+const TRANSITION_CLICK_TARGETS =
+  'button, a[href], summary, label, [role="button"], [role="menuitem"], [role="tab"], [role="option"], [role="checkbox"], [role="switch"]'
+
 /** Pages where typing filters in place instead of returning to Search. */
 const SEARCHABLE_PAGES = new Set<NavPage>(['search', 'library', 'clusters'])
 
@@ -101,6 +105,7 @@ function Shell() {
   const panelSlotRef = useRef<HTMLDivElement>(null)
   // Read by handlers that run outside React's render (Escape, search typing).
   const navPageRef = useRef(navPage)
+  const transitionRef = useRef<ViewTransition | null>(null)
   useLayoutEffect(() => {
     navPageRef.current = navPage
   }, [navPage])
@@ -213,10 +218,55 @@ function Shell() {
         apply()
         return
       }
-      document.startViewTransition(() => flushSync(apply))
+      const transition = document.startViewTransition(() => flushSync(apply))
+      transitionRef.current = transition
+      void transition.finished.finally(() => {
+        if (transitionRef.current === transition) transitionRef.current = null
+      })
     },
     [settings.reducedMotion],
   )
+
+  // While a page transition runs, its overlay takes every click (the target is
+  // the page root), so a click on the new page was lost for about half a
+  // second. A press now ends the animation at once and is handed to the
+  // control under the pointer, which the DOM already shows in its final place.
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      const transition = transitionRef.current
+      if (!transition || event.button !== 0) return
+      if (event.target !== document.documentElement) return
+      const { clientX, clientY, ctrlKey, shiftKey, metaKey, altKey } = event
+      transition.skipTransition()
+      void transition.finished
+        .catch(() => {})
+        .then(() => {
+          const hit = document.elementFromPoint(clientX, clientY)
+          if (!(hit instanceof HTMLElement)) return
+          const field = hit.closest<HTMLElement>('input, textarea, select, [contenteditable="true"]')
+          if (field) {
+            field.focus()
+            return
+          }
+          // A real click event, so Ctrl, Shift and Cmd still pick tiles.
+          hit.closest<HTMLElement>(TRANSITION_CLICK_TARGETS)?.dispatchEvent(
+            new MouseEvent('click', {
+              bubbles: true,
+              cancelable: true,
+              view: window,
+              clientX,
+              clientY,
+              ctrlKey,
+              shiftKey,
+              metaKey,
+              altKey,
+            }),
+          )
+        })
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    return () => document.removeEventListener('pointerdown', onPointerDown, true)
+  }, [])
 
   // Escape steps back one level: the menu, an open reference, then a takeover page.
   useEffect(() => {
