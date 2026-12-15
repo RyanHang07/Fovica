@@ -225,7 +225,8 @@ test('clusters: a section per group, clicking lights it, renaming persists', asy
   await waitForMap(page)
 
   await page.getByRole('tab', { name: 'Clusters' }).click()
-  expect(await page.locator('.fld-cluster').count()).toBeGreaterThan(3)
+  // The page switch can still be running, so wait for the sections to render.
+  await expect.poll(() => page.locator('.fld-cluster').count()).toBeGreaterThan(3)
   const name = page.locator('.fld-cluster-name').first()
   const original = (await name.textContent())?.trim() ?? ''
   await name.click()
