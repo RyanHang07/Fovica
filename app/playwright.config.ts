@@ -6,11 +6,18 @@ export default defineConfig({
   workers: 1,
   use: {
     baseURL: 'http://localhost:5173',
-    // No downloaded browsers in this environment; the app runs on the system
-    // Edge build, which is available through Playwright's msedge channel.
+    // Locally the app runs on the system Edge build through Playwright's
+    // msedge channel. CI installs Playwright's own Chromium instead.
     launchOptions: {
-      channel: 'msedge',
+      ...(process.env.CI ? {} : { channel: 'msedge' }),
       args: ['--enable-unsafe-swiftshader'],
     },
+  },
+  // Starts the dev server when none is running; an open one is reused.
+  webServer: {
+    command: 'npm run dev -- --port 5173 --strictPort',
+    url: 'http://localhost:5173',
+    reuseExistingServer: true,
+    timeout: 120000,
   },
 })

@@ -297,8 +297,14 @@ test('settings: edge brightness reaches the scene and persists', async ({ page }
     .poll(async () => (await sceneInfo(page)).edgeBrightness)
     .toBeCloseTo(2.4, 5)
 
-  const stored = await page.evaluate(() => localStorage.getItem('fovica.settings.v1'))
-  expect(JSON.parse(stored ?? '{}').edgeBrightness).toBeCloseTo(2.4, 5)
+  // Settings are written after React commits, so wait for the stored value
+  // instead of reading it once straight after the last key press.
+  await expect
+    .poll(async () => {
+      const stored = await page.evaluate(() => localStorage.getItem('fovica.settings.v1'))
+      return JSON.parse(stored ?? '{}').edgeBrightness
+    })
+    .toBeCloseTo(2.4, 5)
 
   await page.getByRole('button', { name: 'Reset to 100%' }).click()
   await expect(page.locator('.settings-slider-value')).toHaveText('100%')
