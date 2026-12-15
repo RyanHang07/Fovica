@@ -1,10 +1,22 @@
 """Assets endpoints."""
 import os
 import json
+import mimetypes
 from fastapi import APIRouter, Request, HTTPException
 from fastapi.responses import FileResponse
 
 router = APIRouter()
+
+# Some Windows Python installs do not map .webp, which would send thumbnails
+# as application/octet-stream.
+mimetypes.add_type("image/webp", ".webp")
+
+# Plain image tags fetch thumbnails without an Origin header, and Starlette
+# before 1.7 answers those without Vary: Origin. The browser then reuses that
+# cached copy for the map's CORS fetch, which fails. Setting Vary here keeps
+# the two requests apart whatever Starlette is installed. Thumbnail files are
+# named by content hash, so an hour of reuse is safe.
+THUMBNAIL_HEADERS = {"Vary": "Origin", "Cache-Control": "private, max-age=3600"}
 
 
 @router.get("/assets")
@@ -96,8 +108,6 @@ def recompute_layout(request: Request):
 
 @router.get("/thumbnails/{asset_id}")
 def thumbnail(asset_id: str, request: Request):
-    import mimetypes
-
     conn = request.app.state.db
     row = conn.execute("SELECT thumbnail FROM assets WHERE id=?", (asset_id,)).fetchone()
     if not row or not row[0]:
@@ -122,7 +132,7 @@ def thumbnail(asset_id: str, request: Request):
     if not path:
         raise HTTPException(status_code=404, detail="file missing")
     media_type = mimetypes.guess_type(path)[0] or "application/octet-stream"
-    return FileResponse(path, media_type=media_type)
+    return FileResponse(path, media_type=media_type, headers=THUMBNAIL_HEADERS)
 
 @router.get('/similar')
 def similar(request: Request, q: str = '', limit: int = 20):
