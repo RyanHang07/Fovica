@@ -22,6 +22,12 @@ from fovica.ingest.url import ingest_url
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = ROOT / "sidecar" / "fovica" / "db" / "schema.sql"
 MANIFEST = ROOT / "corpus" / "manifest.jsonl"
+# corpus/files is ignored by git, so a fresh clone (CI included) lacks the
+# font files. Tests that open them run only where the local corpus exists.
+needs_corpus_files = pytest.mark.skipif(
+    not (ROOT / "corpus" / "files").exists(),
+    reason="corpus/files is not in git; these tests need the local font corpus",
+)
 
 
 def manifest_rows() -> list[dict]:
@@ -45,6 +51,7 @@ def no_clip(monkeypatch):
     monkeypatch.setattr("fovica.ingest.image.embed_image", lambda _path: None)
 
 
+@needs_corpus_files
 def test_all_font_specimens_match_manifest():
     """Every specimen's family, weight and width comes from the font file.
 
@@ -66,6 +73,7 @@ def test_all_font_specimens_match_manifest():
         assert facts["family"] == row["facts"]["family"]
 
 
+@needs_corpus_files
 def test_font_without_a_name_table_has_no_family_fact(tmp_path):
     """The runtime guard: no name means no family fact, even with a filename."""
     source = ROOT / "corpus" / "files" / "fonts" / "ttf" / "abrilfatface.ttf"
