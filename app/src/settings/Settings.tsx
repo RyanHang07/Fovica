@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Brain,
   Check,
@@ -16,7 +16,7 @@ import {
   Wallet,
   X,
 } from '@phosphor-icons/react'
-import type { AppSettings, FacetDef } from '../types'
+import type { AppSettings, FacetDef, MotionPreference } from '../types'
 import './Settings.css'
 
 export interface SettingsProps {
@@ -66,7 +66,7 @@ const SECTION_COPY: Record<SectionId, { kicker: string; title: string; lede: str
   appearance: {
     kicker: 'Settings / 04',
     title: 'Map appearance',
-    lede: 'Tune the field so the base lines stay readable behind thumbnails when you zoom in.',
+    lede: 'Keep the base lines readable behind thumbnails, and set contrast and motion.',
   },
   depth: {
     kicker: 'Settings / 05',
@@ -111,6 +111,24 @@ const MODELS: Record<string, { value: string; label: string }[]> = {
   ],
 }
 
+const MOTION_OPTIONS: { id: MotionPreference; label: string; description: string }[] = [
+  {
+    id: 'system',
+    label: 'Match system',
+    description: 'Follows the reduce motion setting on this computer, and changes when it does.',
+  },
+  {
+    id: 'reduce',
+    label: 'Reduce',
+    description: 'Groups dissolve in place, pages switch without animating, and nothing pulses.',
+  },
+  {
+    id: 'full',
+    label: 'Full',
+    description: 'Every transition plays, whatever this computer is set to.',
+  },
+]
+
 const DEPTH_OPTIONS: Array<{
   id: AppSettings['analysisDepth']
   label: string
@@ -143,6 +161,11 @@ function modelOptionsFor(provider: string, currentModel: string) {
   return currentModel ? [{ value: currentModel, label: currentModel }, ...options] : options
 }
 
+/** Space kept between the sidebar and the corner map preview. */
+const SIDEBAR_PREVIEW_GAP = 12
+/** Below this the sidebar stops shrinking; a very short window scrolls the page. */
+const SIDEBAR_MIN_HEIGHT = 160
+
 export function Settings({ settings, facets, onChange, onExport }: SettingsProps) {
   const [active, setActive] = useState<SectionId>('model')
   const [saveNote, setSaveNote] = useState('')
@@ -150,6 +173,8 @@ export function Settings({ settings, facets, onChange, onExport }: SettingsProps
   const [budgetError, setBudgetError] = useState<string | null>(null)
   const [taxonomyQuery, setTaxonomyQuery] = useState('')
   const headingRef = useRef<HTMLHeadingElement>(null)
+  const shellRef = useRef<HTMLDivElement>(null)
+  const sidebarRef = useRef<HTMLElement>(null)
   const saveTimer = useRef<number | null>(null)
   const firstSaveEffect = useRef(true)
   const firstFocusEffect = useRef(true)
@@ -506,6 +531,64 @@ export function Settings({ settings, facets, onChange, onExport }: SettingsProps
             ))}
           </div>
 
+          <div className="settings-switch-row">
+            <div className="settings-switch-copy">
+              <h3 id="settings-contrast-label">High contrast</h3>
+              <p id="settings-contrast-description">
+                Stronger secondary text and dividers across the app, in both themes.
+              </p>
+            </div>
+            <div className="settings-switch-control">
+              <button
+                type="button"
+                className="settings-switch"
+                role="switch"
+                aria-checked={settings.highContrast}
+                aria-labelledby="settings-contrast-label"
+                aria-describedby="settings-contrast-description"
+                onClick={() => onChange({ highContrast: !settings.highContrast })}
+              >
+                <span className="settings-switch-track" aria-hidden="true">
+                  <span className="settings-switch-thumb" />
+                </span>
+              </button>
+              <span className="settings-switch-state" aria-hidden="true">
+                {settings.highContrast ? 'On' : 'Off'}
+              </span>
+            </div>
+          </div>
+
+          <fieldset className="settings-fieldset">
+            <legend className="settings-label">Motion</legend>
+            <div className="settings-radio-list">
+              {MOTION_OPTIONS.map((option) => {
+                const checked = settings.motion === option.id
+                return (
+                  <label
+                    key={option.id}
+                    className="settings-radio-card"
+                    data-checked={checked ? 'true' : undefined}
+                  >
+                    <input
+                      className="settings-radio-input"
+                      type="radio"
+                      name="settings-motion"
+                      value={option.id}
+                      checked={checked}
+                      onChange={() => onChange({ motion: option.id })}
+                    />
+                    <span className="settings-radio-copy">
+                      <span className="settings-radio-top">
+                        <span className="settings-radio-title">{option.label}</span>
+                      </span>
+                      <span className="settings-radio-description">{option.description}</span>
+                    </span>
+                  </label>
+                )
+              })}
+            </div>
+          </fieldset>
+
           <p className="settings-fineprint">
             <Info size={12} aria-hidden="true" />
             Saved on this device with your other settings. The preview is illustrative.
@@ -752,9 +835,41 @@ export function Settings({ settings, facets, onChange, onExport }: SettingsProps
     )
   }
 
+  // On a full-window page the map preview sits in the bottom-left corner,
+  // over the sticky sidebar. Cap the sidebar so it ends above the preview and
+  // scrolls on its own when the window is short.
+  useLayoutEffect(() => {
+    const shell = shellRef.current
+    const sidebar = sidebarRef.current
+    if (!shell || !sidebar) return
+    const fit = () => {
+      const preview = document.querySelector<HTMLElement>('.fv-app--field.is-expanded .fld-main')
+      const previewBox = preview?.getBoundingClientRect()
+      if (!preview || !previewBox?.height || getComputedStyle(preview).visibility === 'hidden') {
+        sidebar.style.removeProperty('--settings-sidebar-max')
+        return
+      }
+      const scroller = shell.closest<HTMLElement>('.fld-panel-page')
+      // Where the sidebar sits before any scroll: the most it can need.
+      const restingTop = shell.getBoundingClientRect().top + (scroller?.scrollTop ?? 0)
+      const room = Math.floor(previewBox.top - SIDEBAR_PREVIEW_GAP - restingTop)
+      sidebar.style.setProperty('--settings-sidebar-max', `${Math.max(SIDEBAR_MIN_HEIGHT, room)}px`)
+    }
+    fit()
+    // Anything that moves the sidebar or the preview changes one of these sizes.
+    const observer = new ResizeObserver(fit)
+    observer.observe(document.documentElement)
+    observer.observe(shell)
+    const scroller = shell.closest<HTMLElement>('.fld-panel-page')
+    if (scroller) observer.observe(scroller)
+    const preview = document.querySelector<HTMLElement>('.fld-main')
+    if (preview) observer.observe(preview)
+    return () => observer.disconnect()
+  }, [])
+
   return (
-    <div className="settings-shell">
-      <aside className="settings-sidebar">
+    <div className="settings-shell" ref={shellRef}>
+      <aside className="settings-sidebar" ref={sidebarRef}>
         <nav aria-label="Settings sections">
           <ul className="settings-nav-list">
             {SECTIONS.map((section) => {

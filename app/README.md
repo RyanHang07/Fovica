@@ -21,9 +21,9 @@ only when it is absent or empty. In dev, start it explicitly:
 ```powershell
 cd sidecar
 python -m fovica --port 8765 --token dev `
-  --db C:\Users\ryanh\AppData\Local\Temp\opencode\sidecar-data\fovica.db `
-  --library C:\Users\ryanh\AppData\Local\Temp\opencode\sidecar-data\library `
-  --corpus C:\Users\ryanh\Documents\GitHub\fovica\corpus --dev
+  --db $env:TEMP\fovica-dev\fovica.db `
+  --library $env:TEMP\fovica-dev\library `
+  --corpus ..\corpus --dev
 ```
 
 `--port 0` prints a ready JSON line with the chosen port; the packaged app is

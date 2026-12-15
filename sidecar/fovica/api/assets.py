@@ -1,10 +1,22 @@
 """Assets endpoints."""
 import os
 import json
+import mimetypes
 from fastapi import APIRouter, Request, HTTPException
 from fastapi.responses import FileResponse
 
 router = APIRouter()
+
+# Some Windows Python installs do not map .webp, which would send thumbnails
+# as application/octet-stream.
+mimetypes.add_type("image/webp", ".webp")
+
+# Plain image tags fetch thumbnails without an Origin header, and Starlette
+# before 1.7 answers those without Vary: Origin. The browser then reuses that
+# cached copy for the map's CORS fetch, which fails. Setting Vary here keeps
+# the two requests apart whatever Starlette is installed. Thumbnail files are
+# named by content hash, so an hour of reuse is safe.
+THUMBNAIL_HEADERS = {"Vary": "Origin", "Cache-Control": "private, max-age=3600"}
 
 
 @router.get("/assets")
@@ -77,6 +89,45 @@ def get_asset(asset_id: str, request: Request):
     return d
 
 
+@router.get("/assets/{asset_id}/analysis")
+def asset_analysis(asset_id: str, request: Request):
+    """The latest agent run for one asset and the tags it proposed.
+
+    The detail panel shows these instead of invented values. `run` is null
+    when the asset has never been analyzed.
+    """
+    conn = request.app.state.db
+    if not conn.execute("SELECT 1 FROM assets WHERE id=?", (asset_id,)).fetchone():
+        raise HTTPException(status_code=404, detail="not found")
+    run = conn.execute(
+        "SELECT id, analyzer, prompt_version, model, agent, latency_ms, abstained, created_at "
+        "FROM run WHERE asset_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1",
+        (asset_id,),
+    ).fetchone()
+    if not run:
+        return {"run": None, "hypotheses": []}
+    hypotheses = conn.execute(
+        "SELECT facet, value, confidence, evidence, status FROM hypothesis "
+        "WHERE run_id=? ORDER BY confidence DESC",
+        (run[0],),
+    ).fetchall()
+    return {
+        "run": {
+            "analyzer": run[1],
+            "promptVersion": run[2],
+            "model": run[3],
+            "agent": run[4],
+            "latencyMs": run[5],
+            "abstained": bool(run[6]),
+            "createdAt": run[7],
+        },
+        "hypotheses": [
+            {"facet": h[0], "value": h[1], "confidence": h[2], "evidence": h[3], "status": h[4]}
+            for h in hypotheses
+        ],
+    }
+
+
 @router.get("/layout")
 def layout(request: Request):
     """Persisted positions. Computed once per library change, never per request."""
@@ -96,8 +147,6 @@ def recompute_layout(request: Request):
 
 @router.get("/thumbnails/{asset_id}")
 def thumbnail(asset_id: str, request: Request):
-    import mimetypes
-
     conn = request.app.state.db
     row = conn.execute("SELECT thumbnail FROM assets WHERE id=?", (asset_id,)).fetchone()
     if not row or not row[0]:
@@ -122,7 +171,7 @@ def thumbnail(asset_id: str, request: Request):
     if not path:
         raise HTTPException(status_code=404, detail="file missing")
     media_type = mimetypes.guess_type(path)[0] or "application/octet-stream"
-    return FileResponse(path, media_type=media_type)
+    return FileResponse(path, media_type=media_type, headers=THUMBNAIL_HEADERS)
 
 @router.get('/similar')
 def similar(request: Request, q: str = '', limit: int = 20):

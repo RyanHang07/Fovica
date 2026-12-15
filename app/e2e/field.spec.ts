@@ -266,6 +266,22 @@ test('audit: library stats on the expanded page', async ({ page }) => {
   await expect(page.locator('.fld-audit-stats').getByText('Weak links')).toBeVisible()
 })
 
+test('menu: switching the theme closes the menu, and Menu opens it again', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+
+  const menu = page.getByRole('button', { name: 'Menu' })
+  const before = await page.evaluate(() => document.documentElement.dataset.theme)
+  await menu.click()
+  await page.getByRole('menuitem', { name: /Light mode|Dark mode/ }).click()
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  await expect(menu).toHaveAttribute('aria-expanded', 'false')
+  expect(await page.evaluate(() => document.documentElement.dataset.theme)).not.toBe(before)
+
+  await menu.click()
+  await expect(page.getByRole('menu')).toBeVisible()
+})
+
 test('menu: Settings opens as a takeover page', async ({ page }) => {
   await page.goto('/')
   await waitForMap(page)
@@ -274,6 +290,78 @@ test('menu: Settings opens as a takeover page', async ({ page }) => {
   await page.getByRole('menuitem', { name: 'Settings' }).click()
   await expect(page.locator('.fv-app.is-expanded')).toHaveCount(1)
   await expect(page.locator('.fld-page-title', { hasText: 'Settings' })).toBeVisible()
+})
+
+test('settings: high contrast switches the tokens and persists', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+  const state = () =>
+    page.evaluate(() => ({
+      contrast: document.documentElement.dataset.contrast,
+      ink3: getComputedStyle(document.documentElement).getPropertyValue('--ink-3').trim(),
+    }))
+  const normal = await state()
+  expect(normal.contrast).toBe('normal')
+
+  await page.getByRole('button', { name: 'Menu' }).click()
+  await page.getByRole('menuitem', { name: 'Settings' }).click()
+  await page.getByRole('button', { name: 'Map appearance' }).click()
+  const toggle = page.getByRole('switch', { name: 'High contrast' })
+  await expect(toggle).toHaveAttribute('aria-checked', 'false')
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-checked', 'true')
+  await expect.poll(async () => (await state()).contrast).toBe('high')
+  expect((await state()).ink3).not.toBe(normal.ink3)
+
+  await page.reload()
+  await waitForMap(page)
+  await expect.poll(async () => (await state()).contrast).toBe('high')
+})
+
+test('settings: motion follows the system until a choice is made, then keeps it', async ({ page }) => {
+  const reduced = () =>
+    page.evaluate(() => ({
+      dataset: document.documentElement.dataset.reducedMotion === 'true',
+      scene: Boolean((window as unknown as { __fieldScene?: { reducedMotion: boolean } }).__fieldScene?.reducedMotion),
+    }))
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto('/')
+  // A value stored by an earlier build was only ever the OS setting; it is ignored.
+  await page.evaluate(() => localStorage.setItem('fovica.settings.v1', JSON.stringify({ reducedMotion: false })))
+  await page.reload()
+  await waitForMap(page)
+  await expect.poll(reduced).toEqual({ dataset: true, scene: true })
+
+  // Match system tracks the OS while the app is open.
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await expect.poll(reduced).toEqual({ dataset: false, scene: false })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect.poll(reduced).toEqual({ dataset: true, scene: true })
+
+  await page.getByRole('button', { name: 'Menu' }).click()
+  await page.getByRole('menuitem', { name: 'Settings' }).click()
+  await page.getByRole('button', { name: 'Map appearance' }).click()
+  await expect(page.getByRole('radio', { name: /Match system/ })).toBeChecked()
+
+  // An explicit Full outranks the OS and survives a reload.
+  await page.getByRole('radio', { name: /^Full/ }).check()
+  await expect.poll(reduced).toEqual({ dataset: false, scene: false })
+  await page.reload()
+  await waitForMap(page)
+  await expect.poll(reduced).toEqual({ dataset: false, scene: false })
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('fovica.settings.v1') ?? '{}'))
+  expect(stored.motion).toBe('full')
+  expect(stored).not.toHaveProperty('reducedMotion')
+
+  // An explicit Reduce outranks an OS that allows motion.
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.evaluate(() => {
+    const value = JSON.parse(localStorage.getItem('fovica.settings.v1') ?? '{}')
+    localStorage.setItem('fovica.settings.v1', JSON.stringify({ ...value, motion: 'reduce' }))
+  })
+  await page.reload()
+  await waitForMap(page)
+  await expect.poll(reduced).toEqual({ dataset: true, scene: true })
 })
 
 test('settings: edge brightness reaches the scene and persists', async ({ page }) => {
@@ -507,6 +595,34 @@ test('answer: near misses are one line that expands to real rows', async ({ page
   expect(await card.locator('.ans-near-row').count()).toBeGreaterThan(0)
   await card.locator('.ans-near-row').first().click()
   await expect(page.locator('.fld-panel-detail .asset-detail')).toBeVisible()
+})
+
+test('detail: closing returns focus to the tile or row that opened it', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+
+  // A mosaic tile opened from the keyboard.
+  const tile = page.locator('.fld-tile').first()
+  const tileId = await tile.getAttribute('data-asset-id')
+  await tile.focus()
+  await page.keyboard.press('Enter')
+  await expect(page.locator('.fld-panel-detail .asset-detail')).toBeVisible()
+  await expect(page.locator('.asset-close')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.fld-panel-detail')).toHaveCount(0)
+  await expect(page.locator(`.fld-tile[data-asset-id="${tileId}"]`)).toBeFocused()
+
+  // An answer evidence row, which unmounts while the detail is open.
+  const search = page.locator('.fld-nav-search input')
+  await search.fill('didone')
+  await search.press('Enter')
+  const row = page.locator('.ans-evidence-row').first()
+  await expect(row).toBeVisible()
+  const rowId = await row.getAttribute('data-asset-id')
+  await row.click()
+  await expect(page.locator('.fld-panel-detail .asset-detail')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.locator(`.ans-evidence-row[data-asset-id="${rowId}"]`)).toBeFocused()
 })
 
 test('tile click: selects the tile and opens the asset detail', async ({ page }) => {

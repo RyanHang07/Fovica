@@ -65,6 +65,32 @@ export interface Asset {
 
 export type AssetStatus = NonNullable<Asset['status']>
 
+/** One recorded agent run for an asset, as the sidecar stored it. */
+export interface AnalysisRun {
+  analyzer: string
+  promptVersion: string
+  model: string | null
+  agent: string | null
+  latencyMs: number | null
+  abstained: boolean
+  createdAt: string
+}
+
+/** A tag the agent proposed in that run, with its own confidence and evidence. */
+export interface AnalysisHypothesis {
+  facet: FacetName
+  value: string
+  confidence: number
+  evidence: string
+  status: 'pending' | 'accepted' | 'rejected' | 'conflicted'
+}
+
+export interface AssetAnalysis {
+  /** Null when the asset has never been analyzed. */
+  run: AnalysisRun | null
+  hypotheses: AnalysisHypothesis[]
+}
+
 export interface LayoutRow {
   assetId: string
   x: number
@@ -261,6 +287,8 @@ export interface CaptureItem {
   error?: string
 }
 
+export type MotionPreference = 'system' | 'reduce' | 'full'
+
 export interface AppSettings {
   provider: string
   model: string
@@ -270,6 +298,9 @@ export interface AppSettings {
   analysisDepth: 'facts' | 'standard' | 'deep'
   darkMode: boolean
   highContrast: boolean
+  /** The reader's own motion choice. 'system' follows the OS setting. */
+  motion: MotionPreference
+  /** Resolved from `motion` and the OS setting. Never stored. */
   reducedMotion: boolean
   /** Multiplier on the base-field edge alpha. 1 is the designed value;
       higher values make the unlit web easier to read over thumbnails. */

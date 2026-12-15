@@ -11,7 +11,8 @@
   --surface-2: #e9e7e3;
   --ink: #101014;
   --ink-2: #4b4a52;
-  --ink-3: #77757f;
+  /* 4.6:1 or better on --bg, --surface and --surface-2 (A-008). */
+  --ink-3: #67656e;
   --line: rgba(0, 0, 0, 0.1);
   --line-strong: rgba(0, 0, 0, 0.18);
   --line-control: rgba(0, 0, 0, 0.22);
@@ -88,7 +89,8 @@
   --surface-2: #141417;
   --ink: #f2f1f4;
   --ink-2: #a6a4ae;
-  --ink-3: #6e6c78;
+  /* 4.6:1 or better on --bg, --surface and --surface-2 (A-008). */
+  --ink-3: #807e8c;
   --line: rgba(255, 255, 255, 0.1);
   --line-strong: rgba(255, 255, 255, 0.18);
   --line-control: rgba(255, 255, 255, 0.24);

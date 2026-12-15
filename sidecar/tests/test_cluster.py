@@ -181,3 +181,20 @@ def test_parse_reads_names_and_facets_together(engine):
     pairs = {(slot["facet"], slot["value"]) for slot in parsed["slots"]}
     assert ("type_class", "serif_didone") in pairs
     assert ("format", "poster") in pairs
+
+
+@pytest.mark.parametrize("query", ["font sans", "didone poster", "didone editorial"])
+def test_near_misses_name_the_value_each_reference_has(engine, corpus, query):
+    """A near miss says what the reference carries instead, in words."""
+    assets, _ = corpus
+    by_id = {asset["id"]: asset for asset in assets}
+    slots = engine.parse_query(query)["slots"]
+    result = engine.build(query)
+    for miss in result.get("nearMisses", []):
+        asset = by_id[miss["assetId"]]
+        missing = next(slot for slot in slots if not engine.slot_matches(asset, slot))
+        values = asset["facets"].get(missing["facet"], [])
+        if values:
+            assert miss["actual"] == engine.value_label(missing["facet"], values[0])
+            assert miss["actual"] != "no value"
+        assert "_" not in miss["reason"], miss["reason"]
