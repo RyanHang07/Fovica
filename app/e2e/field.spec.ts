@@ -862,6 +862,70 @@ test('query lens: gathers matches, hull follows the winner, home restores exactl
     .toBe(during.other)
 })
 
+test('query lens: other clusters step aside whole, in staged order', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+  const search = page.getByRole('searchbox', { name: 'Search the library' })
+  await search.fill('didone')
+  await page.waitForFunction(
+    () => {
+      const field = (window as unknown as { __fieldScene: any }).__fieldScene
+      return field?.lit?.size > 0 && field?.lensPlan && !field?.lensRunning
+    },
+    null,
+    { timeout: 15000 },
+  )
+  const moved = await page.evaluate(() => {
+    const field = (window as unknown as { __fieldScene: any }).__fieldScene
+    // Every unlit node in a cluster shares one displacement, so a cluster
+    // moves as one piece or not at all.
+    const byRegion = new Map<string, Array<[number, number]>>()
+    for (const node of field.order) {
+      if (field.lit.has(node.asset.id)) continue
+      const list = byRegion.get(node.asset.region) ?? []
+      list.push([node.x - node.homeX, node.y - node.homeY])
+      byRegion.set(node.asset.region, list)
+    }
+    let spread = 0
+    let moving = 0
+    for (const list of byRegion.values()) {
+      const [x0, y0] = list[0]
+      for (const [x, y] of list) spread = Math.max(spread, Math.hypot(x - x0, y - y0))
+      if (Math.hypot(x0, y0) > 1) moving += 1
+    }
+    return { spread, moving, plan: field.lensPlan }
+  })
+  expect(moved.spread).toBeLessThan(0.001)
+  expect(moved.plan.mode).toBe('move')
+  expect(moved.moving).toBeLessThanOrEqual(4)
+  // Exit leads, the move starts before exit ends, and enter overlaps the move.
+  expect(moved.plan.moveStart).toBeLessThan(moved.plan.exit + moved.plan.camera)
+  expect(moved.plan.move).toBeGreaterThanOrEqual(700)
+  expect(moved.plan.move).toBeLessThanOrEqual(1000)
+  expect(moved.plan.enterStart).toBe(moved.plan.moveStart + moved.plan.move - 200)
+
+})
+
+test.describe('reduced motion', () => {
+  test.use({ reducedMotion: 'reduce' })
+  test('query lens: a reduced motion regroup dissolves in place of moving', async ({ page }) => {
+    await page.goto('/')
+    await waitForMap(page)
+    await page.getByRole('searchbox', { name: 'Search the library' }).fill('didone')
+    await page.waitForFunction(
+      () => {
+        const field = (window as unknown as { __fieldScene: any }).__fieldScene
+        return field?.lit?.size > 0 && field?.lensPlan
+      },
+      null,
+      { timeout: 15000 },
+    )
+    const plan = await page.evaluate(() => (window as unknown as { __fieldScene: any }).__fieldScene.lensPlan)
+    expect(plan.mode).toBe('dissolve')
+    expect(plan.move).toBe(0)
+  })
+})
+
 test('tags: add from known values, remove, and step to the next reference without leaving the box', async ({
   page,
 }) => {

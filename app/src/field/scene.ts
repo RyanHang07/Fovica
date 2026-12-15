@@ -2,6 +2,7 @@ import { Application, CanvasSource, Container, ImageSource, Graphics, Rectangle,
 import type { Asset, Edge, LayoutRow } from '../types'
 import { explainEdge, type EdgeExplanation } from './explain'
 import { computeLensTargets } from './lens'
+import { nearbyPairs } from './nearby'
 
 /**
  * The field: a small 3D projection of the library, drawn with Pixi.
@@ -54,7 +55,39 @@ const EDGE_TOLERANCE = 8
 /** Samples per edge when filling the spatial index; denser than the cell so no
     cell an edge crosses is missed. */
 const EDGE_SAMPLES = 24
+/** Chords per arc when measuring how near the pointer is to an edge. */
+const ARC_CHORDS = 12
 const LENS_DURATION = 680
+/** Edges bow gently: the control point sits this fraction of the edge's
+    length off the straight line, capped, so long links read as arcs and
+    crossings meet at an angle instead of merging. */
+const EDGE_BEND = 0.08
+const EDGE_BEND_MAX = 26
+/** A ground-coloured line under bright edges, so a highlighted link stays
+    readable where it crosses the receded web. */
+const EDGE_CASING = 3
+/** World units a cluster must shift to count as visibly moving. */
+const LENS_VISIBLE_SHIFT = 12
+/** More clusters than this moving at once dissolve instead. */
+const LENS_MAX_MOVING = 4
+/** Edges, hull and labels step back to this while nodes move. */
+const LENS_CHROME_LOW = 0.2
+const LIT_PULSE_MS = 300
+
+/** One regroup's timeline, in ms from its start. Exit fades the chrome, the
+    camera moves before the nodes, the move runs, and enter brings the chrome
+    back over the move's last 200 ms. A dissolve fades out, snaps, fades in. */
+interface LensPlan {
+  mode: 'move' | 'dissolve'
+  camera: number
+  exit: number
+  moveStart: number
+  move: number
+  enterStart: number
+  enter: number
+  end: number
+}
+
 const DOT = 3.35
 /** Looser packing than the sidecar layout: more room between nodes to look through. */
 const SPREAD = 1.2
@@ -150,6 +183,8 @@ interface RGB {
   signal: number
   signalHi: number
   ink: number
+  /** The map's ground, mirroring --bg, for the casing under bright edges. */
+  ground: number
 }
 
 interface ScreenPoint {
@@ -166,6 +201,7 @@ const DARK: RGB = {
   signal: 0x7c5cff,
   signalHi: 0xa78bfa,
   ink: 0xf2f1f4,
+  ground: 0x070708,
 }
 
 const LIGHT: RGB = {
@@ -175,6 +211,7 @@ const LIGHT: RGB = {
   signal: 0x5b3df5,
   signalHi: 0x7c5cff,
   ink: 0x101014,
+  ground: 0xf3f2f0,
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -191,71 +228,6 @@ function hash(text: string): number {
   return ((total >>> 0) % 10000) / 10000
 }
 
-/**
- * For each node, the later nodes in its own or a touching grid cell, in index
- * order, packed flat: node i's list is `list[start[i]]` up to `list[start[i + 1]]`.
- * With the cell as wide as the packing gap, every pair closer than the gap is
- * listed, so a packing pass checks neighbours instead of all pairs. Pass `zs`
- * as null for a flat (screen-space) pass.
- */
-function nearbyPairs(
-  xs: ArrayLike<number>,
-  ys: ArrayLike<number>,
-  zs: ArrayLike<number> | null,
-  cell: number,
-): { start: Int32Array; list: Int32Array } {
-  const count = xs.length
-  const cellKey = (gx: number, gy: number, gz: number) =>
-    (Math.imul(gx, 73856093) ^ Math.imul(gy, 19349663) ^ Math.imul(gz, 83492791)) | 0
-  const gx = new Int32Array(count)
-  const gy = new Int32Array(count)
-  const gz = new Int32Array(count)
-  const head = new Map<number, number>()
-  const next = new Int32Array(count).fill(-1)
-  // Insert in reverse so each cell's chain runs in ascending index order.
-  for (let index = count - 1; index >= 0; index -= 1) {
-    gx[index] = Math.floor(xs[index] / cell)
-    gy[index] = Math.floor(ys[index] / cell)
-    gz[index] = zs ? Math.floor(zs[index] / cell) : 0
-    const key = cellKey(gx[index], gy[index], gz[index])
-    const first = head.get(key)
-    if (first !== undefined) next[index] = first
-    head.set(key, index)
-  }
-  const reach = zs ? 1 : 0
-  const start = new Int32Array(count + 1)
-  let list = new Int32Array(count * 8)
-  let length = 0
-  const keys: number[] = []
-  for (let index = 0; index < count; index += 1) {
-    start[index] = length
-    keys.length = 0
-    for (let ox = -1; ox <= 1; ox += 1) {
-      for (let oy = -1; oy <= 1; oy += 1) {
-        for (let oz = -reach; oz <= reach; oz += 1) {
-          const key = cellKey(gx[index] + ox, gy[index] + oy, gz[index] + oz)
-          // A hash collision can repeat a cell; visit each chain once.
-          if (keys.includes(key)) continue
-          keys.push(key)
-          for (let other = head.get(key) ?? -1; other !== -1; other = next[other]) {
-            if (other <= index) continue
-            if (length === list.length) {
-              const grown = new Int32Array(list.length * 2)
-              grown.set(list)
-              list = grown
-            }
-            list[length] = other
-            length += 1
-          }
-        }
-      }
-    }
-    // Ascending order, so pushes apply in the same order as an all-pairs loop.
-    list.subarray(start[index], length).sort()
-  }
-  start[count] = length
-  return { start, list }
-}
 
 /** A crisp disc. Unselected nodes are marks, not lights; only the selected
     reference gets a soft halo from the second texture. */
@@ -426,7 +398,24 @@ export class FieldScene {
   private queryRegion: string | null = null
   private lensRunning = false
   private lensStart = 0
-  private queryFocusTimer: number | null = null
+  /** How the current regroup plays out, in ms from lensStart. */
+  private lensPlan: LensPlan = {
+    mode: 'move',
+    camera: 0,
+    exit: 0,
+    moveStart: 0,
+    move: 0,
+    enterStart: 0,
+    enter: 0,
+    end: 0,
+  }
+  private lensSnapped = false
+  /** 0..1 strength of the edges, hull and labels while a regroup runs. */
+  private lensChrome = 1
+  /** 0..1 strength of the whole field during a dissolve. */
+  private lensFade = 1
+  /** A short highlight on the lit cluster in place of motion. */
+  private litPulseUntil = 0
   private darkMode = true
   private visibleThumbs = 0
   /** Region that currently owns the hull. Exposed for the dev-only tests. */
@@ -651,6 +640,7 @@ export class FieldScene {
   ): void {
     const changedSelection = selectedId !== this.selectedId
     const changedLens = litIds !== this.lit || queryRegion !== this.queryRegion
+    const previousLit = this.lit
     this.lit = litIds
     this.selectedId = selectedId
     this.hoveredId = hoveredId
@@ -663,7 +653,7 @@ export class FieldScene {
       if (this.edgeTierBudget === EDGE_BUDGETS.detail) this.refreshEdgeBudget()
       this.computeNeighbourhood()
     }
-    if (changedLens) this.applyLens()
+    if (changedLens) this.applyLens(previousLit)
     this.applyHighlight()
     if (changedSelection) {
       this.pulseUntil = selectedId && !this.reducedMotion ? performance.now() + PULSE_MS : 0
@@ -712,15 +702,16 @@ export class FieldScene {
 
   /** Ease the camera to a point. Slow-in, slow-out, and a duration that grows
       with the distance travelled, so short hops stay short. */
-  private focusOn(x: number, y: number, zoom: number): void {
+  private focusOn(x: number, y: number, zoom: number, duration?: number): number {
     if (this.reducedMotion) {
       this.focusMove = null
       this.camX = this.targetCamX = x
       this.camY = this.targetCamY = y
       this.zoom = this.targetZoom = zoom
-      return
+      return 0
     }
     const distance = Math.hypot(x - this.camX, y - this.camY) * this.zoom
+    const ms = duration ?? clamp(700 + distance * 0.9, 800, 1300)
     this.focusMove = {
       fromX: this.camX,
       fromY: this.camY,
@@ -729,8 +720,9 @@ export class FieldScene {
       toY: y,
       toZoom: zoom,
       start: performance.now(),
-      duration: clamp(700 + distance * 0.9, 800, 1300),
+      duration: ms,
     }
+    return ms
   }
 
   private computeNeighbourhood(): void {
@@ -771,8 +763,14 @@ export class FieldScene {
 
   // ---- query lens ----------------------------------------------------------
 
-  /** Compute targets once, off the paint path, then let the renderer tween. */
-  private applyLens(): void {
+  /**
+   * Compute targets once, off the paint path, then let the renderer play the
+   * change in stages: edges, hull and labels fade back, the camera moves if it
+   * must, nodes move together with a symmetric ease, then the chrome returns.
+   * A change too big to follow, or any change under reduced motion, dissolves
+   * instead of moving.
+   */
+  private applyLens(previousLit: Set<string> = new Set()): void {
     if (!this.order.length) return
     const targets = computeLensTargets(
       this.order.map((node) => ({
@@ -780,10 +778,12 @@ export class FieldScene {
         x: node.homeX,
         y: node.homeY,
         z: node.homeZ,
+        group: node.asset.region,
       })),
       this.lit,
     )
-    const now = performance.now()
+    let farthest = 0
+    const shiftByGroup = new Map<string, number>()
     for (const node of this.order) {
       const target = targets.get(node.asset.id)
       if (!target) continue
@@ -793,17 +793,65 @@ export class FieldScene {
       node.lensToX = target.x
       node.lensToY = target.y
       node.lensToZ = target.z
-      node.lensDelay = target.delay
-      node.lensDuration = 560 + (target.delay / 260) * 240
+      node.lensDelay = 0
+      const shift = Math.hypot(target.x - node.x, target.y - node.y)
+      farthest = Math.max(farthest, shift)
+      const key = this.lit.has(node.asset.id) ? '\u0000lit' : node.asset.region
+      shiftByGroup.set(key, Math.max(shiftByGroup.get(key) ?? 0, shift))
     }
-    this.lensStart = now
+    // Unmatched clusters that visibly move. The gathering matches are what the
+    // eye follows, so they don't count. Past about four, nobody can follow.
+    shiftByGroup.delete('\u0000lit')
+    const moving = [...shiftByGroup.values()].filter((shift) => shift > LENS_VISIBLE_SHIFT).length
+    let shared = 0
+    for (const id of this.lit) if (previousLit.has(id)) shared += 1
+    const replaced =
+      previousLit.size > 0 &&
+      this.lit.size > 0 &&
+      shared / Math.max(previousLit.size, this.lit.size) < 0.5
+    const dissolve = this.reducedMotion || moving > LENS_MAX_MOVING || replaced
+
+    const camera = this.lit.size ? this.queryFocus() : 0
+    const clearing = !this.lit.size
+    if (dissolve) {
+      const half = this.reducedMotion ? 90 : 125
+      this.lensPlan = {
+        mode: 'dissolve',
+        camera,
+        exit: half,
+        moveStart: camera + half,
+        move: 0,
+        enterStart: camera + half,
+        enter: half,
+        end: camera + half * 2,
+      }
+      // Under reduced motion the lit cluster gets a short highlight instead.
+      this.litPulseUntil =
+        this.reducedMotion && this.lit.size ? performance.now() + camera + half * 2 + LIT_PULSE_MS : 0
+      if (this.litPulseUntil) this.lensPlan.end += LIT_PULSE_MS
+    } else {
+      const exit = clearing ? 150 : 180
+      const move = clearing
+        ? 550
+        : clamp(600 + farthest * this.zoom * 0.6, 700, 1000)
+      const moveStart = Math.max(camera, exit * 0.6)
+      const enterStart = moveStart + move - 200
+      this.lensPlan = {
+        mode: 'move',
+        camera,
+        exit,
+        moveStart,
+        move,
+        enterStart,
+        enter: 280,
+        end: Math.max(moveStart + move, enterStart + 280),
+      }
+      this.litPulseUntil = 0
+    }
+    this.lensStart = performance.now()
+    this.lensSnapped = false
     this.lensRunning = true
-    if (this.reducedMotion) {
-      this.snapLens()
-      this.lensRunning = false
-    }
-    if (this.lit.size) this.scheduleQueryFocus()
-    else this.clearQueryFocus()
+    this.dirty = true
   }
 
   private snapLens(): void {
@@ -816,50 +864,67 @@ export class FieldScene {
   }
 
   private updateLens(now: number): void {
-    let done = true
-    for (const node of this.order) {
-      const local = now - this.lensStart - node.lensDelay
-      const t = clamp(local / Math.max(1, node.lensDuration), 0, 1)
-      const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
-      node.x = node.lensFromX + (node.lensToX - node.lensFromX) * e
-      node.y = node.lensFromY + (node.lensToY - node.lensFromY) * e
-      node.z = node.lensFromZ + (node.lensToZ - node.lensFromZ) * e
-      if (t < 1) done = false
-    }
-    if (done) this.lensRunning = false
-  }
-
-  private clearQueryFocus(): void {
-    if (this.queryFocusTimer !== null) window.clearTimeout(this.queryFocusTimer)
-    this.queryFocusTimer = null
-  }
-
-  /** Move the camera only when most of the winning region is off-screen. */
-  private scheduleQueryFocus(): void {
-    this.clearQueryFocus()
-    if (!this.queryRegion || !this.lit.size) return
-    this.queryFocusTimer = window.setTimeout(() => {
-      this.queryFocusTimer = null
-      if (this.disposed || !this.queryRegion || !this.lit.size) return
-      const nodes = this.order.filter((node) => node.asset.region === this.queryRegion)
-      if (!nodes.length) return
-      const left = 40
-      const right = Math.max(left + 1, this.width - this.insetRight - 40)
-      const top = 40
-      const bottom = Math.max(top + 1, this.height - 40)
-      let visible = 0
-      for (const node of nodes) {
-        if (node.sx >= left && node.sx <= right && node.sy >= top && node.sy <= bottom) {
-          visible += 1
+    const plan = this.lensPlan
+    const t = now - this.lensStart
+    const progress = (from: number, length: number) => clamp((t - from) / Math.max(1, length), 0, 1)
+    if (plan.mode === 'dissolve') {
+      if (t < plan.moveStart) {
+        this.lensFade = 1 - 0.85 * progress(plan.camera, plan.exit)
+      } else {
+        if (!this.lensSnapped) {
+          this.snapLens()
+          this.lensSnapped = true
         }
+        this.lensFade = 0.15 + 0.85 * progress(plan.enterStart, plan.enter)
       }
-      if (visible / nodes.length >= 0.5) return
-      const centre = nodes.reduce(
-        (sum, node) => ({ x: sum.x + node.homeX / nodes.length, y: sum.y + node.homeY / nodes.length }),
-        { x: 0, y: 0 },
-      )
-      this.focusOn(centre.x, centre.y, this.zoom)
-    }, 300)
+      this.lensChrome = 1
+    } else {
+      // Symmetric slow-in, slow-out for the move, so speed is predictable.
+      const p = progress(plan.moveStart, plan.move)
+      const e = 0.5 - 0.5 * Math.cos(Math.PI * p)
+      for (const node of this.order) {
+        node.x = node.lensFromX + (node.lensToX - node.lensFromX) * e
+        node.y = node.lensFromY + (node.lensToY - node.lensFromY) * e
+        node.z = node.lensFromZ + (node.lensToZ - node.lensFromZ) * e
+      }
+      this.lensChrome =
+        t < plan.enterStart
+          ? 1 - (1 - LENS_CHROME_LOW) * progress(0, plan.exit)
+          : LENS_CHROME_LOW + (1 - LENS_CHROME_LOW) * progress(plan.enterStart, plan.enter)
+      this.lensFade = 1
+    }
+    if (t >= plan.end) {
+      if (!this.lensSnapped && plan.mode === 'dissolve') this.snapLens()
+      this.lensRunning = false
+      this.lensChrome = 1
+      this.lensFade = 1
+    }
+  }
+
+  /** Decide on the camera when the query lands, not after the nodes settle:
+      move only when most of the winning region is off-screen, and move first.
+      Returns how long the camera move takes, or 0. */
+  private queryFocus(): number {
+    if (!this.queryRegion || !this.lit.size) return 0
+    const nodes = this.order.filter((node) => node.asset.region === this.queryRegion)
+    if (!nodes.length) return 0
+    const left = 40
+    const right = Math.max(left + 1, this.width - this.insetRight - 40)
+    const top = 40
+    const bottom = Math.max(top + 1, this.height - 40)
+    let visible = 0
+    for (const node of nodes) {
+      if (node.sx >= left && node.sx <= right && node.sy >= top && node.sy <= bottom) {
+        visible += 1
+      }
+    }
+    if (visible / nodes.length >= 0.5) return 0
+    const centre = nodes.reduce(
+      (sum, node) => ({ x: sum.x + node.homeX / nodes.length, y: sum.y + node.homeY / nodes.length }),
+      { x: 0, y: 0 },
+    )
+    const distance = Math.hypot(centre.x - this.camX, centre.y - this.camY) * this.zoom
+    return this.focusOn(centre.x, centre.y, this.zoom, clamp(0.8 * (500 + distance * 0.6), 400, 700))
   }
 
   /** Centre the cloud on the origin and rescale it to SPREAD_TARGET. */
@@ -972,8 +1037,6 @@ export class FieldScene {
 
   destroy(): void {
     this.disposed = true
-    if (this.queryFocusTimer !== null) window.clearTimeout(this.queryFocusTimer)
-    this.queryFocusTimer = null
     this.unbind()
     this.observer?.disconnect()
     this.observer = null
@@ -1482,13 +1545,31 @@ export class FieldScene {
           const a = this.nodes.get(relation.source)
           const b = this.nodes.get(relation.target)
           if (!a || !b || a.sx < -9000 || b.sx < -9000) continue
-          const distance = this.segmentDistance(x, y, a.sx, a.sy, b.sx, b.sy)
+          const distance = this.arcDistance(x, y, a, b)
           if (distance < bestDistance) {
             bestDistance = distance
             best = relation
           }
         }
       }
+    }
+    return best
+  }
+
+  /** Distance from a point to an edge's arc, by short chords along it. */
+  private arcDistance(px: number, py: number, a: SceneNode, b: SceneNode): number {
+    const c = this.edgeControl(a, b)
+    let best = Infinity
+    let ax = a.sx
+    let ay = a.sy
+    for (let i = 1; i <= ARC_CHORDS; i += 1) {
+      const t = i / ARC_CHORDS
+      const u = 1 - t
+      const bx = u * u * a.sx + 2 * u * t * c.x + t * t * b.sx
+      const by = u * u * a.sy + 2 * u * t * c.y + t * t * b.sy
+      best = Math.min(best, this.segmentDistance(px, py, ax, ay, bx, by))
+      ax = bx
+      ay = by
     }
     return best
   }
@@ -1526,11 +1607,13 @@ export class FieldScene {
       const b = this.nodes.get(relation.target)
       if (!a || !b || a.sx < -9000 || b.sx < -9000) continue
       let last = ''
+      const c = this.edgeControl(a, b)
       for (let sample = 0; sample <= EDGE_SAMPLES; sample += 1) {
         const t = sample / EDGE_SAMPLES
-        const key = `${Math.floor((a.sx + (b.sx - a.sx) * t) / HIT_CELL)},${Math.floor(
-          (a.sy + (b.sy - a.sy) * t) / HIT_CELL,
-        )}`
+        const u = 1 - t
+        const ex = u * u * a.sx + 2 * u * t * c.x + t * t * b.sx
+        const ey = u * u * a.sy + 2 * u * t * c.y + t * t * b.sy
+        const key = `${Math.floor(ex / HIT_CELL)},${Math.floor(ey / HIT_CELL)}`
         if (key === last) continue
         last = key
         const bucket = this.edgeGrid.get(key)
@@ -1731,26 +1814,36 @@ export class FieldScene {
     this.setHoveredEdge(null, this.tooltipPoint)
   }
 
-  private dashedLine(
-    g: Graphics,
-    x1: number,
-    y1: number,
-    x2: number,
-    y2: number,
-  ): void {
-    const dx = x2 - x1
-    const dy = y2 - y1
-    const length = Math.hypot(dx, dy)
+  /** Dashes laid along the same arc a solid edge would follow. */
+  private dashedArc(g: Graphics, a: SceneNode, b: SceneNode): void {
+    const c = this.edgeControl(a, b)
+    const length = Math.hypot(b.sx - a.sx, b.sy - a.sy)
     if (length < 1) return
     const dash = 5
-    const step = dash + 4
-    const ux = dx / length
-    const uy = dy / length
-    for (let d = 0; d < length; d += step) {
-      const end = Math.min(d + dash, length)
-      g.moveTo(x1 + ux * d, y1 + uy * d).lineTo(x1 + ux * end, y1 + uy * end)
+    const gap = 4
+    const steps = Math.max(8, Math.ceil(length / 3))
+    let px = a.sx
+    let py = a.sy
+    let along = 0
+    let drawing = true
+    g.moveTo(px, py)
+    for (let i = 1; i <= steps; i += 1) {
+      const t = i / steps
+      const u = 1 - t
+      const x = u * u * a.sx + 2 * u * t * c.x + t * t * b.sx
+      const y = u * u * a.sy + 2 * u * t * c.y + t * t * b.sy
+      along += Math.hypot(x - px, y - py)
+      if (drawing) g.lineTo(x, y)
+      else g.moveTo(x, y)
+      if (along >= (drawing ? dash : gap)) {
+        along = 0
+        drawing = !drawing
+      }
+      px = x
+      py = y
     }
   }
+
 
   // ---- render --------------------------------------------------------------
 
@@ -1917,6 +2010,8 @@ export class FieldScene {
             (IMAGE_MID - IMAGE_MIN)
         : Math.min(IMAGE_MAX, IMAGE_MID + (relative - TIER_DETAIL) * 30)
     const focusActive = Boolean(this.selectedId) || this.lit.size > 0
+    // Under reduced motion the lit cluster glows briefly in place of moving.
+    const litPulse = now < this.litPulseUntil ? clamp((this.litPulseUntil - now) / LIT_PULSE_MS, 0, 1) : 0
     const margin = 120
     let visibleThumbs = 0
     this.thumbStartsThisFrame = 0
@@ -2028,12 +2123,19 @@ export class FieldScene {
       const glowSize = node.screenRadius * 3.4
       glow.width = glowSize
       glow.height = glowSize
-      glow.alpha = selected ? 0.2 : 0
+      glow.alpha = selected ? 0.2 : lit && now < this.litPulseUntil ? 0.22 * litPulse : 0
       glow.zIndex = -point.depth - 0.5
     }
 
     this.drawRegions()
     this.drawEdges()
+    // While a regroup runs, edges and the hull step back so the moving
+    // clusters read first; a dissolve fades the whole field.
+    this.edgeLayer.alpha = this.lensChrome * this.lensFade
+    this.dashLayer.alpha = this.lensChrome * this.lensFade
+    this.regionHull.alpha = this.lensChrome * this.lensFade
+    this.regionTintLayer.alpha = this.lensFade
+    this.nodeLayer.alpha = this.lensFade
     this.rebuildSpatialIndex()
     this.visibleThumbs = visibleThumbs
 
@@ -2076,7 +2178,8 @@ export class FieldScene {
       this.label.position.set(labelX, focusNode.sy - (this.labelSub.visible ? 4 : 0))
       this.label.visible = true
       this.labelSub.position.set(labelX, focusNode.sy + 7)
-      const targetAlpha = this.hoveredId === focusNode.asset.id ? 0.96 : selected ? 0.72 : 0.52
+      const targetAlpha =
+        (this.hoveredId === focusNode.asset.id ? 0.96 : selected ? 0.72 : 0.52) * this.lensChrome
       this.label.alpha = ease(this.label.alpha, targetAlpha, 0.2, 0.004)
       this.labelSub.alpha = ease(this.labelSub.alpha, targetAlpha * 0.62, 0.2, 0.004)
       this.labelEasing =
@@ -2111,7 +2214,23 @@ export class FieldScene {
     return node.markR + 2
   }
 
-  /** Add one trimmed segment to a path. Returns false when the nodes overlap. */
+  /** The control point of the gentle arc between two nodes. The bow side is
+      fixed by the pair's ids, so an edge keeps its shape whichever end is
+      listed first, and it is derived from the current positions each frame,
+      so the curve can never drift loose from its nodes during a move. */
+  private edgeControl(a: SceneNode, b: SceneNode): ScreenPoint {
+    const dx = b.sx - a.sx
+    const dy = b.sy - a.sy
+    const length = Math.hypot(dx, dy)
+    const mx = (a.sx + b.sx) / 2
+    const my = (a.sy + b.sy) / 2
+    if (length < 1) return { x: mx, y: my }
+    const side = a.asset.id < b.asset.id ? 1 : -1
+    const bend = Math.min(length * EDGE_BEND, EDGE_BEND_MAX) * side
+    return { x: mx - (dy / length) * bend, y: my + (dx / length) * bend }
+  }
+
+  /** Add one trimmed arc to a path. Returns false when the nodes overlap. */
   private segment(g: Graphics, a: SceneNode, b: SceneNode): boolean {
     const dx = b.sx - a.sx
     const dy = b.sy - a.sy
@@ -2122,8 +2241,44 @@ export class FieldScene {
     const startT = this.exitDistance(a, ux, uy)
     const endT = length - this.exitDistance(b, -ux, -uy)
     if (endT - startT < 2) return false
-    g.moveTo(a.sx + ux * startT, a.sy + uy * startT).lineTo(a.sx + ux * endT, a.sy + uy * endT)
+    // The piece of the full arc between the two trims is itself a quadratic.
+    const t0 = startT / length
+    const t1 = endT / length
+    const c = this.edgeControl(a, b)
+    const point = (t: number): ScreenPoint => {
+      const u = 1 - t
+      return {
+        x: u * u * a.sx + 2 * u * t * c.x + t * t * b.sx,
+        y: u * u * a.sy + 2 * u * t * c.y + t * t * b.sy,
+      }
+    }
+    const p0 = point(t0)
+    const p2 = point(t1)
+    const w0 = (1 - t0) * (1 - t1)
+    const w1 = (1 - t0) * t1 + t0 * (1 - t1)
+    const w2 = t0 * t1
+    g.moveTo(p0.x, p0.y).quadraticCurveTo(
+      w0 * a.sx + w1 * c.x + w2 * b.sx,
+      w0 * a.sy + w1 * c.y + w2 * b.sy,
+      p2.x,
+      p2.y,
+    )
     return true
+  }
+
+  /** Stroke a bright edge over a ground-coloured casing a little wider. */
+  private casedStroke(
+    g: Graphics,
+    a: SceneNode,
+    b: SceneNode,
+    width: number,
+    color: number,
+    alpha: number,
+  ): void {
+    if (!this.segment(g, a, b)) return
+    g.stroke({ width: width + EDGE_CASING, color: this.colors.ground, alpha: 0.85 })
+    this.segment(g, a, b)
+    g.stroke({ width, color, alpha })
   }
 
   private drawEdges(): void {
@@ -2167,7 +2322,7 @@ export class FieldScene {
       // Trait and group edges claim shared vocabulary, not likeness. Dashes
       // keep that distinction visible without a second colour.
       if (relation.kind === 'trait' || relation.kind === 'group') {
-        this.dashedLine(dash, a.sx, a.sy, b.sx, b.sy)
+        this.dashedArc(dash, a, b)
         hasDash = true
       } else {
         const key = Math.round(litAlpha * 50)
@@ -2196,9 +2351,7 @@ export class FieldScene {
       if (this.segment(edge, a, b)) {
         edge.stroke({ width: 3.2 + strength * 1.4, color: c.signal, alpha: 0.05 + strength * 0.04 })
       }
-      if (this.segment(edge, a, b)) {
-        edge.stroke({ width: 1.1 + strength * 0.9, color: c.signalHi, alpha: 0.32 + strength * 0.4 })
-      }
+      this.casedStroke(edge, a, b, 1.1 + strength * 0.9, c.signalHi, 0.32 + strength * 0.4)
     }
 
     // The selected reference's links, strongest first and capped, drawn
@@ -2215,8 +2368,7 @@ export class FieldScene {
         const b = this.nodes.get(relation.target)
         if (!visible(a) || !visible(b)) continue
         const strength = clamp(relation.a ?? 0.4, 0, 1)
-        if (!this.segment(edge, a, b)) continue
-        edge.stroke({ width: 1.6 + strength * 0.8, color: c.signalHi, alpha })
+        this.casedStroke(edge, a, b, 1.6 + strength * 0.8, c.signalHi, alpha)
       }
     }
 
@@ -2226,9 +2378,7 @@ export class FieldScene {
     if (focusEdge) {
       const a = this.nodes.get(focusEdge.source)
       const b = this.nodes.get(focusEdge.target)
-      if (visible(a) && visible(b) && this.segment(edge, a, b)) {
-        edge.stroke({ width: 2.4, color: c.signalHi, alpha: 0.95 })
-      }
+      if (visible(a) && visible(b)) this.casedStroke(edge, a, b, 2.4, c.signalHi, 0.95)
     }
   }
 
