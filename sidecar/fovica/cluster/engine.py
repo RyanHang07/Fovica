@@ -465,7 +465,7 @@ class ClusterEngine:
             evidence.append({'assetId': a['id'], 'reason': reason})
 
         winner_region_def = next((r for r in self.region_list if r['id'] == winner['region']['id']), self.region_list[0] if self.region_list else None)
-        near_misses = make_near_misses(cluster_ids, slots, assets)
+        near_misses = self.make_near_misses(cluster_ids, slots, assets)
         facet_chips = self.facet_chips(member_assets if conjunction else cluster_assets, slots, {})
 
         return {
@@ -535,7 +535,8 @@ class ClusterEngine:
             missing = next((s for s in slots if not self.slot_matches(a, s)), None)
             if not missing:
                 continue
-            actual = a.get('facets', {}).get(missing['facet'], [None])[0]
+            values = a.get('facets', {}).get(missing['facet']) or []
+            actual = values[0] if values else None
             result.append({
                 'assetId': a['id'],
                 'label': a['label'],
@@ -591,29 +592,3 @@ def label_list(slots):
     if not slots:
         return 'the query'
     return ' and '.join(s['label'].lower() for s in slots)
-
-
-def make_near_misses(cluster_ids, slots, assets, limit=3):
-    if not slots or len(slots) < 2:
-        return []
-    result = []
-    for a in assets:
-        if a['id'] in cluster_ids:
-            continue
-        hits = sum(1 for s in slots if s['value'] in a.get('facets', {}).get(s['facet'], []))
-        if hits != 1:
-            continue
-        missing = next((s for s in slots if s['value'] not in a.get('facets', {}).get(s['facet'], [])), None)
-        if not missing:
-            continue
-        actual_vals = a.get('facets', {}).get(missing['facet'], [])
-        actual = actual_vals[0] if actual_vals else None
-        result.append({
-            'assetId': a['id'],
-            'label': a['label'],
-            'actual': (actual and None) or 'no value',
-            'reason': f"Looks close, but is {'unlabelled' if not actual else actual.lower()}, not {missing['label'].lower()}.",
-        })
-        if len(result) >= limit:
-            break
-    return result

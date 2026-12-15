@@ -239,3 +239,35 @@ changes.
 
 A screenshot at 1440×900 looks the same as before.
 Browser suite: 70 passed.
+
+## A-009 Near misses say "no value" and show raw slugs
+
+**Symptom.** With the sidecar, a near miss under the answer reads
+"Looks close, but is serif_didone, not grotesque." and its value chip reads
+"no value", even when the reference does carry a value.
+
+**Root cause probed.** `ClusterEngine.build` called a module-level copy of
+`make_near_misses`, not the class method of the same name. The copy set
+`actual` with `(actual and None) or 'no value'`, which is always "no value",
+and put the raw facet slug into the reason. The class method had the right
+wording but had never run, and it hid a second bug: a reference whose facet
+list is present but empty raised `IndexError` (the "wide font" query hits
+this). The app's own fixture engine in `app/src/lib/query.ts` already words
+it correctly, so only the sidecar differed.
+
+**Spec.** `build` calls the class method, the module copy is deleted, and an
+empty facet list counts as unlabelled instead of crashing. Output shape is
+unchanged (`assetId`, `label`, `actual`, `reason`).
+
+**Test.** `test_near_misses_name_the_value_each_reference_has` builds three
+queries and checks that `actual` is the readable label of the value the
+reference carries and that no reason holds an underscore. It fails on two
+of three queries before the fix.
+
+| Query | Before | After |
+| --- | --- | --- |
+| font sans | "no value", "is serif_didone" | "Didone", "is didone" |
+| didone editorial | "no value", "is type_specimen" | "Type specimen", "is type specimen" |
+| wide font | "unlabelled" (via the copy) | "unlabelled", no crash |
+
+Sidecar suite: 61 passed, 2 skipped.
