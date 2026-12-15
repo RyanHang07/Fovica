@@ -253,6 +253,26 @@ interface ApiReviewQueue {
   counts: ReviewQueueResponse['counts']
 }
 
+/** Verdict, edit and retry answer with the queue nested beside what changed
+    and what was refused. */
+interface ApiReviewMutation {
+  queue: ApiReviewQueue
+  errors?: Array<{ asset_id?: string; facet?: string; error: string }>
+}
+
+function normaliseReviewMutation(raw: ApiReviewMutation | ApiReviewQueue): ReviewQueueResponse {
+  const queue = 'queue' in raw && raw.queue ? raw.queue : (raw as ApiReviewQueue)
+  const errors = 'errors' in raw && Array.isArray(raw.errors) ? raw.errors : []
+  return {
+    ...normaliseReviewQueue(queue),
+    errors: errors.map((entry) => ({
+      assetId: entry.asset_id ?? '',
+      facet: entry.facet,
+      error: entry.error,
+    })),
+  }
+}
+
 function normaliseReviewItem(raw: ApiReviewItem): ReviewItem {
   const thumbnail = raw.thumbnail
   return {
@@ -302,7 +322,7 @@ export interface ReviewVerdictInput {
 export async function submitReviewVerdict(
   claims: ReviewVerdictInput[],
 ): Promise<ReviewQueueResponse> {
-  const raw = await apiFetch<ApiReviewQueue>('/api/v1/review/verdict', {
+  const raw = await apiFetch<ApiReviewMutation>('/api/v1/review/verdict', {
     method: 'POST',
     body: JSON.stringify({
       items: claims.map((claim) => ({
@@ -314,7 +334,7 @@ export async function submitReviewVerdict(
       })),
     }),
   })
-  return normaliseReviewQueue(raw)
+  return normaliseReviewMutation(raw)
 }
 
 export interface ReviewEditInput {
@@ -327,7 +347,7 @@ export interface ReviewEditInput {
 export async function editReviewValue(
   changes: ReviewEditInput[],
 ): Promise<ReviewQueueResponse> {
-  const raw = await apiFetch<ApiReviewQueue>('/api/v1/review/edit', {
+  const raw = await apiFetch<ApiReviewMutation>('/api/v1/review/edit', {
     method: 'POST',
     body: JSON.stringify({
       items: changes.map((change) => ({
@@ -338,15 +358,15 @@ export async function editReviewValue(
       })),
     }),
   })
-  return normaliseReviewQueue(raw)
+  return normaliseReviewMutation(raw)
 }
 
 export async function retryReviewJobs(
   jobIds: string[],
 ): Promise<ReviewQueueResponse> {
-  const raw = await apiFetch<ApiReviewQueue>('/api/v1/review/retry', {
+  const raw = await apiFetch<ApiReviewMutation>('/api/v1/review/retry', {
     method: 'POST',
     body: JSON.stringify({ job_ids: jobIds }),
   })
-  return normaliseReviewQueue(raw)
+  return normaliseReviewMutation(raw)
 }

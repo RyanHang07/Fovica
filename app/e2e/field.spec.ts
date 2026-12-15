@@ -845,3 +845,69 @@ test('query lens: gathers matches, hull follows the winner, home restores exactl
     )
     .toBe(during.other)
 })
+
+test('tags: add from known values, remove, and step to the next reference without leaving the box', async ({
+  page,
+}) => {
+  await page.goto('/')
+  await waitForMap(page)
+  await page.locator('.fld-tile').first().click()
+  await expect(page.locator('.asset-detail')).toBeVisible()
+  const position = page.locator('.asset-step-position')
+  await expect(position).toHaveText('1 of 120')
+
+  // T puts the cursor in the tag box.
+  await page.locator('.asset-title').click()
+  await page.keyboard.press('t')
+  const box = page.getByRole('combobox', { name: 'Add a tag' })
+  await expect(box).toBeFocused()
+
+  // Unknown text never becomes a tag.
+  await box.fill('zzzz')
+  await expect(page.locator('.asset-tag-empty')).toHaveText('No matching tag')
+  await page.keyboard.press('Enter')
+  await expect(box).toHaveValue('zzzz')
+
+  // A known value is picked from the list and saved.
+  const chips = page.locator('.asset-tag-chip')
+  const before = await chips.count()
+  await box.fill('bl')
+  const option = page.getByRole('option').first()
+  await expect(option).toBeVisible()
+  const label = (await option.locator('.asset-tag-option-label').textContent())!.trim()
+  const replaces = (await option.locator('.asset-tag-option-facet').textContent())!.includes('replaces')
+  await page.keyboard.press('Enter')
+  await expect(page.locator('.asset-tag-status')).toHaveText('Saved')
+  await expect(box).toHaveValue('')
+  await expect(page.locator('.asset-tag-chip', { hasText: label })).toHaveCount(1)
+  await expect(chips).toHaveCount(replaces ? before : before + 1)
+
+  // Escape in the box clears it but keeps the reference open.
+  await box.fill('po')
+  await page.keyboard.press('Escape')
+  await expect(box).toHaveValue('')
+  await expect(page.locator('.asset-detail')).toBeVisible()
+
+  // Remove a tag with its own button.
+  const count = await chips.count()
+  await page.locator('.asset-tag-remove').first().click()
+  await expect(chips).toHaveCount(count - 1)
+
+  // Alt+Down steps to the next reference and keeps the cursor in the box.
+  await box.focus()
+  await page.keyboard.press('Alt+ArrowDown')
+  await expect(position).toHaveText('2 of 120')
+  await expect(box).toBeFocused()
+
+  // J and K step from anywhere outside a text field.
+  await page.locator('.asset-title').click()
+  await page.keyboard.press('j')
+  await expect(position).toHaveText('3 of 120')
+  await page.keyboard.press('k')
+  await expect(position).toHaveText('2 of 120')
+
+  // The edit stayed on the first reference.
+  await page.getByRole('button', { name: 'Previous reference' }).click()
+  await expect(position).toHaveText('1 of 120')
+  await expect(page.locator('.asset-tag-chip', { hasText: label })).toHaveCount(1)
+})

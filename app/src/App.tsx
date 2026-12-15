@@ -6,6 +6,7 @@ import { ReviewQueue } from './review/ReviewQueue'
 import { CaptureInbox } from './capture/CaptureInbox'
 import { Settings } from './settings/Settings'
 import { AssetDetail } from './asset/AssetDetail'
+import { withTagEdits } from './asset/tags'
 import { AnswerCard } from './answer/AnswerCard'
 import { FieldCanvas } from './field/FieldCanvas'
 import { Controller } from './field/Controller'
@@ -65,9 +66,10 @@ function Shell() {
     rejectReview,
     acceptAll,
     rejectAll,
-    editReview,
     retryReview,
     reviewVerdict,
+    tagEdits,
+    editTags,
     retryCapture,
     importPaths,
     captureUrl,
@@ -195,7 +197,9 @@ function Shell() {
   const inboxCount = captures.filter(
     (item) => item.status === 'needs-review' || item.status === 'failed',
   ).length
-  const detailAsset = allAssets.find((asset) => asset.id === detailAssetId) ?? null
+  const foundDetail = allAssets.find((asset) => asset.id === detailAssetId) ?? null
+  const detailAsset = foundDetail ? withTagEdits(foundDetail, tagEdits[foundDetail.id]) : null
+  const [focusTagsKey, setFocusTagsKey] = useState(0)
 
   const kindCounts = useMemo(() => countKinds(allAssets), [allAssets])
 
@@ -246,6 +250,36 @@ function Shell() {
   }, [libraryStatus, librarySort, matches, panelAssets])
 
   const litIds = useMemo(() => new Set(result?.memberIds ?? []), [result])
+
+  // The open reference steps through the list it was opened from, so tagging
+  // a batch never means going back to the grid between items.
+  const stepIds = useMemo(() => {
+    if (navPage === 'approve') return [...new Set(reviewItems.map((item) => item.assetId))]
+    if (navPage === 'library') return libraryAssets.map((asset) => asset.id)
+    return panelAssets.map((asset) => asset.id)
+  }, [navPage, reviewItems, libraryAssets, panelAssets])
+  const stepIndex = detailAssetId ? stepIds.indexOf(detailAssetId) : -1
+  const stepTo = (offset: number) => {
+    const id = stepIds[stepIndex + offset]
+    if (!id) return
+    setDetailAssetId(id)
+    selectNode(id)
+  }
+
+  // T on a selected node opens it with the cursor in the tag box.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== 't' || event.defaultPrevented) return
+      if (event.altKey || event.ctrlKey || event.metaKey || detailAssetId || !selectedId) return
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
+      event.preventDefault()
+      setDetailAssetId(selectedId)
+      setFocusTagsKey((value) => value + 1)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [detailAssetId, selectedId])
 
   // Clicking a reference opens its detail in the window, on whatever page is
   // showing, and selects it on the map.
@@ -476,19 +510,18 @@ function Shell() {
     ) : navPage === 'approve' ? (
       <ReviewQueue
         items={reviewItems}
-        onAccept={acceptReview}
-        onReject={rejectReview}
-        onAcceptAll={acceptAll}
-        onRejectAll={rejectAll}
+        onAccept={(item) => void acceptReview(item).then((problem) => problem && setToast(problem))}
+        onReject={(item) => void rejectReview(item).then((problem) => problem && setToast(problem))}
+        onAcceptAll={(items) => void acceptAll(items).then((problem) => problem && setToast(problem))}
+        onRejectAll={(items) => void rejectAll(items).then((problem) => problem && setToast(problem))}
         onEdit={(item, nextValue) => {
           if (!item.facet) return
-          editReview({
-            assetId: item.assetId,
-            facet: item.facet,
-            fromValue: item.value || undefined,
-            toValue: nextValue || undefined,
-          })
-          setToast(nextValue ? `${item.label} updated` : `${item.valueLabel} removed`)
+          void editTags(item.assetId, item.facet, {
+            remove: item.value || undefined,
+            add: nextValue || undefined,
+          }).then((problem) =>
+            setToast(problem ?? (nextValue ? `${item.label} updated` : `${item.valueLabel} removed`)),
+          )
         }}
         onRetry={retryReview}
         onRetryAll={(items) => items.forEach(retryReview)}
@@ -586,17 +619,25 @@ function Shell() {
                 }}
                 onReanalyze={() => setToast('Queued for the next agent batch')}
                 onAcceptConcept={(assetId, facet, value) => {
-                  reviewVerdict({ assetId, facet, value, verdict: 'accepted' })
-                  setToast('Concept accepted')
+                  void reviewVerdict({ assetId, facet, value, verdict: 'accepted' }).then((problem) =>
+                    setToast(problem ?? 'Concept accepted'),
+                  )
                 }}
                 onRejectConcept={(assetId, facet, value) => {
-                  reviewVerdict({ assetId, facet, value, verdict: 'rejected' })
-                  setToast('Concept rejected. It will not return.')
+                  void reviewVerdict({ assetId, facet, value, verdict: 'rejected' }).then((problem) =>
+                    setToast(problem ?? 'Concept rejected. It will not return.'),
+                  )
                 }}
                 onEditConcept={(assetId, facet, fromValue, toValue) => {
-                  editReview({ assetId, facet, fromValue, toValue })
-                  setToast('Concept updated')
+                  void editTags(assetId, facet, { remove: fromValue, add: toValue }).then((problem) =>
+                    setToast(problem ?? 'Concept updated'),
+                  )
                 }}
+                onEditTags={editTags}
+                onPrev={stepIndex > 0 ? () => stepTo(-1) : undefined}
+                onNext={stepIndex >= 0 && stepIndex < stepIds.length - 1 ? () => stepTo(1) : undefined}
+                position={stepIndex >= 0 ? `${stepIndex + 1} of ${stepIds.length}` : undefined}
+                focusTagsKey={focusTagsKey}
               />
             ) : null
           }
@@ -622,7 +663,11 @@ function Shell() {
           <button type="button" onClick={() => setResetKey((value) => value + 1)}>
             Fit
           </button>
-          <span className="fld-hud-hint">Drag to orbit · Scroll to zoom · Click a node · Double-click to focus</span>
+          <span className="fld-hud-hint">
+            {selectedId && !detailAssetId
+              ? 'T to tag · Double-click to focus · Drag to orbit'
+              : 'Drag to orbit · Scroll to zoom · Click a node · Double-click to focus'}
+          </span>
         </div>
       ) : null}
 
