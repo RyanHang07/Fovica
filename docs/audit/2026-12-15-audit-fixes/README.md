@@ -433,3 +433,35 @@ A-008; it reads back as white at 92% opacity, about 5.7:1 in fact).
 Screenshot at 1440×900 matches the existing switch.
 
 Browser suite: 74 passed (with the A-006 and A-011 tests).
+
+## A-003 Map too dark at the default zoom (recheck)
+
+**Symptom in the audit.** At the zoom the app opens on, the map read as almost
+black (p99 luminance 20.9 of 255). The audit traced it to thumbnails served as
+`application/octet-stream`, which Pixi's loader turned into an empty 1×1
+texture, after which the render loop hid the node's dot.
+
+**Root cause probed now.**
+- The content type is fixed in A-017 (`.webp` is mapped explicitly and a test
+  asserts `image/webp`).
+- The map no longer uses Pixi's asset loader. An earlier PR replaced it with
+  `loadMapTexture`, which fetches, decodes with `createImageBitmap` or an
+  image element, and throws if decoding fails. A failure leaves the node as a
+  dot, so an empty texture can no longer hide one.
+
+**Spec.** No code change.
+
+**Test.** Production build (`?audit=1`) against the scratch sidecar, 1440×900,
+dark, served once with the old wrong content type and once fixed. Luminance is
+sampled over the exposed map area as in the audit's own script.
+
+| | Content type | At open: mean, p99 | Zoomed in: thumbnails drawn, empty-but-ready | Zoomed: mean, p99 |
+| --- | --- | --- | --- | --- |
+| Audit, before | octet-stream | 8.3, 20.9 | 0 visible | 9.0, 14.4 |
+| Now, wrong type | octet-stream | 10.5, 132.5 | 88, 0 | 49.5, 201.4 |
+| Now, fixed type | image/webp | 10.5, 132.5 | 95, 0 | 49.5, 201.4 |
+
+At the opening zoom the dots now draw (p99 132, the level the audit measured
+with its forced dot fallback). Chromium on Linux decodes WebP whatever the
+header says, so the Windows WebView difference cannot be reproduced here; the
+content type fix covers it there. Worth a look on the Windows PC.
