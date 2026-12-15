@@ -276,6 +276,52 @@ test('menu: Settings opens as a takeover page', async ({ page }) => {
   await expect(page.locator('.fld-page-title', { hasText: 'Settings' })).toBeVisible()
 })
 
+test('settings: motion follows the system until a choice is made, then keeps it', async ({ page }) => {
+  const reduced = () =>
+    page.evaluate(() => ({
+      dataset: document.documentElement.dataset.reducedMotion === 'true',
+      scene: Boolean((window as unknown as { __fieldScene?: { reducedMotion: boolean } }).__fieldScene?.reducedMotion),
+    }))
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto('/')
+  // A value stored by an earlier build was only ever the OS setting; it is ignored.
+  await page.evaluate(() => localStorage.setItem('fovica.settings.v1', JSON.stringify({ reducedMotion: false })))
+  await page.reload()
+  await waitForMap(page)
+  await expect.poll(reduced).toEqual({ dataset: true, scene: true })
+
+  // Match system tracks the OS while the app is open.
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await expect.poll(reduced).toEqual({ dataset: false, scene: false })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect.poll(reduced).toEqual({ dataset: true, scene: true })
+
+  await page.getByRole('button', { name: 'Menu' }).click()
+  await page.getByRole('menuitem', { name: 'Settings' }).click()
+  await page.getByRole('button', { name: 'Map appearance' }).click()
+  await expect(page.getByRole('radio', { name: /Match system/ })).toBeChecked()
+
+  // An explicit Full outranks the OS and survives a reload.
+  await page.getByRole('radio', { name: /^Full/ }).check()
+  await expect.poll(reduced).toEqual({ dataset: false, scene: false })
+  await page.reload()
+  await waitForMap(page)
+  await expect.poll(reduced).toEqual({ dataset: false, scene: false })
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('fovica.settings.v1') ?? '{}'))
+  expect(stored.motion).toBe('full')
+  expect(stored).not.toHaveProperty('reducedMotion')
+
+  // An explicit Reduce outranks an OS that allows motion.
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.evaluate(() => {
+    const value = JSON.parse(localStorage.getItem('fovica.settings.v1') ?? '{}')
+    localStorage.setItem('fovica.settings.v1', JSON.stringify({ ...value, motion: 'reduce' }))
+  })
+  await page.reload()
+  await waitForMap(page)
+  await expect.poll(reduced).toEqual({ dataset: true, scene: true })
+})
+
 test('settings: edge brightness reaches the scene and persists', async ({ page }) => {
   await page.goto('/')
   await waitForMap(page)

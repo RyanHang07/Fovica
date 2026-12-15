@@ -16,7 +16,7 @@ import {
   Wallet,
   X,
 } from '@phosphor-icons/react'
-import type { AppSettings, FacetDef } from '../types'
+import type { AppSettings, FacetDef, MotionPreference } from '../types'
 import './Settings.css'
 
 export interface SettingsProps {
@@ -66,7 +66,7 @@ const SECTION_COPY: Record<SectionId, { kicker: string; title: string; lede: str
   appearance: {
     kicker: 'Settings / 04',
     title: 'Map appearance',
-    lede: 'Tune the field so the base lines stay readable behind thumbnails when you zoom in.',
+    lede: 'Keep the base lines readable behind thumbnails, and choose how much the field moves.',
   },
   depth: {
     kicker: 'Settings / 05',
@@ -110,6 +110,24 @@ const MODELS: Record<string, { value: string; label: string }[]> = {
     { value: 'local-vision-32b', label: 'Local vision 32B' },
   ],
 }
+
+const MOTION_OPTIONS: { id: MotionPreference; label: string; description: string }[] = [
+  {
+    id: 'system',
+    label: 'Match system',
+    description: 'Follows the reduce motion setting on this computer, and changes when it does.',
+  },
+  {
+    id: 'reduce',
+    label: 'Reduce',
+    description: 'Groups dissolve in place, pages switch without animating, and nothing pulses.',
+  },
+  {
+    id: 'full',
+    label: 'Full',
+    description: 'Every transition plays, whatever this computer is set to.',
+  },
+]
 
 const DEPTH_OPTIONS: Array<{
   id: AppSettings['analysisDepth']
@@ -512,6 +530,37 @@ export function Settings({ settings, facets, onChange, onExport }: SettingsProps
               />
             ))}
           </div>
+
+          <fieldset className="settings-fieldset">
+            <legend className="settings-label">Motion</legend>
+            <div className="settings-radio-list">
+              {MOTION_OPTIONS.map((option) => {
+                const checked = settings.motion === option.id
+                return (
+                  <label
+                    key={option.id}
+                    className="settings-radio-card"
+                    data-checked={checked ? 'true' : undefined}
+                  >
+                    <input
+                      className="settings-radio-input"
+                      type="radio"
+                      name="settings-motion"
+                      value={option.id}
+                      checked={checked}
+                      onChange={() => onChange({ motion: option.id })}
+                    />
+                    <span className="settings-radio-copy">
+                      <span className="settings-radio-top">
+                        <span className="settings-radio-title">{option.label}</span>
+                      </span>
+                      <span className="settings-radio-description">{option.description}</span>
+                    </span>
+                  </label>
+                )
+              })}
+            </div>
+          </fieldset>
 
           <p className="settings-fineprint">
             <Info size={12} aria-hidden="true" />

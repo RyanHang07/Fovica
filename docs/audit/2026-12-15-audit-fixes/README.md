@@ -360,3 +360,39 @@ fails without the fix ("Received: inactive"). Probe after: all three entry
 points return to the exact tile or row.
 
 Browser suite: 71 passed (70 plus the new test).
+
+## A-014 Reduced motion stops following the system
+
+**Symptom.** With the OS set to reduce motion, the first launch respects it.
+From the second launch on, transitions play anyway.
+
+**Root cause probed.** There was no in-app motion control. The first launch
+copied the OS setting into `reducedMotion`, and the settings writer saved the
+whole object, so later launches read the saved value and it outranked the OS.
+The app also never listened for the OS setting changing while open.
+
+| Probe (OS set to reduce) | Before | After |
+| --- | --- | --- |
+| Fresh launch | reduced | reduced |
+| Relaunch with a stored `false` | full motion | reduced |
+| OS switched to full, no reload | full | full |
+| OS back to reduce, no reload | full (missed) | reduced |
+
+**Spec.**
+- Settings store a choice, `motion: 'system' | 'reduce' | 'full'`, default
+  `system`. `reducedMotion` is still what the app reads, but it is derived
+  from the choice and a live `prefers-reduced-motion` listener, and never
+  stored.
+- A stored `reducedMotion` from earlier builds is ignored, since it was only
+  ever the OS value copied at first launch.
+- Settings, Map appearance, gets a Motion choice: Match system, Reduce, Full.
+  Its section intro now mentions motion.
+
+**Test.** New browser test `settings: motion follows the system until a choice
+is made, then keeps it`: an old stored `false` is ignored, Match system tracks
+the OS live, Full outranks an OS that reduces and survives a reload (and
+`reducedMotion` is not stored), Reduce outranks an OS that allows motion.
+Screenshot of the new control at 1440×900 matches the Analysis depth cards.
+
+Typecheck clean, lint unchanged (16 existing warnings). Browser suite: 72
+passed.

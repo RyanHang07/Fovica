@@ -16,6 +16,7 @@ import type {
   EnrichmentStatus,
   FacetName,
   LayoutRow,
+  MotionPreference,
   ReviewItem,
   ReviewQueueResponse,
 } from '../types'
@@ -67,6 +68,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   analysisDepth: 'standard',
   darkMode: true,
   highContrast: false,
+  motion: 'system',
   reducedMotion: false,
   edgeBrightness: 1,
 }
@@ -168,21 +170,37 @@ function kindForPath(path: string): CaptureItem['kind'] {
   return 'image'
 }
 
+const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
+const MOTION_CHOICES: readonly MotionPreference[] = ['system', 'reduce', 'full']
+
+function systemPrefersReducedMotion(): boolean {
+  return typeof window !== 'undefined' && window.matchMedia(REDUCED_MOTION_QUERY).matches
+}
+
+/** Earlier builds stored `reducedMotion` itself, which was only ever the OS
+    setting copied at first launch (there was no in-app control). It is
+    ignored, so the OS setting applies again until the reader chooses (A-014). */
 function readStoredSettings(): AppSettings {
-  const systemReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   try {
     const raw = localStorage.getItem(SETTINGS_KEY)
-    if (!raw) return { ...DEFAULT_SETTINGS, reducedMotion: systemReducedMotion }
+    if (!raw) return DEFAULT_SETTINGS
     const stored = JSON.parse(raw) as Partial<AppSettings>
     return {
       ...DEFAULT_SETTINGS,
-      reducedMotion: systemReducedMotion,
       ...stored,
+      motion: MOTION_CHOICES.includes(stored.motion as MotionPreference)
+        ? (stored.motion as MotionPreference)
+        : 'system',
+      reducedMotion: false,
       edgeBrightness: clampEdgeBrightness(stored.edgeBrightness),
     }
   } catch {
-    return { ...DEFAULT_SETTINGS, reducedMotion: systemReducedMotion }
+    return DEFAULT_SETTINGS
   }
+}
+
+function resolveReducedMotion(motion: MotionPreference, systemReduced: boolean): boolean {
+  return motion === 'reduce' || (motion === 'system' && systemReduced)
 }
 
 export function MapStateProvider({ children }: { children: ReactNode }) {
@@ -225,7 +243,21 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
     return Array.from(byRegion.values()).sort((a, b) => b.count - a.count)
     // namesVersion re-reads renamed clusters from storage.
   }, [allAssets, namesVersion]) // eslint-disable-line react-hooks/exhaustive-deps
-  const [settings, setSettingsState] = useState<AppSettings>(readStoredSettings)
+  const [storedSettings, setSettingsState] = useState<AppSettings>(readStoredSettings)
+  const [systemReducedMotion, setSystemReducedMotion] = useState(systemPrefersReducedMotion)
+  useEffect(() => {
+    const query = window.matchMedia(REDUCED_MOTION_QUERY)
+    const onChange = () => setSystemReducedMotion(query.matches)
+    query.addEventListener('change', onChange)
+    return () => query.removeEventListener('change', onChange)
+  }, [])
+  const settings = useMemo<AppSettings>(
+    () => ({
+      ...storedSettings,
+      reducedMotion: resolveReducedMotion(storedSettings.motion, systemReducedMotion),
+    }),
+    [storedSettings, systemReducedMotion],
+  )
   const [reviewItems, setReviewItems] = useState<ReviewItem[]>(() =>
     import.meta.env.DEV ? MOCK_REVIEW_ITEMS : [],
   )
@@ -417,13 +449,16 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     try {
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings))
+      // Store the choice, not the resolved value, so the OS setting keeps applying.
+      const persisted: Partial<AppSettings> = { ...storedSettings }
+      delete persisted.reducedMotion
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(persisted))
     } catch {
       // A blocked localStorage must not block the library.
     }
-    document.documentElement.dataset.theme = settings.darkMode ? 'dark' : 'light'
-    document.documentElement.dataset.contrast = settings.highContrast ? 'high' : 'normal'
-  }, [settings])
+    document.documentElement.dataset.theme = storedSettings.darkMode ? 'dark' : 'light'
+    document.documentElement.dataset.contrast = storedSettings.highContrast ? 'high' : 'normal'
+  }, [storedSettings])
 
   useEffect(() => {
     if (settings.reducedMotion) {
@@ -478,7 +513,10 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const setSettings = useCallback((next: Partial<AppSettings>) => {
-    setSettingsState((current) => ({ ...current, ...next }))
+    // reducedMotion is derived; a caller sets `motion` instead.
+    const { reducedMotion: _derived, ...choice } = next
+    void _derived
+    setSettingsState((current) => ({ ...current, ...choice }))
   }, [])
 
   /** Apply a review mutation's answer. Resolves to null when everything was

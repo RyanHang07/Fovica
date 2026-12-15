@@ -287,6 +287,8 @@ export interface CaptureItem {
   error?: string
 }
 
+export type MotionPreference = 'system' | 'reduce' | 'full'
+
 export interface AppSettings {
   provider: string
   model: string
@@ -296,6 +298,9 @@ export interface AppSettings {
   analysisDepth: 'facts' | 'standard' | 'deep'
   darkMode: boolean
   highContrast: boolean
+  /** The reader's own motion choice. 'system' follows the OS setting. */
+  motion: MotionPreference
+  /** Resolved from `motion` and the OS setting. Never stored. */
   reducedMotion: boolean
   /** Multiplier on the base-field edge alpha. 1 is the designed value;
       higher values make the unlit web easier to read over thumbnails. */
