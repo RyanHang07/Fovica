@@ -329,3 +329,34 @@ its centre.
 | After | preview hidden, nothing covered | unchanged |
 
 Typecheck clean. Browser suite: 70 passed.
+
+## A-010 Closing a reference loses keyboard position
+
+**Symptom.** Opening a reference focuses its close button. Closing it with
+Escape leaves focus on the page body, so a keyboard user starts over from
+the top.
+
+**Root cause probed.** The detail did try to restore focus, but it read the
+opener too late. The panel swaps the page for the detail in the same render,
+so the tile or answer row that opened it is already gone when the detail's
+effect runs, and focus has fallen to the body. In development React also
+mounts the detail twice, and the second mount recorded the detail's own close
+button as the opener. Probe, three entry points, before: library tile by
+keyboard, library tile by click and answer evidence row all ended on `BODY`.
+
+**Spec.**
+- Rows and tiles that open a reference carry `data-asset-id` (mosaic tiles,
+  answer evidence and near-miss rows, the review queue's open button).
+- The detail records the opener once, from the element that held focus just
+  before it opened (within 1.5 s), along with its asset id and class.
+- On close it focuses the opener if it still exists, otherwise the new element
+  with the same asset id and class (retrying for two frames while the page
+  mounts), otherwise the panel search box.
+- The development remount neither records nor restores.
+
+**Test.** New browser test `detail: closing returns focus to the tile or row
+that opened it` covers a keyboard-opened tile and an answer evidence row. It
+fails without the fix ("Received: inactive"). Probe after: all three entry
+points return to the exact tile or row.
+
+Browser suite: 71 passed (70 plus the new test).

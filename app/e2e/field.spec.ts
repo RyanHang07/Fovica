@@ -509,6 +509,34 @@ test('answer: near misses are one line that expands to real rows', async ({ page
   await expect(page.locator('.fld-panel-detail .asset-detail')).toBeVisible()
 })
 
+test('detail: closing returns focus to the tile or row that opened it', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+
+  // A mosaic tile opened from the keyboard.
+  const tile = page.locator('.fld-tile').first()
+  const tileId = await tile.getAttribute('data-asset-id')
+  await tile.focus()
+  await page.keyboard.press('Enter')
+  await expect(page.locator('.fld-panel-detail .asset-detail')).toBeVisible()
+  await expect(page.locator('.asset-close')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.fld-panel-detail')).toHaveCount(0)
+  await expect(page.locator(`.fld-tile[data-asset-id="${tileId}"]`)).toBeFocused()
+
+  // An answer evidence row, which unmounts while the detail is open.
+  const search = page.locator('.fld-nav-search input')
+  await search.fill('didone')
+  await search.press('Enter')
+  const row = page.locator('.ans-evidence-row').first()
+  await expect(row).toBeVisible()
+  const rowId = await row.getAttribute('data-asset-id')
+  await row.click()
+  await expect(page.locator('.fld-panel-detail .asset-detail')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.locator(`.ans-evidence-row[data-asset-id="${rowId}"]`)).toBeFocused()
+})
+
 test('tile click: selects the tile and opens the asset detail', async ({ page }) => {
   await page.goto('/')
   await waitForMap(page)

@@ -524,6 +524,7 @@ export function ReviewQueue({
                       <button
                         type="button"
                         className="review-action review-action--edit"
+                        data-asset-id={item.assetId}
                         aria-label={`Open ${item.label}`}
                         title="Open (Enter)"
                         onClick={() => onOpen(item.assetId)}

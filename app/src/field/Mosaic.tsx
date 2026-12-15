@@ -177,6 +177,7 @@ function Tile({
       role="listitem"
       className={`fld-tile${selected ? ' is-selected' : ''}${state === 'failed' ? ' is-fallback' : ''}${state === 'loaded' ? ' is-loaded' : ''}${checked ? ' is-checked' : ''}`}
       data-kind={assetKind(asset)}
+      data-asset-id={asset.id}
       style={{ aspectRatio: String(tileRatio(asset)) }}
       aria-pressed={selecting ? checked : undefined}
       onClick={(event) => {

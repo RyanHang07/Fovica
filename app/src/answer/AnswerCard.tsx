@@ -158,6 +158,7 @@ export function AnswerCard({ result, assets, onOpen, onRefine, onHide }: AnswerC
                   <button
                     type="button"
                     className="ans-evidence-row"
+                    data-asset-id={item.assetId}
                     onClick={() => onOpen(item.assetId)}
                     title={`Open ${label}`}
                   >
@@ -209,7 +210,12 @@ export function AnswerCard({ result, assets, onOpen, onRefine, onHide }: AnswerC
               <ul className="ans-near-list" role="list">
                 {result.nearMisses.map((miss) => (
                   <li key={miss.assetId}>
-                    <button type="button" className="ans-near-row" onClick={() => onOpen(miss.assetId)}>
+                    <button
+                      type="button"
+                      className="ans-near-row"
+                      data-asset-id={miss.assetId}
+                      onClick={() => onOpen(miss.assetId)}
+                    >
                       <span className="ans-near-label">{miss.label}</span>
                       <span className="ans-near-reason">{miss.reason}</span>
                     </button>

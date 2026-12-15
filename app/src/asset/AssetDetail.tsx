@@ -265,6 +265,50 @@ function fixtureWebUrl(asset: Asset): string | undefined {
   return `https://${source.host}${path ? `/${path}` : ''}`
 }
 
+const OPENER_WINDOW_MS = 1500
+const lastFocus: { element: HTMLElement | null; at: number } = { element: null, at: 0 }
+if (typeof document !== 'undefined') {
+  document.addEventListener(
+    'focusin',
+    (event) => {
+      if (!(event.target instanceof HTMLElement)) return
+      lastFocus.element = event.target
+      lastFocus.at = performance.now()
+    },
+    true,
+  )
+}
+
+/** Put focus back where the reader was before a reference opened (A-010):
+ *  the opener if it is still mounted, else the row or tile that replaced it,
+ *  else the panel search box, so keyboard position is never lost to the page. */
+function restoreFocus(previous: HTMLElement | null, assetId: string | null, className: string | null) {
+  const attempt = (triesLeft: number) => {
+    if (previous?.isConnected) {
+      previous.focus()
+      return
+    }
+    if (assetId) {
+      const selector = `[data-asset-id="${CSS.escape(assetId)}"]`
+      const matches = [...document.querySelectorAll<HTMLElement>(selector)]
+      const twin = matches.find((el) => className && el.classList.contains(className)) ?? matches[0]
+      if (twin) {
+        twin.focus()
+        return
+      }
+      // A lazily laid out page can mount its tiles a frame later.
+      if (triesLeft > 0) {
+        requestAnimationFrame(() => attempt(triesLeft - 1))
+        return
+      }
+    }
+    const active = document.activeElement
+    if (active && active !== document.body) return
+    document.querySelector<HTMLElement>('.fld-nav-search input')?.focus()
+  }
+  attempt(2)
+}
+
 export function AssetDetail({
   asset,
   onClose,
@@ -313,6 +357,7 @@ export function AssetDetail({
   const closeRef = useRef<HTMLButtonElement>(null)
   const viewportRef = useRef<HTMLDivElement>(null)
   const previousFocusRef = useRef<HTMLElement | null>(null)
+  const openerRef = useRef<{ assetId: string | null; className: string | null } | null>(null)
   const dragRef = useRef<{
     pointerId: number
     startX: number
@@ -363,12 +408,34 @@ export function AssetDetail({
   }, [asset.id])
 
   useEffect(() => {
-    previousFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null
-    closeRef.current?.focus()
+    // Development mode mounts this twice; the opener is recorded only once, before
+    // focus moves into the view.
+    if (!openerRef.current) {
+      // Opening swaps out the page in the same render, so by now the opener has
+      // usually been removed and focus has fallen to the body. Use the element
+      // that held focus just before, if that was moments ago.
+      const active = document.activeElement
+      const previous =
+        active instanceof HTMLElement && active !== document.body
+          ? active
+          : performance.now() - lastFocus.at < OPENER_WINDOW_MS
+            ? lastFocus.element
+            : null
+      previousFocusRef.current = previous
+      // Remember how to find the opener's replacement once the page is back.
+      const trigger = previous?.closest<HTMLElement>('[data-asset-id]') ?? null
+      openerRef.current = {
+        assetId: trigger?.dataset.assetId ?? null,
+        className: trigger?.classList[0] ?? null,
+      }
+    }
+    const close = closeRef.current
+    close?.focus()
     return () => {
-      const previous = previousFocusRef.current
-      if (previous && document.contains(previous)) previous.focus()
+      // Still on screen means this is the development remount, not a close.
+      if (close?.isConnected) return
+      const opener = openerRef.current
+      restoreFocus(previousFocusRef.current, opener?.assetId ?? null, opener?.className ?? null)
     }
   }, [])
 
