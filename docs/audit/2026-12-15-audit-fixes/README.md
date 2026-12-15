@@ -131,3 +131,30 @@ as soon as the page appears.
 | 900×700 | 650 ms, 7th try (with the CSS-only try) | 123 ms, 1st try |
 
 Browser suite 70 passed.
+
+## A-012 (P2): answer sheet cut off on short windows
+
+**Symptom.** At 1366×600 and similar sizes, evidence rows, chips and the
+runner-up line in the answer sheet run past the bottom of the window and
+cannot be reached.
+
+**Root cause (probed).** The dock caps its height (`max-height:
+min(68%, 560px)`) but lays the sheet out in a row, so the sheet's
+`height: 100%` resolves against an unset height and the sheet grows to its
+content. The sheet's own scroller never scrolls. Probe, before:
+
+| Viewport | Dock bottom | Sheet bottom | Body scrolls | Cut after scrolling |
+| --- | --- | --- | --- | --- |
+| 1366×600 | 587 | 728 | no | 141 px |
+| 1280×720 | 707 | 766 | no | 59 px |
+| 900×700 | 687 | 760 | no | 73 px |
+| 1024×768 | 747 | 784 | no | 37 px |
+
+**Spec.** Lay the dock out as a column and let the sheet shrink to the cap,
+so its body scrolls and its footer (runner-up) stays in view. No change at
+sizes where it already fit.
+
+**Result.** At every size above the sheet now ends at the dock, the body
+scrolls, and nothing is cut once scrolled (0 px). 1440×900 is unchanged.
+
+Browser suite 70 passed.

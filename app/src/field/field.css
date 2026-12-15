@@ -496,8 +496,16 @@
   bottom: 0;
   z-index: 6;
   display: flex;
+  /* Column, so the sheet shrinks to the dock's cap and its body scrolls,
+     instead of growing past the bottom of the window. */
+  flex-direction: column;
   max-height: min(68%, 560px);
   pointer-events: auto;
+}
+
+.fld-answer-dock > .ans-card {
+  flex: 0 1 auto;
+  height: auto;
 }
 
 .fld-answer-reopen {
