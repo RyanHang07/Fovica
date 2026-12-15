@@ -17,6 +17,7 @@ import type {
   FacetName,
   LayoutRow,
   ReviewItem,
+  ReviewQueueResponse,
 } from '../types'
 import { MOCK_CAPTURES, MOCK_REVIEW_ITEMS, valueLabel } from '../data/mock'
 import { useAssets, useEdges, useLayout } from '../data/hooks'
@@ -36,6 +37,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { computeEdges, computeFacetEdges, computeLayout } from '../data/graph'
 import { loadFallback } from '../data/fallback'
 import { buildClusterResult } from '../lib/query'
+import { FACET_LIMITS, type TagFacets } from '../asset/tags'
 
 const SETTINGS_KEY = 'fovica.settings.v1'
 
@@ -97,23 +99,34 @@ interface MapStateValue {
   /** Rename a cluster locally; the field, panel and status read the new name. */
   renameRegion: (id: string, name: string) => void
   setSettings: (next: Partial<AppSettings>) => void
-  acceptReview: (item: ReviewItem) => void
-  rejectReview: (item: ReviewItem) => void
-  acceptAll: (items: ReviewItem[]) => void
-  rejectAll: (items: ReviewItem[]) => void
+  /** Review mutations resolve to null once saved, or to a short reason the
+      UI shows when the change was refused or never reached the library. */
+  acceptReview: (item: ReviewItem) => Promise<string | null>
+  rejectReview: (item: ReviewItem) => Promise<string | null>
+  acceptAll: (items: ReviewItem[]) => Promise<string | null>
+  rejectAll: (items: ReviewItem[]) => Promise<string | null>
   editReview: (change: {
     assetId: string
     facet: FacetName
     fromValue?: string
     toValue?: string
-  }) => void
+  }) => Promise<string | null>
   retryReview: (item: ReviewItem) => void
   reviewVerdict: (claim: {
     assetId: string
     facet: FacetName
     value: string
     verdict: 'accepted' | 'rejected'
-  }) => void
+  }) => Promise<string | null>
+  /** Tag edits made in this session, laid over the library until it refetches. */
+  tagEdits: Record<string, TagFacets>
+  /** Add, remove or swap one tag on a reference. A full facet swaps its last
+      value for the new one. Resolves like the review mutations. */
+  editTags: (
+    assetId: string,
+    facet: FacetName,
+    change: { add?: string; remove?: string },
+  ) => Promise<string | null>
   retryCapture: (id: string) => void
   addCapture: (capture: CaptureItem) => void
   /** Import any mix of local paths and URLs; refreshes the library on success. */
@@ -449,18 +462,33 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
     setSettingsState((current) => ({ ...current, ...next }))
   }, [])
 
+  /** Apply a review mutation's answer. Resolves to null when everything was
+      saved, or to a short reason the UI can show when something was not. */
+  const settle = useCallback(
+    (request: Promise<ReviewQueueResponse>): Promise<string | null> =>
+      request
+        .then((queue) => {
+          setReviewItems(queue.items)
+          queryClient.invalidateQueries({ queryKey: ['assets'] })
+          const refused = queue.errors?.[0]
+          return refused ? `Not saved: ${refused.error}` : null
+        })
+        .catch(() => "Couldn't reach the library. Nothing was saved."),
+    [queryClient],
+  )
+
   const acceptReview = useCallback(
     (item: ReviewItem) => {
-      if (!item.facet) return
+      if (!item.facet) return Promise.resolve(null)
       if (!sidecarActive) {
         setReviewItems((items) =>
           items.map((current) =>
             current.id === item.id ? { ...current, state: 'accepted' } : current,
           ),
         )
-        return
+        return Promise.resolve(null)
       }
-      void submitReviewVerdict([
+      return settle(submitReviewVerdict([
         {
           assetId: item.assetId,
           facet: item.facet as FacetName,
@@ -468,42 +496,32 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
           verdict: 'accepted',
           overrideFact: item.category === 'conflict',
         },
-      ])
-        .then((queue) => {
-          setReviewItems(queue.items)
-          queryClient.invalidateQueries({ queryKey: ['assets'] })
-        })
-        .catch(() => undefined)
+      ]))
     },
-    [queryClient, sidecarActive],
+    [settle, sidecarActive],
   )
 
   const rejectReview = useCallback(
     (item: ReviewItem) => {
-      if (!item.facet) return
+      if (!item.facet) return Promise.resolve(null)
       if (!sidecarActive) {
         setReviewItems((items) =>
           items.map((current) =>
             current.id === item.id ? { ...current, state: 'rejected' } : current,
           ),
         )
-        return
+        return Promise.resolve(null)
       }
-      void submitReviewVerdict([
+      return settle(submitReviewVerdict([
         {
           assetId: item.assetId,
           facet: item.facet as FacetName,
           value: item.value,
           verdict: 'rejected',
         },
-      ])
-        .then((queue) => {
-          setReviewItems(queue.items)
-          queryClient.invalidateQueries({ queryKey: ['assets'] })
-        })
-        .catch(() => undefined)
+      ]))
     },
-    [queryClient, sidecarActive],
+    [settle, sidecarActive],
   )
 
   const reviewMany = useCallback(
@@ -517,7 +535,7 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
           verdict,
           overrideFact: verdict === 'accepted' && item.category === 'conflict',
         }))
-      if (!claims.length) return
+      if (!claims.length) return Promise.resolve(null)
       if (!sidecarActive) {
         setReviewItems((current) =>
           current.map((item) =>
@@ -531,16 +549,11 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
               : item,
           ),
         )
-        return
+        return Promise.resolve(null)
       }
-      void submitReviewVerdict(claims)
-        .then((queue) => {
-          setReviewItems(queue.items)
-          queryClient.invalidateQueries({ queryKey: ['assets'] })
-        })
-        .catch(() => undefined)
+      return settle(submitReviewVerdict(claims))
     },
-    [queryClient, sidecarActive],
+    [settle, sidecarActive],
   )
 
   const acceptAll = useCallback(
@@ -570,16 +583,11 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
             return { ...item, state: 'rejected' }
           }),
         )
-        return
+        return Promise.resolve(null)
       }
-      void editReviewValue([change])
-        .then((queue) => {
-          setReviewItems(queue.items)
-          queryClient.invalidateQueries({ queryKey: ['assets'] })
-        })
-        .catch(() => undefined)
+      return settle(editReviewValue([change]))
     },
-    [queryClient, sidecarActive],
+    [settle, sidecarActive],
   )
 
   const retryReview = useCallback(
@@ -592,7 +600,7 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
             (current) => !(current.jobId && item.jobId && current.jobId === item.jobId),
           ),
         )
-        return
+        return Promise.resolve(null)
       }
       if (!item.jobId) return
       void retryReviewJobs([item.jobId])
@@ -619,16 +627,45 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
               : item,
           ),
         )
-        return
+        return Promise.resolve(null)
       }
-      void submitReviewVerdict([claim])
-        .then((queue) => {
-          setReviewItems(queue.items)
-          queryClient.invalidateQueries({ queryKey: ['assets'] })
-        })
-        .catch(() => undefined)
+      return settle(submitReviewVerdict([claim]))
     },
-    [queryClient, sidecarActive],
+    [settle, sidecarActive],
+  )
+
+  const [tagEdits, setTagEdits] = useState<Record<string, TagFacets>>({})
+
+  const editTags = useCallback(
+    (assetId: string, facet: FacetName, change: { add?: string; remove?: string }) => {
+      const asset = allAssets.find((entry) => entry.id === assetId)
+      if (!asset) return Promise.resolve('That reference is no longer in the library.')
+      const before = tagEdits[assetId]?.[facet] ?? asset.facets[facet] ?? []
+      let next = before.filter((value) => value !== change.remove)
+      let fromValue = change.remove && before.includes(change.remove) ? change.remove : undefined
+      const toValue = change.add && !next.includes(change.add) ? change.add : undefined
+      if (toValue) {
+        if (next.length >= FACET_LIMITS[facet]) {
+          // A full facet swaps its last value; the sidecar enforces the same limit.
+          const swapped = next[next.length - 1]
+          next = next.slice(0, -1)
+          if (!fromValue) fromValue = swapped
+        }
+        next = [...next, toValue]
+      }
+      if (!fromValue && !toValue) return Promise.resolve(null)
+      const write = (values: string[]) =>
+        setTagEdits((current) => ({
+          ...current,
+          [assetId]: { ...current[assetId], [facet]: values },
+        }))
+      write(next)
+      return editReview({ assetId, facet, fromValue, toValue }).then((problem) => {
+        if (problem) write(before)
+        return problem
+      })
+    },
+    [allAssets, editReview, tagEdits],
   )
 
   const retryCapture = useCallback(
@@ -677,6 +714,8 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
     editReview,
     retryReview,
     reviewVerdict,
+    tagEdits,
+    editTags,
     retryCapture,
     addCapture,
     importPaths,

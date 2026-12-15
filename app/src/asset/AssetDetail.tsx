@@ -25,6 +25,7 @@ import {
 } from '@phosphor-icons/react'
 import { FACET_DEFS, valueLabel } from '../data/mock'
 import type { Asset, AssetFact, FacetName } from '../types'
+import { TagEditor, type TagChange } from './TagEditor'
 import './AssetDetail.css'
 
 export interface AssetDetailProps {
@@ -40,6 +41,15 @@ export interface AssetDetailProps {
     fromValue: string,
     toValue: string,
   ) => void
+  /** Adds or removes one tag. Resolves with null once saved, or the reason it wasn't. */
+  onEditTags: (assetId: string, facet: FacetName, change: TagChange) => Promise<string | null>
+  /** Step through the list the reference was opened from. */
+  onPrev?: () => void
+  onNext?: () => void
+  /** Where this reference sits in that list, such as "12 of 120". */
+  position?: string
+  /** Bump to put the cursor in the tag box. */
+  focusTagsKey?: number
 }
 
 const KIND_LABEL: Record<Asset['kind'], string> = {
@@ -128,14 +138,15 @@ function buildAssociations(asset: Asset): Association[] {
   return list.sort((a, b) => b.confidence - a.confidence).slice(0, 5)
 }
 
-function resolveValue(facet: FacetName, draft: string): string {
+// Only known values: free text here used to save typos as new concepts.
+function resolveValue(facet: FacetName, draft: string): string | null {
   const trimmed = draft.trim()
   if (!trimmed) return ''
   const definition = FACET_DEFS.find((entry) => entry.name === facet)
   const match = definition?.values.find(
     (value) => value.value === trimmed || value.label.toLowerCase() === trimmed.toLowerCase(),
   )
-  return match?.value ?? trimmed
+  return match?.value ?? null
 }
 
 function sentenceList(summary: string): string[] {
@@ -232,6 +243,11 @@ export function AssetDetail({
   onAcceptConcept,
   onRejectConcept,
   onEditConcept,
+  onEditTags,
+  onPrev,
+  onNext,
+  position,
+  focusTagsKey,
 }: AssetDetailProps) {
   const associations = useMemo(() => buildAssociations(asset), [asset])
   const description = useMemo(() => buildDescription(asset), [asset])
@@ -285,7 +301,6 @@ export function AssetDetail({
         : '0',
   }
   const latency = `${(1.2 + ((asset.seed >>> 5) % 19) / 10).toFixed(1)} s`
-  const facetGroups = FACET_DEFS.filter((facet) => (asset.facets[facet.name] ?? []).length > 0)
   const sourceLine = primarySource
     ? `${primarySource.name} · ${primarySource.host} / ${primarySource.collection}`
     : 'No source on record'
@@ -330,6 +345,24 @@ export function AssetDetail({
     return () => window.removeEventListener('keydown', handleEscape)
   }, [editingId, onClose])
 
+  // J and K step through the list, T jumps to the tag box. Never while typing.
+  const [tagFocus, setTagFocus] = useState(0)
+  useEffect(() => {
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
+      const key = event.key.toLowerCase()
+      if (key === 'j' && onNext) onNext()
+      else if (key === 'k' && onPrev) onPrev()
+      else if (key === 't') setTagFocus((value) => value + 1)
+      else return
+      event.preventDefault()
+    }
+    window.addEventListener('keydown', handleKey)
+    return () => window.removeEventListener('keydown', handleKey)
+  }, [onNext, onPrev])
+
   useEffect(
     () => () => {
       if (announceTimer.current) window.clearTimeout(announceTimer.current)
@@ -365,14 +398,18 @@ export function AssetDetail({
 
   const startEdit = (association: Association) => {
     setEditingId(association.id)
-    setEditDraft(currentValue(association))
+    setEditDraft(valueLabel(association.facet, currentValue(association)))
     setEditError(null)
   }
 
   const saveEdit = (association: Association) => {
     const next = resolveValue(association.facet, editDraft)
-    if (!next) {
+    if (next === '') {
       setEditError('A concept needs a name.')
+      return
+    }
+    if (next === null) {
+      setEditError('Pick a known value from the list.')
       return
     }
     const previous = currentValue(association)
@@ -722,6 +759,31 @@ export function AssetDetail({
           </span>
           <span className="asset-fixture-chip">Synthetic fixture</span>
         </div>
+        {onPrev || onNext ? (
+          <div className="asset-step" role="group" aria-label="Step through references">
+            <button
+              type="button"
+              className="asset-step-button"
+              aria-label="Previous reference"
+              title="Previous (K)"
+              disabled={!onPrev}
+              onClick={onPrev}
+            >
+              <CaretLeft size={13} aria-hidden="true" />
+            </button>
+            {position ? <span className="asset-step-position">{position}</span> : null}
+            <button
+              type="button"
+              className="asset-step-button"
+              aria-label="Next reference"
+              title="Next (J)"
+              disabled={!onNext}
+              onClick={onNext}
+            >
+              <CaretRight size={13} aria-hidden="true" />
+            </button>
+          </div>
+        ) : null}
         <button
           ref={closeRef}
           type="button"
@@ -750,6 +812,14 @@ export function AssetDetail({
             <h2 className="asset-title">{asset.label}</h2>
             <p className="asset-source-line">{sourceLine}</p>
           </div>
+
+          <TagEditor
+            asset={asset}
+            onEditTags={(facet, change) => onEditTags(asset.id, facet, change)}
+            focusKey={(focusTagsKey ?? 0) + tagFocus}
+            onPrev={onPrev}
+            onNext={onNext}
+          />
 
           <div className="asset-facts">
             <div className="asset-fact">
@@ -881,6 +951,7 @@ export function AssetDetail({
                           id={`assoc-edit-${association.id}`}
                           className="asset-assoc-input"
                           value={editDraft}
+                          list={`assoc-values-${association.id}`}
                           autoFocus
                           onChange={(event) => {
                             setEditDraft(event.target.value)
@@ -893,6 +964,11 @@ export function AssetDetail({
                             }
                           }}
                         />
+                        <datalist id={`assoc-values-${association.id}`}>
+                          {FACET_DEFS.find((entry) => entry.name === association.facet)?.values.map(
+                            (entry) => <option key={entry.value} value={entry.label} />,
+                          )}
+                        </datalist>
                         <button
                           type="button"
                           className="asset-assoc-action asset-assoc-action--accept"
@@ -969,35 +1045,6 @@ export function AssetDetail({
             ) : null}
           </section>
 
-          <section className="asset-section" aria-labelledby="asset-attributes-title">
-            <div className="asset-section-head">
-              <h3 className="asset-section-title" id="asset-attributes-title">
-                Attributes
-              </h3>
-              <span className="asset-section-count">{facetGroups.length} facets</span>
-            </div>
-            <dl className="asset-attributes">
-              {facetGroups.map((facet) => (
-                <div className="asset-attribute" key={facet.name}>
-                  <dt>
-                    <span
-                      className="asset-attribute-dot"
-                      style={{ background: facet.hue }}
-                      aria-hidden="true"
-                    />
-                    {facet.label}
-                  </dt>
-                  <dd>
-                    {[...new Set(asset.facets[facet.name])].map((value) => (
-                      <span className="asset-attr-chip" key={value}>
-                        {valueLabel(facet.name, value)}
-                      </span>
-                    ))}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          </section>
 
           <section className="asset-section" aria-labelledby="asset-provenance-title">
             <div className="asset-section-head">

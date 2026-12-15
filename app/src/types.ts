@@ -231,6 +231,14 @@ export interface ReviewCounts {
 export interface ReviewQueueResponse {
   items: ReviewItem[]
   counts: ReviewCounts
+  /** Changes the sidecar refused, with its reason. Only mutations carry these. */
+  errors?: ReviewChangeError[]
+}
+
+export interface ReviewChangeError {
+  assetId: string
+  facet?: string
+  error: string
 }
 
 export type CaptureStatus =

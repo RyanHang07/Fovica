@@ -1306,3 +1306,248 @@
 .fld-panel:not(.is-expanded) .fld-panel-detail .asset-reading {
   font-size: 1rem;
 }
+
+/* Stepping through references from the header (J / K). */
+.asset-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.asset-step-button {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-chip);
+  background: var(--surface);
+  color: var(--ink-2);
+  transition:
+    color var(--dur-micro) var(--ease-out),
+    border-color var(--dur-micro) var(--ease-out);
+}
+
+.asset-step-button:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.asset-step-button:disabled {
+  opacity: 0.4;
+}
+
+.asset-step-position {
+  min-width: 64px;
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-11);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tags: one place to read, add and remove every value on a reference. */
+.asset-tags {
+  position: relative;
+}
+
+.asset-tag-add {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-chip);
+  background: var(--surface);
+  color: var(--ink-3);
+}
+
+.asset-tag-add:focus-within {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 3px var(--signal-soft);
+}
+
+.asset-tag-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--text-13);
+}
+
+.asset-tag-input::placeholder {
+  color: var(--ink-3);
+}
+
+.asset-tag-hint {
+  flex: 0 0 auto;
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-11);
+  opacity: 0;
+  transition: opacity var(--dur-micro) var(--ease-out);
+}
+
+.asset-tag-add:focus-within .asset-tag-hint {
+  opacity: 1;
+}
+
+.asset-tag-options {
+  position: absolute;
+  z-index: 4;
+  left: 0;
+  right: 0;
+  max-height: 264px;
+  margin: 4px 0 0;
+  padding: 4px;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-elevated);
+}
+
+.asset-tag-option {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 7px 8px;
+  border-radius: var(--radius-chip);
+  color: var(--ink);
+  font-size: var(--text-13);
+  cursor: pointer;
+}
+
+.asset-tag-option[data-active] {
+  background: var(--signal-soft);
+}
+
+.asset-tag-option-facet,
+.asset-tag-empty {
+  color: var(--ink-3);
+  font-size: var(--text-11);
+}
+
+.asset-tag-empty {
+  padding: 7px 8px;
+}
+
+.asset-tag-status {
+  min-height: 16px;
+  margin: 6px 0 4px;
+  color: var(--ink-3);
+  font-size: var(--text-11);
+}
+
+.asset-tag-status[data-kind='error'] {
+  color: var(--accent-2);
+}
+
+.asset-tag-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.asset-tag-row {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: start;
+}
+
+.asset-tag-row dt {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  color: var(--ink-3);
+  font-size: var(--text-11);
+}
+
+.asset-tag-limit {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.asset-tag-row dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+}
+
+.asset-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 24px;
+  padding: 0 2px 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-chip);
+  background: var(--bg);
+  color: var(--ink);
+  font-size: var(--text-12);
+}
+
+.asset-tag-remove {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: var(--radius-chip);
+  background: transparent;
+  color: var(--ink-3);
+}
+
+.asset-tag-remove:hover,
+.asset-tag-remove:focus-visible {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+@media (pointer: coarse) {
+  .asset-step-button,
+  .asset-tag-remove {
+    width: 44px;
+    height: 44px;
+  }
+
+  .asset-tag-add {
+    height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .asset-step-button,
+  .asset-tag-hint {
+    transition: none;
+  }
+}
+
+/* The box's frame already shows focus. */
+.asset-tag-input:focus-visible {
+  outline: none;
+}
+
+/* In the side window the plate number repeats the kicker, so it gives way to
+   the step controls. */
+.fld-panel:not(.is-expanded) .fld-panel-detail .asset-bar-plate,
+.fld-panel:not(.is-expanded) .fld-panel-detail .asset-bar-divider {
+  display: none;
+}

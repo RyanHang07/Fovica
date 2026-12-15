@@ -1,4 +1,4 @@
-import { Application, Assets, Container, Graphics, Rectangle, Sprite, Text, Texture } from 'pixi.js'
+import { Application, CanvasSource, Container, ImageSource, Graphics, Rectangle, Sprite, Text, Texture } from 'pixi.js'
 import type { Asset, Edge, LayoutRow } from '../types'
 import { explainEdge, type EdgeExplanation } from './explain'
 import { computeLensTargets } from './lens'
@@ -20,14 +20,33 @@ const DEPTH = 260
     starts as soon as nodes carry thumbnails; detail is the close inspection
     tier, where only the selected node's strongest links survive. */
 const EDGE_BUDGETS = { library: 120, region: 24, detail: 6 } as const
-/** S5 semantic zoom boundaries. Thumbnails are visible from 0.4 up; above 1.2
-    the same preview is reused larger rather than loading a second original. */
-const ZOOM_THUMB = 0.4
-const ZOOM_ASSET = 1.2
-const THUMB_MIN = 10
-const THUMB_MAX = 24
-const ASSET_MIN = 42
-const ASSET_MAX = 110
+/** Semantic zoom tiers, measured against the fitted overview rather than as
+    absolute zoom, so the overview always reads the same whatever the window or
+    library size. At the overview every reference is a dot; from TIER_IMAGE up
+    previews crossfade in; from TIER_DETAIL up they grow into the close
+    inspection size. Edge budgets follow the same tiers. */
+const TIER_IMAGE = 1.5
+const TIER_DETAIL = 2.5
+/** Preview size (longest side, CSS px) at TIER_IMAGE, at TIER_DETAIL, and the cap. */
+const IMAGE_MIN = 18
+const IMAGE_MID = 42
+const IMAGE_MAX = 120
+/** No preview grows past this share of the projected packing gap, so
+    neighbours at the same depth never overlap. */
+const IMAGE_ROOM = 0.92
+/** Longest side of a map preview texture. The map never draws a preview
+    larger than this on a 2x screen, so decoding the full preview only costs
+    memory and shimmers when it is minified without mipmaps. */
+const THUMB_TEXTURE = 256
+/** Previews start loading a few at a time, so zooming into a large library
+    spreads decoding over frames instead of stalling one. */
+const THUMB_STARTS_PER_FRAME = 4
+const THUMB_IN_FLIGHT = 8
+/** How many of the selected node's links are drawn, strongest first. */
+const SELECTION_LINKS = 12
+/** The selected node's ring pulses for this long, then holds still so the map
+    can stop drawing. */
+const PULSE_MS = 2400
 /** Spatial index cell and edge pick tolerance, both in screen pixels. The
     world 128-unit cell projects to roughly this after the fitted camera. */
 const HIT_CELL = 128
@@ -101,9 +120,18 @@ interface SceneNode {
   dot: Sprite
   glow: Sprite
   thumb: Sprite
+  /** Thin frame behind a preview so light images keep an edge on a light map. */
+  plate: Sprite
   thumbUrl: string
   thumbAspect: number
   thumbReady: boolean
+  /** Previews load on demand, the first time the node is drawn as an image. */
+  thumbRequested: boolean
+  /** Half extents of the drawn preview, or 0 when the node is a dot. */
+  halfW: number
+  halfH: number
+  /** Visible radius of the dot core, in screen px. */
+  markR: number
   lensFromX: number
   lensFromY: number
   lensFromZ: number
@@ -117,6 +145,8 @@ interface SceneNode {
 interface RGB {
   dot: number
   edge: number
+  /** Preview frame colour, drawn at PLATE_ALPHA, mirroring --line-strong. */
+  plate: number
   signal: number
   signalHi: number
   ink: number
@@ -127,9 +157,12 @@ interface ScreenPoint {
   y: number
 }
 
+const PLATE_ALPHA = 0.22
+
 const DARK: RGB = {
   dot: 0xb6b2c2,
   edge: 0x928ea0,
+  plate: 0xffffff,
   signal: 0x7c5cff,
   signalHi: 0xa78bfa,
   ink: 0xf2f1f4,
@@ -138,6 +171,7 @@ const DARK: RGB = {
 const LIGHT: RGB = {
   dot: 0x55535e,
   edge: 0x8a8794,
+  plate: 0x000000,
   signal: 0x5b3df5,
   signalHi: 0x7c5cff,
   ink: 0x101014,
@@ -214,6 +248,62 @@ function makeRegionTexture(): Texture {
     ctx.fillRect(0, 0, 128, 128)
   }
   return Texture.from(canvas)
+}
+
+/** Decode a preview once, downscale it to the map's texture size and upload it
+    with mipmaps, so small thumbnails stay crisp instead of shimmering. */
+/** Exponential ease that lands exactly on the target once within `snap`, so
+    the map can tell it has settled and stop drawing. */
+function ease(current: number, target: number, rate: number, snap: number): number {
+  const next = current + (target - current) * rate
+  return Math.abs(target - next) <= snap ? target : next
+}
+
+async function loadMapTexture(url: string): Promise<Texture> {
+  // Raster previews decode and downscale off the main thread. SVG cannot be
+  // decoded by createImageBitmap from a blob, so it takes the image path.
+  if (!url.startsWith('data:image/svg') && !url.endsWith('.svg') && 'createImageBitmap' in window) {
+    try {
+      const response = await fetch(url)
+      if (!response.ok) throw new Error(`Preview ${response.status}`)
+      const blob = await response.blob()
+      const probe = await createImageBitmap(blob)
+      const fit = Math.min(1, THUMB_TEXTURE / Math.max(probe.width, probe.height))
+      let bitmap = probe
+      if (fit < 1) {
+        bitmap = await createImageBitmap(blob, {
+          resizeWidth: Math.max(1, Math.round(probe.width * fit)),
+          resizeHeight: Math.max(1, Math.round(probe.height * fit)),
+          resizeQuality: 'high',
+        })
+        probe.close()
+      }
+      return new Texture({
+        source: new ImageSource({ resource: bitmap, autoGenerateMipmaps: true, scaleMode: 'linear' }),
+      })
+    } catch {
+      // Fall through to the image path, which also handles cross-origin cases.
+    }
+  }
+  const image = new Image()
+  image.decoding = 'async'
+  if (!url.startsWith('data:') && !url.startsWith('blob:')) image.crossOrigin = 'anonymous'
+  image.src = url
+  await image.decode()
+  const naturalW = image.naturalWidth || THUMB_TEXTURE
+  const naturalH = image.naturalHeight || THUMB_TEXTURE
+  const fit = Math.min(1, THUMB_TEXTURE / Math.max(naturalW, naturalH))
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.round(naturalW * fit))
+  canvas.height = Math.max(1, Math.round(naturalH * fit))
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('No 2D context for the preview')
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
+  return new Texture({
+    source: new CanvasSource({ resource: canvas, autoGenerateMipmaps: true, scaleMode: 'linear' }),
+  })
 }
 
 export class FieldScene {
@@ -357,6 +447,27 @@ export class FieldScene {
   private disposed = false
   private started = false
   private observer: ResizeObserver | null = null
+  /** The map draws only when something changed. Anything that changes what is
+      on screen sets this; camera easing and animations keep frames coming on
+      their own until they settle. */
+  private dirty = true
+  private pulseUntil = 0
+  private labelEasing = false
+  /** Camera values the last frame was drawn with. A change from outside the
+      scene (tests, devtools) still gets a frame. */
+  private drawn = { zoom: NaN, camX: NaN, camY: NaN, yaw: NaN, pitch: NaN }
+  /** The fitted overview zoom. Tiers and the wheel limits are relative to it. */
+  private fitRef = 1
+  /** 0 = dots, 1 = previews. Eases between the two when the tier changes. */
+  private imageMix = 0
+  /** Incident edges per node id, strongest first. Cleared on new data. */
+  private linkCache = new Map<string, Edge[]>()
+  private selectionLinks: Edge[] = []
+  private selectionHidden = 0
+  private thumbsInFlight = 0
+  private thumbStartsThisFrame = 0
+  /** A preview was wanted this frame but the start budget ran out. */
+  private thumbsWaiting = false
 
   constructor(host: HTMLElement, options: SceneOptions, callbacks: SceneCallbacks) {
     this.host = host
@@ -370,7 +481,10 @@ export class FieldScene {
   async init(): Promise<void> {
     const app = new Application()
     await app.init({
-      resizeTo: this.host,
+      // Sized by our own observer (see resize), not resizeTo: in the corner
+      // preview the drawing buffer must keep its full size.
+      width: Math.max(1, this.host.clientWidth),
+      height: Math.max(1, this.host.clientHeight),
       backgroundAlpha: 0,
       antialias: true,
       autoDensity: true,
@@ -429,6 +543,10 @@ export class FieldScene {
     this.resize()
     this.observer = new ResizeObserver(() => this.resize())
     this.observer.observe(this.host)
+    // The ticker only decides whether a frame is needed; the stage is drawn
+    // by tick() when something changed instead of on every vsync.
+    app.ticker.remove(app.render, app)
+    this.warmShaders(app)
     app.ticker.add(() => this.tick())
     this.started = true
   }
@@ -438,6 +556,8 @@ export class FieldScene {
       .map((row) => `${row.assetId}:${row.x}:${row.y}:${row.z ?? 0}`)
       .join('|')
     this.allEdges = [...data.edges].sort((a, b) => (b.a ?? 0) - (a.a ?? 0))
+    this.linkCache.clear()
+    this.dirty = true
     this.refreshEdgeBudget()
     if (layoutKey === this.dataKey) {
       // Layout is stable but labels, thumbnails or facets may have changed.
@@ -445,7 +565,6 @@ export class FieldScene {
       // coordinates.
       this.updateAssets(data.assets)
       if (this.selectedId) this.computeNeighbourhood()
-      if (this.started) this.render(performance.now())
       return
     }
     this.dataKey = layoutKey
@@ -480,6 +599,9 @@ export class FieldScene {
     }
     if (changedLens) this.applyLens()
     this.applyHighlight()
+    if (changedSelection) {
+      this.pulseUntil = selectedId && !this.reducedMotion ? performance.now() + PULSE_MS : 0
+    }
     if (changedSelection && selectedId) {
       const node = this.nodes.get(selectedId)
       if (node) {
@@ -490,7 +612,7 @@ export class FieldScene {
         this.focusOn(node.homeX, node.homeY, toZoom)
       }
     }
-    if (this.started) this.render(performance.now())
+    this.dirty = true
   }
 
   setTheme(darkMode: boolean): void {
@@ -500,6 +622,7 @@ export class FieldScene {
     this.labelSub.style.fill = darkMode ? '#a6a4ae' : '#4b4a52'
     this.tooltipTitle.style.fill = darkMode ? '#f2f1f4' : '#101014'
     this.tooltipDetail.style.fill = darkMode ? '#a6a4ae' : '#4b4a52'
+    this.dirty = true
     if (this.hoveredEdge) {
       const explanation = this.explainFor(this.hoveredEdge)
       if (explanation) this.showEdgeTooltip(explanation, this.tooltipPoint)
@@ -509,6 +632,8 @@ export class FieldScene {
 
   setReducedMotion(reduced: boolean): void {
     this.reducedMotion = reduced
+    if (reduced) this.pulseUntil = 0
+    this.dirty = true
   }
 
   /** Scale the unlit base field without touching the selection glow. */
@@ -516,7 +641,7 @@ export class FieldScene {
     const next = clamp(value, 0.5, 3)
     if (next === this.edgeBrightness) return
     this.edgeBrightness = next
-    if (this.started) this.render(performance.now())
+    this.dirty = true
   }
 
   /** Ease the camera to a point. Slow-in, slow-out, and a duration that grows
@@ -545,9 +670,16 @@ export class FieldScene {
   private computeNeighbourhood(): void {
     this.linked = new Set()
     this.nearby = new Set()
+    this.selectionLinks = []
+    this.selectionHidden = 0
     const selected = this.selectedId ? this.nodes.get(this.selectedId) : null
     if (!selected) return
-    for (const relation of this.edges) {
+    // The selection's links come from every edge, not the zoom tier's budget,
+    // so what a reference is linked to does not change as you zoom.
+    const incident = this.incident(selected.asset.id)
+    this.selectionLinks = incident.slice(0, SELECTION_LINKS)
+    this.selectionHidden = incident.length - this.selectionLinks.length
+    for (const relation of this.selectionLinks) {
       if (relation.source === selected.asset.id) this.linked.add(relation.target)
       else if (relation.target === selected.asset.id) this.linked.add(relation.source)
     }
@@ -559,6 +691,16 @@ export class FieldScene {
       }))
       .sort((a, b) => a.d - b.d)
     for (const entry of ranked.slice(0, NEAREST)) this.nearby.add(entry.id)
+  }
+
+  /** Every edge touching a node, strongest first. */
+  private incident(id: string): Edge[] {
+    let list = this.linkCache.get(id)
+    if (!list) {
+      list = this.allEdges.filter((edge) => edge.source === id || edge.target === id)
+      this.linkCache.set(id, list)
+    }
+    return list
   }
 
   // ---- query lens ----------------------------------------------------------
@@ -599,6 +741,7 @@ export class FieldScene {
   }
 
   private snapLens(): void {
+    this.dirty = true
     for (const node of this.order) {
       node.x = node.lensToX
       node.y = node.lensToY
@@ -721,17 +864,23 @@ export class FieldScene {
     this.insets = { ...insets }
     this.measureInsets()
     this.fit(false)
+    this.dirty = true
   }
 
   /** Corner-preview mode while a page has taken over the screen: no labels,
    *  and half the frame rate since the preview is small and secondary. */
   setCompact(compact: boolean): void {
+    if (compact === this.compact) return
     this.compact = compact
     if (compact) {
       this.label.visible = false
       this.labelSub.visible = false
       this.clearEdgeHover(true)
     }
+    // Entering the preview scales the full-size canvas down; leaving it
+    // removes the scale, and only reallocates if the window changed meanwhile.
+    this.resize()
+    this.dirty = true
   }
 
   fit(animate = true): void {
@@ -742,6 +891,8 @@ export class FieldScene {
     this.targetYaw = DEFAULT_YAW
     this.targetPitch = DEFAULT_PITCH
     this.targetZoom = this.fitZoom()
+    this.fitRef = this.targetZoom
+    this.dirty = true
     if (!animate) {
       this.zoom = this.targetZoom
       this.yaw = this.targetYaw
@@ -828,6 +979,11 @@ export class FieldScene {
       glow.alpha = 0
       glow.tint = this.colors.signalHi
       this.nodeLayer.addChild(glow)
+      const plate = new Sprite(Texture.WHITE)
+      plate.anchor.set(0.5)
+      plate.eventMode = 'none'
+      plate.visible = false
+      this.nodeLayer.addChild(plate)
       const thumb = new Sprite(Texture.WHITE)
       thumb.anchor.set(0.5)
       thumb.eventMode = 'none'
@@ -858,9 +1014,14 @@ export class FieldScene {
         dot,
         glow,
         thumb,
-        thumbUrl: '',
+        plate,
+        thumbUrl: asset.thumbnail,
         thumbAspect: asset.width && asset.height ? asset.width / asset.height : 0.8,
         thumbReady: false,
+        thumbRequested: false,
+        halfW: 0,
+        halfH: 0,
+        markR: 3,
         lensFromX: row.x * SPREAD,
         lensFromY: row.y * SPREAD,
         lensFromZ: z,
@@ -876,7 +1037,14 @@ export class FieldScene {
       dot.position.set(-9999, -9999)
       glow.position.set(-9999, -9999)
       thumb.position.set(-9999, -9999)
-      this.loadThumbnail(node, asset.thumbnail)
+      plate.position.set(-9999, -9999)
+      // Previews load when the node is first drawn as an image (see render).
+      const cached = asset.thumbnail ? this.thumbnailCache.get(asset.thumbnail) : undefined
+      if (cached) {
+        thumb.texture = cached
+        node.thumbReady = true
+        node.thumbRequested = true
+      }
     }
 
     this.normaliseSpace()
@@ -904,39 +1072,54 @@ export class FieldScene {
       if (!next) continue
       node.asset = next
       node.thumbAspect = next.width && next.height ? next.width / next.height : 0.8
-      if (next.thumbnail !== node.thumbUrl) this.loadThumbnail(node, next.thumbnail)
+      if (next.thumbnail !== node.thumbUrl) {
+        node.thumbUrl = next.thumbnail
+        node.thumbReady = false
+        node.thumbRequested = false
+        node.thumb.visible = false
+        node.plate.visible = false
+      }
     }
+    this.dirty = true
   }
 
   /** Load one preview into the shared texture cache. Failures stay dots. */
-  private loadThumbnail(node: SceneNode, url: string): void {
-    node.thumbUrl = url
-    node.thumbReady = false
-    node.thumb.visible = false
+  private loadThumbnail(node: SceneNode): void {
+    node.thumbRequested = true
+    const url = node.thumbUrl
     if (!url) return
     const cached = this.thumbnailCache.get(url)
     if (cached) {
       node.thumb.texture = cached
       node.thumbReady = true
+      this.dirty = true
       return
     }
     if (this.loadingThumbnails.has(url)) return
     this.loadingThumbnails.add(url)
-    void Assets.load(url)
+    this.thumbStartsThisFrame += 1
+    this.thumbsInFlight += 1
+    void loadMapTexture(url)
       .then((texture) => {
+        if (this.disposed) {
+          texture.destroy(true)
+          return
+        }
         this.thumbnailCache.set(url, texture)
-        if (this.disposed) return
         for (const candidate of this.order) {
           if (candidate.thumbUrl !== url) continue
           candidate.thumb.texture = texture
           candidate.thumbReady = true
         }
+        this.dirty = true
       })
       .catch(() => {
         // A broken preview leaves the node as a dot.
       })
       .finally(() => {
         this.loadingThumbnails.delete(url)
+        this.thumbsInFlight = Math.max(0, this.thumbsInFlight - 1)
+        this.dirty = true
       })
   }
 
@@ -1058,6 +1241,7 @@ export class FieldScene {
   }
 
   private applyHighlight(): void {
+    this.dirty = true
     const c = this.colors
     for (const node of this.order) {
       const lit = this.lit.has(node.asset.id)
@@ -1093,8 +1277,9 @@ export class FieldScene {
 
   /** Which S5 edge budget applies at the current zoom. */
   private budgetForZoom(): number {
-    if (this.zoom >= 2) return EDGE_BUDGETS.detail
-    if (this.zoom >= 1.2) return EDGE_BUDGETS.region
+    const relative = this.zoom / Math.max(1e-3, this.fitRef)
+    if (relative >= TIER_DETAIL) return EDGE_BUDGETS.detail
+    if (relative >= TIER_IMAGE) return EDGE_BUDGETS.region
     return EDGE_BUDGETS.library
   }
 
@@ -1405,6 +1590,7 @@ export class FieldScene {
   /** One canvas tooltip for every edge. The text also goes to the hidden live
       region through `onEdgeHover`, so the explanation is not pointer-only. */
   private showEdgeTooltip(explanation: EdgeExplanation, point: ScreenPoint): void {
+    this.dirty = true
     this.tooltipPoint = { x: point.x, y: point.y }
     this.tooltipTitle.text = explanation.title
     this.tooltipDetail.text = explanation.detail
@@ -1433,6 +1619,7 @@ export class FieldScene {
   }
 
   private setHoveredEdge(edge: Edge | null, point: ScreenPoint): void {
+    this.dirty = true
     if (edge === this.hoveredEdge) {
       if (edge) {
         const explanation = this.explainFor(edge)
@@ -1490,25 +1677,111 @@ export class FieldScene {
   private resize(): void {
     const app = this.app
     if (!app) return
-    const width = Math.max(1, this.host.clientWidth)
-    const height = Math.max(1, this.host.clientHeight)
-    if (width === this.width && height === this.height) return
-    this.width = width
-    this.height = height
+    const hostW = Math.max(1, this.host.clientWidth)
+    const hostH = Math.max(1, this.host.clientHeight)
+    if (this.compact) {
+      // The corner preview shows the same map, scaled. Reallocating the WebGL
+      // drawing buffer twice per page switch (in and out) was the long frame
+      // behind the takeover spike, so the buffer keeps its full size and CSS
+      // scales the canvas into the box instead.
+      this.scaleCanvasToHost(hostW, hostH)
+      return
+    }
+    this.clearCanvasScale()
+    if (hostW === this.width && hostH === this.height) return
+    this.width = hostW
+    this.height = hostH
     this.measureInsets()
-    app.renderer.resize(width, height)
+    app.renderer.resize(hostW, hostH)
     app.stage.hitArea = app.screen
     this.fit(false)
+    this.dirty = true
+  }
+
+  private scaleCanvasToHost(hostW: number, hostH: number): void {
+    const canvas = this.app?.canvas
+    if (!canvas || this.width <= 0 || this.height <= 0) return
+    const scale = Math.max(hostW / this.width, hostH / this.height)
+    const offsetX = (hostW - this.width * scale) / 2
+    const offsetY = (hostH - this.height * scale) / 2
+    canvas.style.width = `${this.width}px`
+    canvas.style.height = `${this.height}px`
+    canvas.style.transformOrigin = '0 0'
+    canvas.style.transform = `translate(${offsetX}px, ${offsetY}px) scale(${scale})`
+  }
+
+  private clearCanvasScale(): void {
+    const canvas = this.app?.canvas
+    if (!canvas || !canvas.style.transform) return
+    canvas.style.transform = ''
+    canvas.style.transformOrigin = ''
+    canvas.style.width = `${this.width}px`
+    canvas.style.height = `${this.height}px`
+  }
+
+  /** Compile the unbatched graphics shader while the map is loading. Pixi
+      compiles it the first time a Graphics grows past its batch limit, which
+      otherwise lands as a one-off stall on the first zoom into previews. */
+  private warmShaders(app: Application): void {
+    const warm = new Graphics()
+    for (let i = 0; i < 80; i += 1) warm.circle(-40, -40, 2)
+    warm.fill({ color: 0xffffff, alpha: 0.01 })
+    app.stage.addChild(warm)
+    app.render()
+    app.stage.removeChild(warm)
+    warm.destroy()
+  }
+
+  /** True while anything on screen is still moving toward its target. */
+  private needsFrame(now: number): boolean {
+    if (this.dirty || this.focusMove || this.lensRunning || this.dragging) return true
+    if (now < this.pulseUntil || this.labelEasing || this.thumbsWaiting) return true
+    const d = this.drawn
+    if (
+      d.zoom !== this.zoom ||
+      d.camX !== this.camX ||
+      d.camY !== this.camY ||
+      d.yaw !== this.yaw ||
+      d.pitch !== this.pitch
+    ) {
+      return true
+    }
+    const zoomRef = Math.max(1e-3, this.zoom)
+    if (Math.abs(this.targetZoom - this.zoom) / zoomRef > 1e-4) return true
+    if (Math.abs(this.targetCamX - this.camX) * zoomRef > 0.05) return true
+    if (Math.abs(this.targetCamY - this.camY) * zoomRef > 0.05) return true
+    if (Math.abs(this.targetYaw - this.yaw) > 1e-4) return true
+    if (Math.abs(this.targetPitch - this.pitch) > 1e-4) return true
+    if (Math.abs(this.targetParallaxX - this.parallaxX) > 1e-3) return true
+    if (Math.abs(this.targetParallaxY - this.parallaxY) > 1e-3) return true
+    const imageTarget = this.imageTarget()
+    if (this.imageMix !== imageTarget) return true
+    return false
   }
 
   private tick(): void {
     this.frame += 1
+    const app = this.app
+    if (!app) return
+    const now = performance.now()
+    if (!this.needsFrame(now)) return
     if (this.compact && this.frame % 2 === 1) return
-    this.render(performance.now())
+    this.dirty = false
+    this.render(now)
     if (this.compact) {
       this.label.visible = false
       this.labelSub.visible = false
     }
+    app.render()
+  }
+
+  /** Relative zoom: 1 is the fitted overview. */
+  private relativeZoom(): number {
+    return this.zoom / Math.max(1e-3, this.fitRef)
+  }
+
+  private imageTarget(): number {
+    return !this.compact && this.relativeZoom() >= TIER_IMAGE ? 1 : 0
   }
 
   private render(now: number): void {
@@ -1532,27 +1805,42 @@ export class FieldScene {
       this.zoom = this.targetZoom = move.fromZoom + (move.toZoom - move.fromZoom) * e
       if (t >= 1) this.focusMove = null
     }
-    this.zoom += (this.targetZoom - this.zoom) * 0.16
+    this.zoom = ease(this.zoom, this.targetZoom, 0.16, this.zoom * 1e-4)
     if (this.lensRunning) this.updateLens(now)
     if (this.budgetForZoom() !== this.edgeTierBudget) {
       this.refreshEdgeBudget()
       this.computeNeighbourhood()
     }
-    this.camX += (this.targetCamX - this.camX) * 0.12
-    this.camY += (this.targetCamY - this.camY) * 0.12
-    this.yaw += (this.targetYaw - this.yaw) * 0.12
-    this.pitch += (this.targetPitch - this.pitch) * 0.12
-    this.parallaxX += (this.targetParallaxX - this.parallaxX) * 0.06
-    this.parallaxY += (this.targetParallaxY - this.parallaxY) * 0.06
+    const camSnap = 0.05 / Math.max(1e-3, this.zoom)
+    this.camX = ease(this.camX, this.targetCamX, 0.12, camSnap)
+    this.camY = ease(this.camY, this.targetCamY, 0.12, camSnap)
+    this.yaw = ease(this.yaw, this.targetYaw, 0.12, 1e-4)
+    this.pitch = ease(this.pitch, this.targetPitch, 0.12, 1e-4)
+    this.parallaxX = ease(this.parallaxX, this.targetParallaxX, 0.06, 1e-3)
+    this.parallaxY = ease(this.parallaxY, this.targetParallaxY, 0.06, 1e-3)
 
-    // A slow idle sway so parallax shows the volume. Reduced motion holds still.
-    const drift = this.reducedMotion ? 0 : Math.sin(now * 0.00011) * 0.025
-    const yaw = this.yaw + this.parallaxX * 0.055 + drift
+    // No idle sway: the map holds still at rest so it costs nothing to leave
+    // open. Pointer parallax still shows the volume while you move.
+    const yaw = this.yaw + this.parallaxX * 0.055
     const pitch = clamp(this.pitch + this.parallaxY * 0.04, -0.7, 0.7)
 
-    const thumbTier: 'dot' | 'thumb' | 'asset' =
-      this.zoom >= ZOOM_ASSET ? 'asset' : this.zoom >= ZOOM_THUMB ? 'thumb' : 'dot'
+    const relative = this.relativeZoom()
+    const imageTarget = this.imageTarget()
+    this.imageMix = this.reducedMotion
+      ? imageTarget
+      : ease(this.imageMix, imageTarget, 0.2, 0.01)
+    // Preview size grows continuously with zoom rather than jumping at a tier.
+    const imageBase =
+      relative <= TIER_DETAIL
+        ? IMAGE_MIN +
+          clamp((relative - TIER_IMAGE) / (TIER_DETAIL - TIER_IMAGE), 0, 1) *
+            (IMAGE_MID - IMAGE_MIN)
+        : Math.min(IMAGE_MAX, IMAGE_MID + (relative - TIER_DETAIL) * 30)
+    const focusActive = Boolean(this.selectedId) || this.lit.size > 0
+    const margin = 120
     let visibleThumbs = 0
+    this.thumbStartsThisFrame = 0
+    this.thumbsWaiting = false
 
     for (const node of this.order) {
       const point = this.project(node, this.zoom, yaw, pitch, this.camX, this.camY)
@@ -1588,43 +1876,67 @@ export class FieldScene {
       else dot.tint = this.colors.dot
       dot.zIndex = -point.depth
 
-      // S5 semantic zoom: a dot at library scale, the 512px preview as a small
-      // thumbnail in the region tier, then the same preview enlarged in the
-      // detail tier. No full-resolution originals ever reach the paint path.
-      const showThumb = thumbTier !== 'dot' && node.thumbReady && !this.compact
+      // Semantic zoom: every reference is a dot at the overview. Closer in,
+      // previews crossfade in and grow with zoom, capped so neighbours never
+      // overlap. The selected reference always shows its preview.
+      node.markR = Math.max(2, scale * SPRITE * 0.2)
+      const mix = selected && !this.compact ? 1 : this.imageMix
+      const onScreen =
+        point.x > -margin &&
+        point.y > -margin &&
+        point.x < this.width + margin &&
+        point.y < this.height + margin
+      if (mix > 0 && onScreen && !node.thumbRequested && node.thumbUrl) {
+        if (
+          this.thumbStartsThisFrame < THUMB_STARTS_PER_FRAME &&
+          this.thumbsInFlight < THUMB_IN_FLIGHT
+        ) {
+          this.loadThumbnail(node)
+        } else {
+          this.thumbsWaiting = true
+        }
+      }
+      const showThumb = mix > 0.01 && node.thumbReady && onScreen
       if (showThumb) {
         visibleThumbs += 1
         const aspect = clamp(node.thumbAspect || 1, 0.45, 2.4)
-        const base =
-          thumbTier === 'asset'
-            ? clamp(ASSET_MIN + (this.zoom - ZOOM_ASSET) * 26, ASSET_MIN, ASSET_MAX)
-            : clamp(
-                THUMB_MIN +
-                  ((this.zoom - ZOOM_THUMB) / (ZOOM_ASSET - ZOOM_THUMB)) *
-                    (THUMB_MAX - THUMB_MIN),
-                THUMB_MIN,
-                THUMB_MAX,
-              )
+        const room = MIN_GAP * point.scale * this.zoom * IMAGE_ROOM
         const depth = 0.84 + node.near * 0.34
-        const target = base * depth * (selected ? 1.12 : hovered ? 1.06 : 1)
+        let target = Math.min(imageBase * depth, Math.max(IMAGE_MIN, room))
+        if (selected) target = Math.max(target * 1.12, IMAGE_MID)
+        else if (hovered) target *= 1.06
         const thumbW = aspect >= 1 ? target : target * aspect
         const thumbH = aspect >= 1 ? target / aspect : target
         node.thumb.position.set(point.x, point.y)
         node.thumb.width = thumbW
         node.thumb.height = thumbH
-        node.thumb.alpha =
-          lit || selected || hovered
-            ? 1
-            : this.selectedId || this.lit.size
-              ? 0.38 + node.near * 0.3
-              : 0.62 + node.near * 0.3
+        // Full strength at rest. While a selection or query is active the
+        // unrelated previews step back so the neighbourhood reads first.
+        const related = lit || selected || hovered || this.linked.has(node.asset.id)
+        const restAlpha = focusActive && !related ? 0.55 + node.near * 0.25 : 1
+        node.thumb.alpha = restAlpha * mix
         node.thumb.zIndex = -point.depth + 0.25
         node.thumb.visible = true
+        // A hairline frame so light previews keep an edge on a light map and
+        // dark ones on a dark map.
+        node.plate.position.set(point.x, point.y)
+        node.plate.width = thumbW + 2
+        node.plate.height = thumbH + 2
+        node.plate.tint = selected ? this.colors.signalHi : this.colors.plate
+        node.plate.alpha = (selected ? 0.9 : PLATE_ALPHA) * node.thumb.alpha
+        node.plate.zIndex = -point.depth + 0.2
+        node.plate.visible = true
+        node.halfW = (thumbW / 2) * mix
+        node.halfH = (thumbH / 2) * mix
+        dot.alpha *= 1 - mix
+        dot.visible = mix < 0.99
         node.screenRadius = Math.hypot(thumbW, thumbH) / 2
         node.hitRadius = Math.max(12, node.screenRadius * 0.86)
-        dot.visible = false
       } else {
         node.thumb.visible = false
+        node.plate.visible = false
+        node.halfW = 0
+        node.halfH = 0
         dot.visible = true
         node.screenRadius = scale * 3.2
         node.hitRadius = Math.max(10, scale * 4.4)
@@ -1649,7 +1961,8 @@ export class FieldScene {
     const focusNode = focus ? this.nodes.get(focus) ?? null : null
     if (focusNode) {
       const selected = this.selectedId === focusNode.asset.id
-      const pulse = this.reducedMotion ? 0 : (Math.sin(now * 0.0032) + 1) / 2
+      const pulse =
+        this.reducedMotion || now >= this.pulseUntil ? 0 : (Math.sin(now * 0.0032) + 1) / 2
       const radius = focusNode.screenRadius + (selected ? 3 + pulse * 2 : 2)
       this.ring.visible = true
       this.ring.position.set(focusNode.sx, focusNode.sy)
@@ -1664,9 +1977,15 @@ export class FieldScene {
         this.labelFor = focusNode.asset.id
         this.label.text = focusNode.asset.label
         this.label.style.fontSize = focusNode.asset.label.length > 34 ? 10 : 11
-        this.labelSub.text = focusNode.asset.regionName
-        this.labelSub.visible = focusNode.asset.regionName.length > 0
       }
+      // The selected reference names its group and how many of its links are
+      // not drawn, so a capped neighbourhood never reads as the whole story.
+      const hidden = selected && focusNode.asset.id === this.selectedId ? this.selectionHidden : 0
+      const subText = hidden
+        ? `${focusNode.asset.regionName ? `${focusNode.asset.regionName} · ` : ''}${hidden} more ${hidden === 1 ? 'link' : 'links'}`
+        : focusNode.asset.regionName
+      if (this.labelSub.text !== subText) this.labelSub.text = subText
+      this.labelSub.visible = subText.length > 0
       const gap = radius + 10
       const labelWidth = Math.max(this.label.width, this.labelSub.width)
       const maxX = this.width - 12
@@ -1678,18 +1997,53 @@ export class FieldScene {
       this.label.visible = true
       this.labelSub.position.set(labelX, focusNode.sy + 7)
       const targetAlpha = this.hoveredId === focusNode.asset.id ? 0.96 : selected ? 0.72 : 0.52
-      this.label.alpha += (targetAlpha - this.label.alpha) * 0.2
-      this.labelSub.alpha += (targetAlpha * 0.62 - this.labelSub.alpha) * 0.2
+      this.label.alpha = ease(this.label.alpha, targetAlpha, 0.2, 0.004)
+      this.labelSub.alpha = ease(this.labelSub.alpha, targetAlpha * 0.62, 0.2, 0.004)
+      this.labelEasing =
+        this.label.alpha !== targetAlpha || this.labelSub.alpha !== targetAlpha * 0.62
     } else {
       this.ring.visible = false
-      this.label.alpha += (0 - this.label.alpha) * 0.2
-      this.labelSub.alpha += (0 - this.labelSub.alpha) * 0.2
-      if (this.label.alpha < 0.02) {
+      this.label.alpha = ease(this.label.alpha, 0, 0.2, 0.02)
+      this.labelSub.alpha = ease(this.labelSub.alpha, 0, 0.2, 0.02)
+      if (this.label.alpha === 0) {
         this.label.visible = false
         this.labelSub.visible = false
       }
+      this.labelEasing = this.label.alpha !== 0 || this.labelSub.alpha !== 0
       this.labelFor = null
     }
+    const drawn = this.drawn
+    drawn.zoom = this.zoom
+    drawn.camX = this.camX
+    drawn.camY = this.camY
+    drawn.yaw = this.yaw
+    drawn.pitch = this.pitch
+  }
+
+  /** Distance from a node's centre to where an edge should stop, so lines
+      meet the edge of a preview or dot instead of crossing it. */
+  private exitDistance(node: SceneNode, ux: number, uy: number): number {
+    if (node.halfW > 0 && node.halfH > 0) {
+      const tx = Math.abs(ux) > 1e-6 ? (node.halfW + 1) / Math.abs(ux) : Infinity
+      const ty = Math.abs(uy) > 1e-6 ? (node.halfH + 1) / Math.abs(uy) : Infinity
+      return Math.min(tx, ty) + 2
+    }
+    return node.markR + 2
+  }
+
+  /** Add one trimmed segment to a path. Returns false when the nodes overlap. */
+  private segment(g: Graphics, a: SceneNode, b: SceneNode): boolean {
+    const dx = b.sx - a.sx
+    const dy = b.sy - a.sy
+    const length = Math.hypot(dx, dy)
+    if (length < 1) return false
+    const ux = dx / length
+    const uy = dy / length
+    const startT = this.exitDistance(a, ux, uy)
+    const endT = length - this.exitDistance(b, -ux, -uy)
+    if (endT - startT < 2) return false
+    g.moveTo(a.sx + ux * startT, a.sy + uy * startT).lineTo(a.sx + ux * endT, a.sy + uy * endT)
+    return true
   }
 
   private drawEdges(): void {
@@ -1697,15 +2051,23 @@ export class FieldScene {
     edge.clear()
     const dash = this.dashLayer
     dash.clear()
-    if (!this.edges.length) return
     const c = this.colors
+    const visible = (n: SceneNode | undefined): n is SceneNode => Boolean(n && n.sx >= -9000)
+    const selectedId = this.selectedId
+    // While a reference is selected the rest of the web recedes, so its own
+    // links (drawn bright below) are the first thing you see.
+    const recede = selectedId ? 0.4 : 1
     const litEdges: Array<[SceneNode, SceneNode, number]> = []
     let hasDash = false
+    // Solid edges are grouped by alpha into one stroke per bucket instead of
+    // one stroke per edge.
+    const buckets = new Map<number, Array<[SceneNode, SceneNode]>>()
 
     for (const relation of this.edges) {
       const a = this.nodes.get(relation.source)
       const b = this.nodes.get(relation.target)
-      if (!a || !b || a.sx < -9000 || b.sx < -9000) continue
+      if (!visible(a) || !visible(b)) continue
+      if (selectedId && (a.asset.id === selectedId || b.asset.id === selectedId)) continue
       const strength = clamp(relation.a ?? 0.4, 0, 1)
       const bothLit = this.lit.has(a.asset.id) && this.lit.has(b.asset.id)
       const near = (a.near + b.near) / 2
@@ -1719,9 +2081,8 @@ export class FieldScene {
       // recede, so the field reads as groups rather than one uniform web.
       const locality = a.asset.regionName === b.asset.regionName ? 1 : 0.35
       const baseAlpha =
-        (0.08 + strength * 0.16) * (0.5 + near * 0.8) * lengthFade * locality
+        (0.08 + strength * 0.16) * (0.5 + near * 0.8) * lengthFade * locality * recede
       // Settings can raise the base web so it stays legible over thumbnails.
-      // Clamp so the brightest edge still reads as a line, not a band.
       const litAlpha = clamp(baseAlpha * this.edgeBrightness, 0, 1)
       // Trait and group edges claim shared vocabulary, not likeness. Dashes
       // keep that distinction visible without a second colour.
@@ -1729,60 +2090,53 @@ export class FieldScene {
         this.dashedLine(dash, a.sx, a.sy, b.sx, b.sy)
         hasDash = true
       } else {
-        edge
-          .moveTo(a.sx, a.sy)
-          .lineTo(b.sx, b.sy)
-          .stroke({ width: 1, color: c.edge, alpha: litAlpha })
+        const key = Math.round(litAlpha * 50)
+        if (key <= 0) continue
+        const list = buckets.get(key)
+        if (list) list.push([a, b])
+        else buckets.set(key, [[a, b]])
       }
     }
 
-    // All dashes share one stroke call; otherwise a dashed library tier would
-    // generate thousands of geometry batches every frame.
+    for (const [key, pairs] of buckets) {
+      let drew = false
+      for (const [a, b] of pairs) drew = this.segment(edge, a, b) || drew
+      if (drew) edge.stroke({ width: 1, color: c.edge, alpha: key / 50 })
+    }
+
     if (hasDash) {
       dash.stroke({
         width: 1,
         color: c.edge,
-        alpha: clamp((this.darkMode ? 0.16 : 0.22) * this.edgeBrightness, 0, 1),
+        alpha: clamp((this.darkMode ? 0.16 : 0.22) * this.edgeBrightness * recede, 0, 1),
       })
     }
 
     for (const [a, b, strength] of litEdges) {
-      edge
-        .moveTo(a.sx, a.sy)
-        .lineTo(b.sx, b.sy)
-        .stroke({
-          width: 3.2 + strength * 1.4,
-          color: c.signal,
-          alpha: 0.05 + strength * 0.04,
-        })
-        .moveTo(a.sx, a.sy)
-        .lineTo(b.sx, b.sy)
-        .stroke({
-          width: 1.1 + strength * 0.9,
-          color: c.signalHi,
-          alpha: 0.32 + strength * 0.4,
-        })
+      if (this.segment(edge, a, b)) {
+        edge.stroke({ width: 3.2 + strength * 1.4, color: c.signal, alpha: 0.05 + strength * 0.04 })
+      }
+      if (this.segment(edge, a, b)) {
+        edge.stroke({ width: 1.1 + strength * 0.9, color: c.signalHi, alpha: 0.32 + strength * 0.4 })
+      }
     }
 
-    // Hover shows the connected neighbourhood: the hovered node's edges glow,
-    // everything else stays quiet. It is the fastest way to read what a node
-    // points at without opening a detail panel.
-    // Selection does the same, a little quieter, so the neighbourhood stays
-    // readable while the pointer moves elsewhere.
-    for (const [focus, width, alpha] of [
-      [this.selectedId, 1.8, 0.55],
-      [this.hoveredId, 2.4, 0.75],
-    ] as const) {
-      if (!focus) continue
-      for (const relation of this.edges) {
+    // The selected reference's links, strongest first and capped, drawn
+    // bright over the receded web. They come from every edge, not the zoom
+    // tier's budget, so the neighbourhood does not change as you zoom.
+    const focusSets: Array<[Edge[], number]> = []
+    if (selectedId) focusSets.push([this.selectionLinks, 0.9])
+    if (this.hoveredId && this.hoveredId !== selectedId) {
+      focusSets.push([this.incident(this.hoveredId).slice(0, SELECTION_LINKS), 0.75])
+    }
+    for (const [links, alpha] of focusSets) {
+      for (const relation of links) {
         const a = this.nodes.get(relation.source)
         const b = this.nodes.get(relation.target)
-        if (!a || !b || a.sx < -9000 || b.sx < -9000) continue
-        if (a.asset.id !== focus && b.asset.id !== focus) continue
-        edge
-          .moveTo(a.sx, a.sy)
-          .lineTo(b.sx, b.sy)
-          .stroke({ width, color: this.colors.signalHi, alpha })
+        if (!visible(a) || !visible(b)) continue
+        const strength = clamp(relation.a ?? 0.4, 0, 1)
+        if (!this.segment(edge, a, b)) continue
+        edge.stroke({ width: 1.6 + strength * 0.8, color: c.signalHi, alpha })
       }
     }
 
@@ -1792,11 +2146,8 @@ export class FieldScene {
     if (focusEdge) {
       const a = this.nodes.get(focusEdge.source)
       const b = this.nodes.get(focusEdge.target)
-      if (a && b && a.sx >= -9000 && b.sx >= -9000) {
-        edge
-          .moveTo(a.sx, a.sy)
-          .lineTo(b.sx, b.sy)
-          .stroke({ width: 2.4, color: c.signalHi, alpha: 0.9 })
+      if (visible(a) && visible(b) && this.segment(edge, a, b)) {
+        edge.stroke({ width: 2.4, color: c.signalHi, alpha: 0.95 })
       }
     }
   }
@@ -1947,10 +2298,12 @@ export class FieldScene {
       this.targetPitch = clamp(this.targetPitch - event.deltaY * 0.0022, -0.7, 0.7)
       return
     }
+    // Limits follow the fitted overview, so a large library can still zoom
+    // out to its fit and in far enough to read previews.
     this.targetZoom = clamp(
       this.targetZoom * Math.exp(-event.deltaY * 0.0013),
-      0.4,
-      5,
+      Math.min(0.4, this.fitRef * 0.8),
+      Math.max(5, this.fitRef * 6),
     )
   }
 
@@ -1960,7 +2313,12 @@ export class FieldScene {
     if (!node) return
     // Double-click is the deliberate "look closer": the same eased move with
     // more zoom.
-    this.focusOn(node.x, node.y, clamp(Math.max(this.zoom * 1.6, 2), this.zoom, 2.8))
+    const detail = this.fitRef * TIER_DETAIL
+    this.focusOn(
+      node.x,
+      node.y,
+      clamp(Math.max(this.zoom * 1.6, detail), this.zoom, Math.max(this.zoom, this.fitRef * 3.5)),
+    )
   }
 
   private onContextMenu = (event: MouseEvent): void => {

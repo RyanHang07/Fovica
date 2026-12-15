@@ -652,33 +652,34 @@ test('empty state: closest result stays, empty panel says so', async ({ page }) 
   )
 })
 
-test('map tiers: dot below 0.4, thumbnails 0.4-1.2, enlarged assets above 1.2', async ({ page }) => {
+test('map tiers: dots at the overview, previews from 1.5x the fit, detail edges from 2.5x', async ({ page }) => {
   await page.goto('/')
   await waitForMap(page)
 
-  const setZoom = (value: number) =>
-    page.evaluate((zoom) => {
+  // Tiers are relative to the fitted overview, so the test scales by it.
+  const setRelative = (value: number) =>
+    page.evaluate((relative) => {
       const field = (window as unknown as { __fieldScene: any }).__fieldScene
-      field.targetZoom = zoom
-      field.zoom = zoom
+      field.focusMove = null
+      field.targetZoom = field.fitRef * relative
+      field.zoom = field.fitRef * relative
     }, value)
 
-  await setZoom(0.3)
+  await setRelative(1)
   await expect
     .poll(async () => (await sceneInfo(page)).thumbs, { timeout: 10000 })
     .toBe(0)
 
-  await setZoom(0.8)
+  await setRelative(1.8)
   await expect
     .poll(async () => (await sceneInfo(page)).thumbs, { timeout: 10000 })
-    .toBeGreaterThan(100)
+    .toBeGreaterThan(10)
 
-  await setZoom(2.4)
+  await setRelative(3)
   await expect
     .poll(async () => (await sceneInfo(page)).thumbs, { timeout: 10000 })
-    .toBeGreaterThan(100)
-  const info = await sceneInfo(page)
-  expect(info.edges).toBe(6)
+    .toBeGreaterThan(5)
+  await expect.poll(async () => (await sceneInfo(page)).edges).toBe(6)
 })
 
 test('edge budgets: 120 at the library, 24 in a region, 6 at detail and incident to the selection', async ({ page }) => {
@@ -694,9 +695,13 @@ test('edge budgets: 120 at the library, 24 in a region, 6 at detail and incident
 
   await expect(await scene(page)).toBeTruthy()
   expect((await sceneInfo(page)).edges).toBe(120)
-  await setZoom(1.5)
+  // Budgets follow the same fit-relative tiers as the previews.
+  const fitRef = await page.evaluate(
+    () => (window as unknown as { __fieldScene: any }).__fieldScene.fitRef as number,
+  )
+  await setZoom(fitRef * 1.8)
   await expect.poll(async () => (await sceneInfo(page)).edges).toBe(24)
-  await setZoom(3)
+  await setZoom(fitRef * 3)
   await expect.poll(async () => (await sceneInfo(page)).edges).toBe(6)
 
   const check = await page.evaluate(() => {
@@ -705,8 +710,8 @@ test('edge budgets: 120 at the library, 24 in a region, 6 at detail and incident
     field.focusMove = null
     field.setHighlight(new Set(), id, null, null)
     field.focusMove = null
-    field.targetZoom = 3
-    field.zoom = 3
+    field.targetZoom = field.fitRef * 3
+    field.zoom = field.fitRef * 3
     return id
   })
   await expect
@@ -714,7 +719,7 @@ test('edge budgets: 120 at the library, 24 in a region, 6 at detail and incident
       page.evaluate((selected) => {
         const field = (window as unknown as { __fieldScene: any }).__fieldScene
         return (
-          field.zoom >= 2.99 &&
+          field.zoom >= field.fitRef * 2.99 &&
           field.edges.length === 6 &&
           field.edges.every(
             (edge: { source: string; target: string }) =>
@@ -839,4 +844,70 @@ test('query lens: gathers matches, hull follows the winner, home restores exactl
       ),
     )
     .toBe(during.other)
+})
+
+test('tags: add from known values, remove, and step to the next reference without leaving the box', async ({
+  page,
+}) => {
+  await page.goto('/')
+  await waitForMap(page)
+  await page.locator('.fld-tile').first().click()
+  await expect(page.locator('.asset-detail')).toBeVisible()
+  const position = page.locator('.asset-step-position')
+  await expect(position).toHaveText('1 of 120')
+
+  // T puts the cursor in the tag box.
+  await page.locator('.asset-title').click()
+  await page.keyboard.press('t')
+  const box = page.getByRole('combobox', { name: 'Add a tag' })
+  await expect(box).toBeFocused()
+
+  // Unknown text never becomes a tag.
+  await box.fill('zzzz')
+  await expect(page.locator('.asset-tag-empty')).toHaveText('No matching tag')
+  await page.keyboard.press('Enter')
+  await expect(box).toHaveValue('zzzz')
+
+  // A known value is picked from the list and saved.
+  const chips = page.locator('.asset-tag-chip')
+  const before = await chips.count()
+  await box.fill('bl')
+  const option = page.getByRole('option').first()
+  await expect(option).toBeVisible()
+  const label = (await option.locator('.asset-tag-option-label').textContent())!.trim()
+  const replaces = (await option.locator('.asset-tag-option-facet').textContent())!.includes('replaces')
+  await page.keyboard.press('Enter')
+  await expect(page.locator('.asset-tag-status')).toHaveText('Saved')
+  await expect(box).toHaveValue('')
+  await expect(page.locator('.asset-tag-chip', { hasText: label })).toHaveCount(1)
+  await expect(chips).toHaveCount(replaces ? before : before + 1)
+
+  // Escape in the box clears it but keeps the reference open.
+  await box.fill('po')
+  await page.keyboard.press('Escape')
+  await expect(box).toHaveValue('')
+  await expect(page.locator('.asset-detail')).toBeVisible()
+
+  // Remove a tag with its own button.
+  const count = await chips.count()
+  await page.locator('.asset-tag-remove').first().click()
+  await expect(chips).toHaveCount(count - 1)
+
+  // Alt+Down steps to the next reference and keeps the cursor in the box.
+  await box.focus()
+  await page.keyboard.press('Alt+ArrowDown')
+  await expect(position).toHaveText('2 of 120')
+  await expect(box).toBeFocused()
+
+  // J and K step from anywhere outside a text field.
+  await page.locator('.asset-title').click()
+  await page.keyboard.press('j')
+  await expect(position).toHaveText('3 of 120')
+  await page.keyboard.press('k')
+  await expect(position).toHaveText('2 of 120')
+
+  // The edit stayed on the first reference.
+  await page.getByRole('button', { name: 'Previous reference' }).click()
+  await expect(position).toHaveText('1 of 120')
+  await expect(page.locator('.asset-tag-chip', { hasText: label })).toHaveCount(1)
 })
