@@ -553,6 +553,10 @@
   background: var(--surface-2);
   cursor: pointer;
   isolation: isolate;
+  /* Off-screen tiles skip style, layout and paint. Their size still comes
+     from the aspect ratio, so scrolling never jumps. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 200px;
 }
 
 .fld-grid--wide .fld-tile {
@@ -1131,6 +1135,12 @@
 
 .fv-app--field.is-expanded .fld-vignette {
   display: none;
+}
+
+/* An open reference fills the window; the corner preview would only cover
+   it. Hidden, not unmounted, so the map keeps its buffer and comes back at once. */
+.fv-app--field.is-expanded.is-reading .fld-main {
+  visibility: hidden;
 }
 
 /* The page body keeps clear of the corner preview. */

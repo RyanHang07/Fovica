@@ -536,7 +536,9 @@ function Shell() {
     ) : null
 
   return (
-    <div className={`fv-app fv-app--field${expanded ? ' is-expanded' : ''}`}>
+    <div
+      className={`fv-app fv-app--field${expanded ? ' is-expanded' : ''}${expanded && detailAsset ? ' is-reading' : ''}`}
+    >
       <a className="fv-skip-link" href="#fovica-main">
         Skip to the field
       </a>
