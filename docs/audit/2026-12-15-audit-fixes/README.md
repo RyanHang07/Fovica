@@ -298,7 +298,7 @@ on the map, the library and an open reference, in both themes.
 
 | | Faint labels checked | Under 4.5:1 |
 | --- | --- | --- |
-| Before | about 300 per theme | all but 39 in light, all in dark |
+| Before | about 300 per theme | nearly all in light (every label on the map and library pages), all in dark |
 | After | same | 0 (one dev-only banner flagged, a measurement artifact: its mixed background reads back in a form the sweep misparses; it is about 5.5:1) |
 
 Browser suite: 70 passed.
