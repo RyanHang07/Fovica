@@ -57,7 +57,7 @@ Accounts, cloud sync, collaboration, sharing, public profiles · crawling or bul
 
 - Desktop only. Tauri shell.
 - Do not commit without being asked.
-- Any destructive file operation under `C:\Users\ryanh` requires explicit approval.
+- Any destructive file operation under your user folder (`%USERPROFILE%`) requires explicit approval.
 - `npm run build` must pass before a surface is considered done.
 
 ---
