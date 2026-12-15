@@ -5,6 +5,34 @@ ranked after validation. Each item has a spec written before the change, the
 root cause as probed, the change, and how it was tested. All probes used a
 scratch database and a scratch library, never the real one.
 
+## Summary of what changed
+
+| Item | What a user sees now | Where |
+| --- | --- | --- |
+| A-017 | Map thumbnails load even after the library page cached them | sidecar thumbnail route |
+| A-007 | A real record shows its own analysis (agent, model, prompt version, confidence), or says it is not analyzed yet; no fixture copy | new analysis route, AssetDetail |
+| A-013 | A click during a page switch lands on the first try | App |
+| A-012 | The answer sheet scrolls inside its dock on short windows | field.css |
+| A-016 | The Settings sidebar stays above the corner map | Settings |
+| A-004 | The sidecar starts without loading torch; it loads on the first embedding | embeddings.py |
+| A-001/2/5 | No blur behind the panel, HUD and banner, so hovering the map is smoother | field.css |
+| A-009 | Near misses name the value a reference has ("Didone"), not "no value" or a raw slug | cluster engine |
+| A-008 | Faint text is at least 4.5:1 on every surface in both themes | tokens.css |
+| A-015 | With an empty library the corner map is hidden and "Go to search" is clear | App, field.css |
+| A-010 | Closing a reference puts focus back on the tile or row that opened it | AssetDetail |
+| A-014 | Motion follows the system until you choose Reduce or Full in Settings | MapState, Settings |
+| A-006 | Switching the theme closes the menu | Controller |
+| A-011 | Settings has a High contrast switch | Settings |
+| A-003 | Rechecked: dots draw at the opening zoom; no change needed | none |
+
+Tests added: sidecar thumbnail headers, analysis route, start-up imports, near
+misses; browser tests for focus return, motion, theme menu and high contrast.
+Final run: sidecar 61 passed, 2 skipped; browser suite 74 passed; typecheck
+and build clean; lint unchanged at 16 existing warnings.
+
+Not done: Ctrl+Z stays armed after an edit with no time limit; Re-analyze only
+shows a toast; agent hypotheses are not yet fed into accept and reject.
+
 ## A-017 (P1): thumbnails fail after a plain image load
 
 **Symptom.** On the map, some thumbnails never appear and stay as dots. The
