@@ -1363,6 +1363,12 @@
   visibility: hidden;
 }
 
+/* An empty library has nothing to preview, and the empty corner would sit over
+   the first-run steps (A-015). Hidden the same way as above. */
+.fv-app--field.is-expanded.is-empty .fld-main {
+  visibility: hidden;
+}
+
 /* The page body keeps clear of the corner preview. */
 .fv-app--field.is-expanded .fld-page-scroll {
   padding-bottom: 210px;

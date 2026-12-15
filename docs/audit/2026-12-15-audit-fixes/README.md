@@ -302,3 +302,30 @@ on the map, the library and an open reference, in both themes.
 | After | same | 0 (one dev-only banner flagged, a measurement artifact: its mixed background reads back in a form the sweep misparses; it is about 5.5:1) |
 
 Browser suite: 70 passed.
+
+## A-015 Empty corner map covers the first-run steps
+
+**Symptom.** With no library, the 280×180 corner map sits over step 03 of the
+first-run page and its "Go to search" button at 1440×900. It shows nothing,
+since there is nothing to draw.
+
+**Root cause probed.** The corner preview is shown on every expanded page,
+whatever the library holds. The existing rule that hides it while a reference
+is open was the right shape to reuse.
+
+**Spec.** The app root gets `is-empty` while the library is empty, and the
+corner map is hidden then, the same way as while reading (hidden, not
+unmounted, so it returns at once once something is imported). The Settings
+sidebar cap from A-016 ignores a hidden preview, so it does not reserve space
+for it. The 210 px bottom padding stays.
+
+**Test.** A probe opens the Library page with `?empty=1` and with the fixture,
+and checks every control on the page for whether the corner map is on top of
+its centre.
+
+| | Empty library | Fixture library |
+| --- | --- | --- |
+| Before | preview shown, "Go to search" covered | preview shown (scrolls clear, by design) |
+| After | preview hidden, nothing covered | unchanged |
+
+Typecheck clean. Browser suite: 70 passed.

@@ -769,7 +769,7 @@ export function Settings({ settings, facets, onChange, onExport }: SettingsProps
     const fit = () => {
       const preview = document.querySelector<HTMLElement>('.fv-app--field.is-expanded .fld-main')
       const previewBox = preview?.getBoundingClientRect()
-      if (!previewBox || !previewBox.height) {
+      if (!preview || !previewBox?.height || getComputedStyle(preview).visibility === 'hidden') {
         sidebar.style.removeProperty('--settings-sidebar-max')
         return
       }
