@@ -9,6 +9,7 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "audit": "playwright test -c playwright.audit.config.ts",
+    "perf": "node scripts/perf.mjs",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build"
