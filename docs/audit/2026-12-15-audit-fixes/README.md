@@ -271,3 +271,34 @@ of three queries before the fix.
 | wide font | "unlabelled" (via the copy) | "unlabelled", no crash |
 
 Sidecar suite: 61 passed, 2 skipped.
+
+## A-008 Faint text under 4.5:1
+
+**Symptom.** Labels, counts, hints and metadata set in the faint ink token
+(`--ink-3`) read below the WCAG AA 4.5:1 minimum for small text.
+
+**Root cause probed.** One token. Its contrast on each surface:
+
+| Theme | Old value | on `--bg` | on `--surface` | on `--surface-2` |
+| --- | --- | --- | --- | --- |
+| Light | `#77757f` | 4.05 | 4.53 | 3.67 |
+| Dark | `#6e6c78` | 3.91 | 3.80 | 3.57 |
+
+The high contrast variants already passed and are unchanged. Tag hints use
+the token directly, so they follow it.
+
+**Spec.** Keep the hue and scale the lightness only as far as needed to
+reach 4.6:1 on all three surfaces: light `#67656e` (5.12, 5.73, 4.64), dark
+`#807e8c` (5.06, 4.91, 4.62). It stays clearly fainter than `--ink-2` in both
+themes, so the hierarchy holds.
+
+**Test.** A browser sweep reads every visible text element whose colour is
+the faint token, finds its nearest opaque background, and computes contrast,
+on the map, the library and an open reference, in both themes.
+
+| | Faint labels checked | Under 4.5:1 |
+| --- | --- | --- |
+| Before | about 300 per theme | all but 39 in light, all in dark |
+| After | same | 0 (one dev-only banner flagged, a measurement artifact: its mixed background reads back in a form the sweep misparses; it is about 5.5:1) |
+
+Browser suite: 70 passed.
