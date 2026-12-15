@@ -396,3 +396,19 @@ Screenshot of the new control at 1440×900 matches the Analysis depth cards.
 
 Typecheck clean, lint unchanged (16 existing warnings). Browser suite: 72
 passed.
+
+## A-006 Theme switch leaves the menu open
+
+**Symptom.** Choosing Light mode or Dark mode in the menu switches the theme
+but leaves the menu open. Every other item closes it.
+
+**Root cause probed.** The theme item called `onTheme` directly. The other
+items call `onMenuOpen(false)` first. The scrim behind the open menu already
+closes it on any outside click, so nothing else was wrong.
+
+**Spec.** The theme item closes the menu, then switches the theme.
+
+**Test.** New browser test `menu: switching the theme closes the menu, and
+Menu opens it again`. It fails before the fix (the menu is still there) and
+passes after, along with the existing Settings menu test. The full suite
+runs with A-011.

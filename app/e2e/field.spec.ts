@@ -266,6 +266,22 @@ test('audit: library stats on the expanded page', async ({ page }) => {
   await expect(page.locator('.fld-audit-stats').getByText('Weak links')).toBeVisible()
 })
 
+test('menu: switching the theme closes the menu, and Menu opens it again', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+
+  const menu = page.getByRole('button', { name: 'Menu' })
+  const before = await page.evaluate(() => document.documentElement.dataset.theme)
+  await menu.click()
+  await page.getByRole('menuitem', { name: /Light mode|Dark mode/ }).click()
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  await expect(menu).toHaveAttribute('aria-expanded', 'false')
+  expect(await page.evaluate(() => document.documentElement.dataset.theme)).not.toBe(before)
+
+  await menu.click()
+  await expect(page.getByRole('menu')).toBeVisible()
+})
+
 test('menu: Settings opens as a takeover page', async ({ page }) => {
   await page.goto('/')
   await waitForMap(page)

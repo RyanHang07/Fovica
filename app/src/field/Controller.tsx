@@ -184,7 +184,15 @@ export function Controller({
                   >
                     <span>Import files</span>
                   </button>
-                  <button type="button" role="menuitem" className="fld-menu-item" onClick={onTheme}>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="fld-menu-item"
+                    onClick={() => {
+                      onMenuOpen(false)
+                      onTheme()
+                    }}
+                  >
                     <span>{darkMode ? 'Light mode' : 'Dark mode'}</span>
                   </button>
                 </div>
