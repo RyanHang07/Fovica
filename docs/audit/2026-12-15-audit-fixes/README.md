@@ -189,3 +189,27 @@ updated when the window, the page or the preview changes size. Floor of
 | 1440×900 | 0 | 0 (sidebar not capped below its height) |
 
 Browser suite 70 passed.
+
+## A-004 (P2): torch loads at every sidecar start
+
+**Symptom.** A cold sidecar start took 39.5 s on Windows in the audit;
+`audit/importtime.log` shows 11.8 s of that is importing `fovica.api.app`.
+
+**Root cause (probed).** `fovica.library` imports `fovica.ingest.common`,
+which runs `fovica/ingest/__init__.py`. That imports `ingest.image`, which
+imports `fovica.embeddings`, which imported `torch` and `transformers` at
+module top. So every start paid for torch even though CLIP itself already
+loaded lazily. In a venv without torch, `import fovica.api.app` failed
+outright.
+
+**Spec.** Import torch and transformers inside the functions that use
+them. Embedding calls already return `None` on any error, so a missing or
+broken torch now degrades similarity search instead of stopping the
+sidecar. No dependency change.
+
+**Test.** `tests/test_startup_imports.py` imports the API in a fresh
+process and checks neither module loaded; it fails before the change. Here,
+without torch, `import fovica.api.app` now takes about 0.33 s. The real
+cold-start number needs a run on your PC: the rest of the 39.5 s is likely
+the first-run seed and layout, which this does not change.
+Sidecar suite 58 passed, 2 skipped.

@@ -1,12 +1,15 @@
-"""CLIP embedding pipeline for visual similarity."""
+"""CLIP embedding pipeline for visual similarity.
+
+torch and transformers are imported on first use, not at module import. The
+API imports this module through the ingest package, and loading torch there
+cost the sidecar seconds at every start before it could answer /health.
+"""
 import io
 import os
 from typing import Optional
 
 import numpy as np
-import torch
 from PIL import Image
-from transformers import CLIPModel, CLIPProcessor
 
 _MODEL = None
 _PROCESSOR = None
@@ -15,6 +18,8 @@ _PROCESSOR = None
 def _load_model():
     global _MODEL, _PROCESSOR
     if _MODEL is None:
+        from transformers import CLIPModel, CLIPProcessor
+
         _MODEL = CLIPModel.from_pretrained("openai/clip-vit-base-patch32")
         _PROCESSOR = CLIPProcessor.from_pretrained("openai/clip-vit-base-patch32")
         _MODEL.eval()
@@ -24,6 +29,8 @@ def _load_model():
 def embed_image(path: str) -> Optional[bytes]:
     """Generate a quantized (int8) CLIP image embedding. Returns bytes or None."""
     try:
+        import torch
+
         model, processor = _load_model()
         image = Image.open(path).convert("RGB")
         inputs = processor(images=image, return_tensors="pt")
@@ -43,6 +50,8 @@ def embed_image(path: str) -> Optional[bytes]:
 def embed_text(text: str) -> Optional[bytes]:
     """Generate a quantized (int8) CLIP text embedding. Returns bytes or None."""
     try:
+        import torch
+
         model, processor = _load_model()
         inputs = processor(text=[text], return_tensors="pt", padding=True)
         with torch.no_grad():
