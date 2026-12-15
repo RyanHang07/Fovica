@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { Asset, Edge, EnrichmentStatus } from '../types'
 import { KIND_FILTERS, type KindFilter } from './kind'
 import { Mosaic } from './Mosaic'
@@ -76,8 +76,19 @@ export function LibraryPage({
   onSort,
   searchText,
   onClearSearch,
+  selecting,
+  onSelecting,
+  selection,
+  onToggleSelect,
+  batchBar,
   ...tiles
 }: TileHandlers & {
+  /** Picking references for a batch tag change. */
+  selecting: boolean
+  onSelecting: (selecting: boolean) => void
+  selection: ReadonlySet<string>
+  onToggleSelect: (assetId: string, range: boolean) => void
+  batchBar: ReactNode
   assets: Asset[]
   total: number
   kind: KindFilter
@@ -127,6 +138,15 @@ export function LibraryPage({
           ) : null}
           {assets.length} of {total}
         </p>
+        <button
+          type="button"
+          className="fld-filter fld-select-toggle"
+          aria-pressed={selecting}
+          onClick={() => onSelecting(!selecting)}
+          title="Pick references to tag them together. Ctrl-click also picks one."
+        >
+          Select
+        </button>
         <div className="fld-sort" role="group" aria-label="Sort references">
           {SORTS.map((option) => (
             <button
@@ -155,9 +175,17 @@ export function LibraryPage({
           </button>
         ))}
       </div>
+      {selecting ? batchBar : null}
       <div className="fld-page-scroll">
         {assets.length ? (
-          <Mosaic assets={assets} density="wide" {...tiles} />
+          <Mosaic
+            assets={assets}
+            density="wide"
+            selection={selection}
+            selecting={selecting}
+            onToggleSelect={onToggleSelect}
+            {...tiles}
+          />
         ) : (
           <div className="fld-panel-empty">
             <p>

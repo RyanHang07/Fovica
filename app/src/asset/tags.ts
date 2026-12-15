@@ -71,3 +71,112 @@ export function suggestTags(asset: Asset, text: string, limit = 8): TagSuggestio
 export function tagLabel(facet: FacetName, value: string): string {
   return valueLabel(facet, value)
 }
+
+/** One reference's facet before and after a tag change. Undo swaps the two. */
+export type TagEditRecord = {
+  assetId: string
+  facet: FacetName
+  before: string[]
+  after: string[]
+}
+
+/** The sidecar's edit list for one record: each removed value is paired with
+    an added one as a replacement, and the rest go alone. */
+export function recordToChanges(
+  record: TagEditRecord,
+): Array<{ assetId: string; facet: FacetName; fromValue?: string; toValue?: string }> {
+  const removed = record.before.filter((value) => !record.after.includes(value))
+  const added = record.after.filter((value) => !record.before.includes(value))
+  const changes = []
+  for (let index = 0; index < Math.max(removed.length, added.length); index += 1) {
+    changes.push({
+      assetId: record.assetId,
+      facet: record.facet,
+      fromValue: removed[index],
+      toValue: added[index],
+    })
+  }
+  return changes
+}
+
+/** What one tag change does to a single reference. A full facet swaps its
+    last value for the new one, as the panel's suggestions say. */
+export function planTagEdit(
+  asset: Asset,
+  facet: FacetName,
+  change: { add?: string; remove?: string },
+): TagEditRecord | null {
+  const before = asset.facets[facet] ?? []
+  let after = before.filter((value) => value !== change.remove)
+  if (change.add && !after.includes(change.add)) {
+    if (after.length >= FACET_LIMITS[facet]) after = after.slice(0, -1)
+    after = [...after, change.add]
+  }
+  if (after.length === before.length && after.every((value, index) => value === before[index])) {
+    return null
+  }
+  return { assetId: asset.id, facet, before, after }
+}
+
+/** What adding or removing one tag does across many references. A batch
+    never swaps: a reference whose facet is already full is left as it is and
+    counted, so nothing is replaced without being seen. */
+export function planBatchTagEdit(
+  assets: Asset[],
+  facet: FacetName,
+  change: { add?: string; remove?: string },
+): { records: TagEditRecord[]; full: number } {
+  const records: TagEditRecord[] = []
+  let full = 0
+  for (const asset of assets) {
+    const before = asset.facets[facet] ?? []
+    if (change.add) {
+      if (before.includes(change.add)) continue
+      if (before.length >= FACET_LIMITS[facet]) {
+        full += 1
+        continue
+      }
+      records.push({ assetId: asset.id, facet, before, after: [...before, change.add] })
+    } else if (change.remove && before.includes(change.remove)) {
+      records.push({ assetId: asset.id, facet, before, after: before.filter((v) => v !== change.remove) })
+    }
+  }
+  return { records, full }
+}
+
+/** Known tags to add to a selection: anything not already on every selected
+    reference. A batch adds alongside, so no suggestion names a replacement. */
+export function suggestBatchTags(assets: Asset[], text: string, limit = 8): TagSuggestion[] {
+  const onAll: TagFacets = {}
+  for (const facet of FACET_DEFS) {
+    const shared = assets.reduce<string[] | null>((common, asset) => {
+      const values = asset.facets[facet.name] ?? []
+      return common === null ? [...values] : common.filter((value) => values.includes(value))
+    }, null)
+    if (shared?.length) onAll[facet.name] = shared
+  }
+  const probe = { ...assets[0], facets: onAll as Asset['facets'] }
+  return suggestTags(probe, text, limit).map((suggestion) => ({ ...suggestion, replaces: null }))
+}
+
+/** The tags on a selection, most common first, with how many carry each. */
+export function selectionTags(
+  assets: Asset[],
+): Array<{ facet: FacetName; facetLabel: string; value: string; label: string; count: number }> {
+  const counts = new Map<string, number>()
+  for (const asset of assets) {
+    for (const facet of FACET_DEFS) {
+      for (const value of new Set(asset.facets[facet.name] ?? [])) {
+        const key = `${facet.name}\u0000${value}`
+        counts.set(key, (counts.get(key) ?? 0) + 1)
+      }
+    }
+  }
+  return [...counts.entries()]
+    .map(([key, count]) => {
+      const [facet, value] = key.split('\u0000') as [FacetName, string]
+      const def = FACET_DEFS.find((entry) => entry.name === facet)
+      return { facet, facetLabel: def?.label ?? facet, value, label: valueLabel(facet, value), count }
+    })
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
+}

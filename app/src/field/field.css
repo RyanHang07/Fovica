@@ -666,6 +666,37 @@
   outline-offset: 2px;
 }
 
+/* Picking references for a batch change: a check in the corner of each tile. */
+.fld-tile-check {
+  position: absolute;
+  z-index: 2;
+  top: 8px;
+  left: 8px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1.5px solid color-mix(in srgb, var(--surface) 90%, transparent);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ink) 35%, transparent);
+  color: var(--bg);
+}
+
+.fld-tile.is-checked {
+  outline: 2px solid var(--signal-hi);
+  outline-offset: 2px;
+}
+
+.fld-tile.is-checked .fld-tile-check {
+  border-color: transparent;
+  background: var(--signal);
+  color: #fff;
+}
+
+.fld-tile.is-checked img {
+  opacity: 0.82;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .fld-tile img,
   .fld-tile-label {
@@ -852,6 +883,180 @@
   scrollbar-color: var(--line-strong) transparent;
 }
 
+/* The batch bar: picked count, add box and actions, then the selection's tags. */
+.fld-batch {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0 0 14px;
+  padding: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+
+.fld-batch-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+
+.fld-batch-count {
+  margin: 0;
+  min-width: 9ch;
+  color: var(--ink);
+  font-size: var(--text-13);
+}
+
+.fld-batch-add {
+  position: relative;
+  display: flex;
+  flex: 1 1 240px;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 360px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-chip);
+  background: var(--bg);
+  color: var(--ink-3);
+}
+
+.fld-batch-add:focus-within {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 3px var(--signal-soft);
+}
+
+.fld-batch-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: var(--text-13);
+}
+
+.fld-batch-input:focus-visible {
+  outline: none;
+}
+
+.fld-batch-input:disabled {
+  cursor: not-allowed;
+}
+
+.fld-batch-options {
+  position: absolute;
+  z-index: 6;
+  top: 100%;
+  left: -1px;
+  right: -1px;
+  max-height: 264px;
+  margin: 4px 0 0;
+  padding: 4px;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-elevated);
+}
+
+.fld-batch-option {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 7px 8px;
+  border-radius: var(--radius-chip);
+  color: var(--ink);
+  font-size: var(--text-13);
+  cursor: pointer;
+}
+
+.fld-batch-option[data-active] {
+  background: var(--signal-soft);
+}
+
+.fld-batch-option-facet,
+.fld-batch-empty {
+  color: var(--ink-3);
+  font-size: var(--text-11);
+}
+
+.fld-batch-empty {
+  padding: 7px 8px;
+}
+
+.fld-batch-actions {
+  display: flex;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+.fld-batch-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fld-batch-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  padding: 0 2px 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-chip);
+  background: var(--bg);
+  color: var(--ink);
+  font-size: var(--text-12);
+}
+
+.fld-batch-tag-count {
+  color: var(--ink-3);
+  font-size: var(--text-11);
+}
+
+.fld-batch-tag-remove {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: var(--radius-chip);
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+
+.fld-batch-tag-remove:hover,
+.fld-batch-tag-remove:focus-visible {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+@media (pointer: coarse) {
+  .fld-batch-tag-remove {
+    width: 44px;
+    height: 44px;
+  }
+
+  .fld-batch-add {
+    height: 44px;
+  }
+}
+
 /* Library: filter row on the left, count in the middle, sort on the right. */
 .fld-page-bar {
   display: flex;
@@ -864,6 +1069,11 @@
 
 .fld-page-bar .fld-filters {
   padding: 0;
+}
+
+/* Select sits with the sort buttons; the count stays beside the filters. */
+.fld-page-bar .fld-select-toggle {
+  margin-left: auto;
 }
 
 .fld-page-status {

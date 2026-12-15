@@ -1453,6 +1453,24 @@
   color: var(--accent-2);
 }
 
+.asset-tag-undo {
+  appearance: none;
+  margin-left: var(--space-2);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.asset-tag-undo:hover,
+.asset-tag-undo:focus-visible {
+  color: var(--ink);
+}
+
 .asset-tag-rows {
   display: flex;
   flex-direction: column;
