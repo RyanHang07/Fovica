@@ -24,6 +24,7 @@ scratch database and a scratch library, never the real one.
 | A-006 | Switching the theme closes the menu | Controller |
 | A-011 | Settings has a High contrast switch | Settings |
 | A-003 | Rechecked: dots draw at the opening zoom; no change needed | none |
+| Paths | Docs no longer name a personal Windows user folder | PRODUCT.md, app/README.md, evals/report.md |
 
 Tests added: sidecar thumbnail headers, analysis route, start-up imports, near
 misses; browser tests for focus return, motion, theme menu and high contrast.
@@ -32,6 +33,24 @@ and build clean; lint unchanged at 16 existing warnings.
 
 Not done: Ctrl+Z stays armed after an edit with no time limit; Re-analyze only
 shows a toast; agent hypotheses are not yet fed into accept and reject.
+
+## Sensitive-information audit
+
+Read-only check of the 327 tracked files and all 36 commits on the 7 branches,
+with a pattern scan and detect-secrets (run from a scratch environment, not
+added to the project).
+
+- No API keys, tokens, private keys, passwords, `.env` files, databases or
+  library images in the current files or in any commit. The scanners' only
+  hits were a web address slug in the research notes and the hashes in
+  `skills-lock.json`.
+- A personal Windows user folder appeared in `PRODUCT.md`, `app/README.md`
+  and `evals/report.md`. These now use `%USERPROFILE%`, `$env:TEMP`,
+  `%APPDATA%` and repo-relative paths. Older commits still hold the old paths;
+  the history was not rewritten.
+- The sidecar launch token stays the fixed `dev` value by the owner's choice.
+- The 120 corpus items are public domain or openly licensed, and `.gitignore`
+  keeps `.env*`, `*.db` and `library/` out.
 
 ## A-017 (P1): thumbnails fail after a plain image load
 
