@@ -37,7 +37,14 @@ import { useQueryClient } from '@tanstack/react-query'
 import { computeEdges, computeFacetEdges, computeLayout } from '../data/graph'
 import { loadFallback } from '../data/fallback'
 import { buildClusterResult } from '../lib/query'
-import { FACET_LIMITS, type TagFacets } from '../asset/tags'
+import {
+  planBatchTagEdit,
+  planTagEdit,
+  recordToChanges,
+  withTagEdits,
+  type TagEditRecord,
+  type TagFacets,
+} from '../asset/tags'
 
 const SETTINGS_KEY = 'fovica.settings.v1'
 
@@ -127,6 +134,18 @@ interface MapStateValue {
     facet: FacetName,
     change: { add?: string; remove?: string },
   ) => Promise<string | null>
+  /** Add or remove one tag across many references, saved as one change.
+      References whose facet is already full are skipped and counted. */
+  editTagsMany: (
+    assetIds: string[],
+    facet: FacetName,
+    change: { add?: string; remove?: string },
+  ) => Promise<{ problem: string | null; changed: number; full: number }>
+  /** The last tag change, single or batch, that Undo would reverse. */
+  lastTagChange: { label: string } | null
+  /** Reverse the last tag change. Resolves with what was undone, or the reason
+      nothing was. */
+  undoTagChange: () => Promise<{ problem: string | null; label: string | null }>
   retryCapture: (id: string) => void
   addCapture: (capture: CaptureItem) => void
   /** Import any mix of local paths and URLs; refreshes the library on success. */
@@ -635,38 +654,98 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
   )
 
   const [tagEdits, setTagEdits] = useState<Record<string, TagFacets>>({})
+  const [lastTagChange, setLastTagChange] = useState<{
+    label: string
+    records: TagEditRecord[]
+  } | null>(null)
+
+  /** Show the records at once, save them as one request, and put back any
+      reference the library refused. Resolves with the first refusal and the
+      records that were saved. */
+  const applyTagRecords = useCallback(
+    (records: TagEditRecord[]): Promise<{ problem: string | null; saved: TagEditRecord[] }> => {
+      const write = (pick: (record: TagEditRecord) => string[], subset: TagEditRecord[]) =>
+        setTagEdits((current) => {
+          const next = { ...current }
+          for (const record of subset) {
+            next[record.assetId] = { ...next[record.assetId], [record.facet]: pick(record) }
+          }
+          return next
+        })
+      write((record) => record.after, records)
+      const changes = records.flatMap(recordToChanges)
+      if (!sidecarActive) {
+        for (const change of changes) void editReview(change)
+        return Promise.resolve({ problem: null, saved: records })
+      }
+      return editReviewValue(changes)
+        .then((queue) => {
+          setReviewItems(queue.items)
+          queryClient.invalidateQueries({ queryKey: ['assets'] })
+          const refused = new Set((queue.errors ?? []).map((error) => error.assetId))
+          const failed = records.filter((record) => refused.has(record.assetId))
+          if (failed.length) write((record) => record.before, failed)
+          const first = queue.errors?.[0]
+          return {
+            problem: first ? `Not saved: ${first.error}` : null,
+            saved: records.filter((record) => !refused.has(record.assetId)),
+          }
+        })
+        .catch(() => {
+          write((record) => record.before, records)
+          return { problem: "Couldn't reach the library. Nothing was saved.", saved: [] }
+        })
+    },
+    [editReview, queryClient, sidecarActive],
+  )
+
+  const currentAsset = useCallback(
+    (assetId: string) => {
+      const asset = allAssets.find((entry) => entry.id === assetId)
+      return asset ? withTagEdits(asset, tagEdits[assetId]) : null
+    },
+    [allAssets, tagEdits],
+  )
 
   const editTags = useCallback(
     (assetId: string, facet: FacetName, change: { add?: string; remove?: string }) => {
-      const asset = allAssets.find((entry) => entry.id === assetId)
+      const asset = currentAsset(assetId)
       if (!asset) return Promise.resolve('That reference is no longer in the library.')
-      const before = tagEdits[assetId]?.[facet] ?? asset.facets[facet] ?? []
-      let next = before.filter((value) => value !== change.remove)
-      let fromValue = change.remove && before.includes(change.remove) ? change.remove : undefined
-      const toValue = change.add && !next.includes(change.add) ? change.add : undefined
-      if (toValue) {
-        if (next.length >= FACET_LIMITS[facet]) {
-          // A full facet swaps its last value; the sidecar enforces the same limit.
-          const swapped = next[next.length - 1]
-          next = next.slice(0, -1)
-          if (!fromValue) fromValue = swapped
-        }
-        next = [...next, toValue]
-      }
-      if (!fromValue && !toValue) return Promise.resolve(null)
-      const write = (values: string[]) =>
-        setTagEdits((current) => ({
-          ...current,
-          [assetId]: { ...current[assetId], [facet]: values },
-        }))
-      write(next)
-      return editReview({ assetId, facet, fromValue, toValue }).then((problem) => {
-        if (problem) write(before)
+      const record = planTagEdit(asset, facet, change)
+      if (!record) return Promise.resolve(null)
+      const value = change.add ?? change.remove ?? ''
+      const label = `${change.add ? 'Added' : 'Removed'} ${valueLabel(facet, value)}`
+      return applyTagRecords([record]).then(({ problem, saved }) => {
+        if (saved.length) setLastTagChange({ label, records: saved })
         return problem
       })
     },
-    [allAssets, editReview, tagEdits],
+    [applyTagRecords, currentAsset],
   )
+
+  const editTagsMany = useCallback(
+    (assetIds: string[], facet: FacetName, change: { add?: string; remove?: string }) => {
+      const assets = assetIds.map(currentAsset).filter((asset): asset is Asset => asset !== null)
+      const { records, full } = planBatchTagEdit(assets, facet, change)
+      if (!records.length) return Promise.resolve({ problem: null, changed: 0, full })
+      const value = valueLabel(facet, change.add ?? change.remove ?? '')
+      const count = `${records.length} reference${records.length === 1 ? '' : 's'}`
+      const label = change.add ? `Added ${value} to ${count}` : `Removed ${value} from ${count}`
+      return applyTagRecords(records).then(({ problem, saved }) => {
+        if (saved.length) setLastTagChange({ label, records: saved })
+        return { problem, changed: saved.length, full }
+      })
+    },
+    [applyTagRecords, currentAsset],
+  )
+
+  const undoTagChange = useCallback(() => {
+    if (!lastTagChange) return Promise.resolve({ problem: null, label: null })
+    const { label, records } = lastTagChange
+    setLastTagChange(null)
+    const inverse = records.map((record) => ({ ...record, before: record.after, after: record.before }))
+    return applyTagRecords(inverse).then(({ problem }) => ({ problem, label }))
+  }, [applyTagRecords, lastTagChange])
 
   const retryCapture = useCallback(
     (id: string) => {
@@ -716,6 +795,9 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
     reviewVerdict,
     tagEdits,
     editTags,
+    editTagsMany,
+    lastTagChange: lastTagChange ? { label: lastTagChange.label } : null,
+    undoTagChange,
     retryCapture,
     addCapture,
     importPaths,

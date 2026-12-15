@@ -50,6 +50,8 @@ export interface AssetDetailProps {
   position?: string
   /** Bump to put the cursor in the tag box. */
   focusTagsKey?: number
+  /** Reverse the last tag change; resolves with the reason it couldn't. */
+  onUndoTags?: () => Promise<string | null>
 }
 
 const KIND_LABEL: Record<Asset['kind'], string> = {
@@ -248,6 +250,7 @@ export function AssetDetail({
   onNext,
   position,
   focusTagsKey,
+  onUndoTags,
 }: AssetDetailProps) {
   const associations = useMemo(() => buildAssociations(asset), [asset])
   const description = useMemo(() => buildDescription(asset), [asset])
@@ -816,6 +819,7 @@ export function AssetDetail({
           <TagEditor
             asset={asset}
             onEditTags={(facet, change) => onEditTags(asset.id, facet, change)}
+            onUndo={onUndoTags}
             focusKey={(focusTagsKey ?? 0) + tagFocus}
             onPrev={onPrev}
             onNext={onNext}

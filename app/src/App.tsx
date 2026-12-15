@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { FACET_DEFS } from './data/mock'
+import { FACET_DEFS, valueLabel } from './data/mock'
 import { useMapState } from './state/MapState'
 import { ReviewQueue } from './review/ReviewQueue'
 import { CaptureInbox } from './capture/CaptureInbox'
@@ -11,6 +11,7 @@ import { AnswerCard } from './answer/AnswerCard'
 import { FieldCanvas } from './field/FieldCanvas'
 import { Controller } from './field/Controller'
 import { FieldPanel } from './field/FieldPanel'
+import { BatchTagBar } from './field/BatchTagBar'
 import { FirstRun } from './firstrun/FirstRun'
 import {
   AuditPage,
@@ -26,6 +27,7 @@ import { buildSearchIndex, searchAssets } from './field/search'
 import { fetchSimilar, type IngestResponse } from './data/client'
 import { isTauri } from './lib/platform'
 import { useSidecarInfo } from './lib/sidecar'
+import type { FacetName } from './types'
 import './field/field.css'
 
 function describeImport(result: IngestResponse): string {
@@ -70,6 +72,9 @@ function Shell() {
     reviewVerdict,
     tagEdits,
     editTags,
+    editTagsMany,
+    lastTagChange,
+    undoTagChange,
     retryCapture,
     importPaths,
     captureUrl,
@@ -77,6 +82,11 @@ function Shell() {
 
   const [draft, setDraft] = useState(query)
   const [toast, setToast] = useState<string | null>(null)
+  // A toast that reports a tag change offers Undo, and stays long enough to use it.
+  const [toastUndo, setToastUndo] = useState(false)
+  const [selecting, setSelecting] = useState(false)
+  const [selection, setSelection] = useState<ReadonlySet<string>>(() => new Set())
+  const selectionAnchor = useRef<string | null>(null)
   const [detailAssetId, setDetailAssetId] = useState<string | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const [kind, setKind] = useState<KindFilter>('all')
@@ -116,9 +126,44 @@ function Shell() {
 
   useEffect(() => {
     if (!toast) return
-    const timer = window.setTimeout(() => setToast(null), 2800)
+    const timer = window.setTimeout(
+      () => {
+        setToast(null)
+        setToastUndo(false)
+      },
+      toastUndo ? 6000 : 2800,
+    )
     return () => window.clearTimeout(timer)
-  }, [toast])
+  }, [toast, toastUndo])
+
+  const say = useCallback((text: string, undo = false) => {
+    setToast(text)
+    setToastUndo(undo)
+  }, [])
+
+  const undo = useCallback(() => {
+    void undoTagChange().then(({ problem, label }) => {
+      if (problem) say(problem)
+      else if (label) say(`Undone: ${label.charAt(0).toLowerCase()}${label.slice(1)}`)
+    })
+  }, [undoTagChange, say])
+
+  // Ctrl+Z (Cmd+Z) undoes the last tag change, unless a text box has its own
+  // text to undo.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.altKey || event.shiftKey) return
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'z') return
+      if (!lastTagChange) return
+      const target = event.target as HTMLElement | null
+      const field = target?.closest('input, textarea, select, [contenteditable="true"]')
+      if (field && !(field instanceof HTMLInputElement && field.role === 'combobox' && !field.value)) return
+      event.preventDefault()
+      undo()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [lastTagChange, undo])
 
   // The scene centres the cloud in the space the window leaves free, so it
   // needs the window's real width rather than a copy of the CSS clamp.
@@ -182,11 +227,15 @@ function Shell() {
       }
       // An open reference handles its own Escape (it also cancels an edit).
       if (detailAssetId) return
+      if (selecting) {
+        setSelecting(false)
+        return
+      }
       if (isExpandedPage(navPageRef.current)) goToPage('search')
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [menuOpen, detailAssetId, goToPage])
+  }, [menuOpen, detailAssetId, goToPage, selecting])
 
   // The nav badge counts everything still actionable: open claims plus jobs
   // that ran out of retries. Not-merged rows are informational, so they are
@@ -265,6 +314,78 @@ function Shell() {
     setDetailAssetId(id)
     selectNode(id)
   }
+
+  // Picking references for a batch change. Shift-click picks the run from the
+  // last pick, in the order the Library shows them.
+  const toggleSelect = useCallback(
+    (assetId: string, range: boolean) => {
+      setSelecting(true)
+      // Read the anchor now: the updater below may run after it moves.
+      const anchor = selectionAnchor.current
+      setSelection((current) => {
+        const next = new Set(current)
+        if (range && anchor && anchor !== assetId) {
+          const order = libraryAssets.map((asset) => asset.id)
+          const from = order.indexOf(anchor)
+          const to = order.indexOf(assetId)
+          if (from >= 0 && to >= 0) {
+            for (const id of order.slice(Math.min(from, to), Math.max(from, to) + 1)) next.add(id)
+            return next
+          }
+        }
+        if (next.has(assetId)) next.delete(assetId)
+        else next.add(assetId)
+        return next
+      })
+      selectionAnchor.current = assetId
+    },
+    [libraryAssets],
+  )
+  const setSelectingMode = useCallback((on: boolean) => {
+    setSelecting(on)
+    if (!on) {
+      setSelection(new Set())
+      selectionAnchor.current = null
+    }
+  }, [])
+  const selectedAssets = useMemo(
+    () =>
+      allAssets
+        .filter((asset) => selection.has(asset.id))
+        .map((asset) => withTagEdits(asset, tagEdits[asset.id])),
+    [allAssets, selection, tagEdits],
+  )
+  const reportBatch = useCallback(
+    (
+      facet: FacetName,
+      change: { add?: string; remove?: string },
+      outcome: { problem: string | null; changed: number; full: number },
+    ) => {
+      if (outcome.problem) {
+        say(outcome.problem, outcome.changed > 0)
+        return
+      }
+      const label = valueLabel(facet, change.add ?? change.remove ?? '')
+      const facetLabel = (FACET_DEFS.find((entry) => entry.name === facet)?.label ?? facet).toLowerCase()
+      const count = (n: number) => `${n} reference${n === 1 ? '' : 's'}`
+      const skipped = outcome.full ? `Skipped ${count(outcome.full)} whose ${facetLabel} is full.` : ''
+      if (!outcome.changed) {
+        say(
+          change.remove
+            ? 'Nothing to remove.'
+            : outcome.full
+              ? `${label} wasn't added. ${skipped}`
+              : `Every selected reference already has ${label}.`,
+        )
+        return
+      }
+      const done = change.add
+        ? `Added ${label} to ${count(outcome.changed)}.`
+        : `Removed ${label} from ${count(outcome.changed)}.`
+      say(skipped ? `${done} ${skipped}` : done, true)
+    },
+    [say],
+  )
 
   // T on a selected node opens it with the cursor in the tag box.
   useEffect(() => {
@@ -483,6 +604,32 @@ function Shell() {
           onSort={setLibrarySort}
           searchText={query}
           onClearSearch={clearSearch}
+          selecting={selecting}
+          onSelecting={setSelectingMode}
+          selection={selection}
+          onToggleSelect={toggleSelect}
+          batchBar={
+            <BatchTagBar
+              assets={selectedAssets}
+              total={libraryAssets.length}
+              onSelectAll={() => setSelection(new Set(libraryAssets.map((asset) => asset.id)))}
+              onClear={() => {
+                setSelection(new Set())
+                selectionAnchor.current = null
+              }}
+              onDone={() => setSelectingMode(false)}
+              onAdd={(facet, value) =>
+                void editTagsMany([...selection], facet, { add: value }).then((outcome) =>
+                  reportBatch(facet, { add: value }, outcome),
+                )
+              }
+              onRemove={(facet, value) =>
+                void editTagsMany([...selection], facet, { remove: value }).then((outcome) =>
+                  reportBatch(facet, { remove: value }, outcome),
+                )
+              }
+            />
+          }
           {...tiles}
         />
       )
@@ -520,7 +667,7 @@ function Shell() {
             remove: item.value || undefined,
             add: nextValue || undefined,
           }).then((problem) =>
-            setToast(problem ?? (nextValue ? `${item.label} updated` : `${item.valueLabel} removed`)),
+            say(problem ?? (nextValue ? `${item.label} updated` : `${item.valueLabel} removed`), !problem),
           )
         }}
         onRetry={retryReview}
@@ -632,7 +779,7 @@ function Shell() {
                 }}
                 onEditConcept={(assetId, facet, fromValue, toValue) => {
                   void editTags(assetId, facet, { remove: fromValue, add: toValue }).then((problem) =>
-                    setToast(problem ?? 'Concept updated'),
+                    say(problem ?? 'Concept updated', !problem),
                   )
                 }}
                 onEditTags={editTags}
@@ -640,6 +787,7 @@ function Shell() {
                 onNext={stepIndex >= 0 && stepIndex < stepIds.length - 1 ? () => stepTo(1) : undefined}
                 position={stepIndex >= 0 ? `${stepIndex + 1} of ${stepIds.length}` : undefined}
                 focusTagsKey={focusTagsKey}
+                onUndoTags={() => undoTagChange().then(({ problem }) => problem)}
               />
             ) : null
           }
@@ -675,7 +823,12 @@ function Shell() {
 
       {toast ? (
         <div className="fv-toast" role="status" aria-live="polite">
-          {toast}
+          <span>{toast}</span>
+          {toastUndo && lastTagChange ? (
+            <button type="button" className="fv-toast-action" onClick={undo} title="Ctrl+Z">
+              Undo
+            </button>
+          ) : null}
         </div>
       ) : null}
     </div>

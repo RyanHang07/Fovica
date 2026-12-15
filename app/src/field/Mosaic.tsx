@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Check } from '@phosphor-icons/react'
 import type { Asset } from '../types'
 import { assetKind } from './kind'
 
@@ -11,6 +12,11 @@ interface MosaicProps {
   onHover: (assetId: string | null) => void
   /** compact: the side window. wide: the Library page. strip: a cluster row. */
   density?: Density
+  /** References picked for a batch change. Given with onToggleSelect, tiles
+      can be picked: every click while selecting, or Ctrl/Cmd/Shift-click. */
+  selection?: ReadonlySet<string>
+  selecting?: boolean
+  onToggleSelect?: (assetId: string, range: boolean) => void
 }
 
 /** Target column width and gap per density; the column count follows the width. */
@@ -55,7 +61,16 @@ export function tileRatio(asset: Asset): number {
  * columns would. Tiles keep their aspect ratio before the image loads, so
  * nothing shifts as thumbnails arrive.
  */
-export function Mosaic({ assets, selectedId, onSelect, onHover, density = 'compact' }: MosaicProps) {
+export function Mosaic({
+  assets,
+  selectedId,
+  onSelect,
+  onHover,
+  density = 'compact',
+  selection,
+  selecting = false,
+  onToggleSelect,
+}: MosaicProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
   const spec = DENSITY[density]
@@ -123,6 +138,9 @@ export function Mosaic({ assets, selectedId, onSelect, onHover, density = 'compa
               selected={asset.id === selectedId}
               onSelect={onSelect}
               onHover={onHover}
+              checked={onToggleSelect ? (selection?.has(asset.id) ?? false) : undefined}
+              selecting={selecting}
+              onToggleSelect={onToggleSelect}
             />
           ))}
         </div>
@@ -136,11 +154,18 @@ function Tile({
   selected,
   onSelect,
   onHover,
+  checked,
+  selecting,
+  onToggleSelect,
 }: {
   asset: Asset
   selected: boolean
   onSelect: (assetId: string) => void
   onHover: (assetId: string | null) => void
+  /** Undefined where tiles can't be picked. */
+  checked?: boolean
+  selecting: boolean
+  onToggleSelect?: (assetId: string, range: boolean) => void
 }) {
   const [state, setState] = useState<'loading' | 'loaded' | 'failed'>(
     asset.thumbnail ? 'loading' : 'failed',
@@ -150,10 +175,18 @@ function Tile({
     <button
       type="button"
       role="listitem"
-      className={`fld-tile${selected ? ' is-selected' : ''}${state === 'failed' ? ' is-fallback' : ''}${state === 'loaded' ? ' is-loaded' : ''}`}
+      className={`fld-tile${selected ? ' is-selected' : ''}${state === 'failed' ? ' is-fallback' : ''}${state === 'loaded' ? ' is-loaded' : ''}${checked ? ' is-checked' : ''}`}
       data-kind={assetKind(asset)}
       style={{ aspectRatio: String(tileRatio(asset)) }}
-      onClick={() => onSelect(asset.id)}
+      aria-pressed={selecting ? checked : undefined}
+      onClick={(event) => {
+        if (onToggleSelect && (selecting || event.ctrlKey || event.metaKey || event.shiftKey)) {
+          event.preventDefault()
+          onToggleSelect(asset.id, event.shiftKey)
+          return
+        }
+        onSelect(asset.id)
+      }}
       onMouseEnter={() => onHover(asset.id)}
       onMouseLeave={() => onHover(null)}
       onFocus={() => onHover(asset.id)}
@@ -177,6 +210,11 @@ function Tile({
       <span className="fld-tile-label" aria-hidden="true">
         {asset.label}
       </span>
+      {selecting ? (
+        <span className="fld-tile-check" aria-hidden="true">
+          {checked ? <Check size={12} weight="bold" /> : null}
+        </span>
+      ) : null}
     </button>
   )
 }

@@ -83,6 +83,31 @@ img {
   animation: fv-toast-in 220ms var(--ease-out) both;
 }
 
+.fv-toast:has(.fv-toast-action) {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.fv-toast-action {
+  appearance: none;
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-12);
+  cursor: pointer;
+}
+
+.fv-toast-action:hover,
+.fv-toast-action:focus-visible {
+  background: var(--ink);
+  color: var(--bg);
+}
+
 @keyframes fv-toast-in {
   from {
     opacity: 0;

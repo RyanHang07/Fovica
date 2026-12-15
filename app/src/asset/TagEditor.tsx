@@ -14,15 +14,17 @@ export interface TagEditorProps {
   focusKey?: number
   onPrev?: () => void
   onNext?: () => void
+  /** Reverse the last change; resolves with the reason it couldn't. */
+  onUndo?: () => Promise<string | null>
 }
 
-type SaveState = { kind: 'idle' | 'saving' | 'saved' } | { kind: 'error'; message: string }
+type SaveState = { kind: 'idle' | 'saving' | 'saved' | 'undone' } | { kind: 'error'; message: string }
 
 // Stepping to the next reference from the add box keeps the cursor there,
 // even when the panel remounts for the new reference.
 let keepFocusOnNextMount = false
 
-export function TagEditor({ asset, onEditTags, focusKey, onPrev, onNext }: TagEditorProps) {
+export function TagEditor({ asset, onEditTags, focusKey, onPrev, onNext, onUndo }: TagEditorProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const listId = useId()
   const [text, setText] = useState('')
@@ -64,6 +66,13 @@ export function TagEditor({ asset, onEditTags, focusKey, onPrev, onNext }: TagEd
       if (problem) setSave({ kind: 'error', message: problem })
       else if (pending.current === 0) setSave({ kind: 'saved' })
     })
+  }
+
+  const undo = () => {
+    if (!onUndo) return
+    setSave({ kind: 'saving' })
+    void onUndo().then((problem) => setSave(problem ? { kind: 'error', message: problem } : { kind: 'undone' }))
+    inputRef.current?.focus()
   }
 
   const pick = (suggestion: TagSuggestion) => {
@@ -182,7 +191,20 @@ export function TagEditor({ asset, onEditTags, focusKey, onPrev, onNext }: TagEd
         role={save.kind === 'error' ? 'alert' : 'status'}
         aria-live="polite"
       >
-        {save.kind === 'saving' ? 'Saving…' : save.kind === 'saved' ? 'Saved' : save.kind === 'error' ? save.message : ''}
+        {save.kind === 'saving'
+          ? 'Saving…'
+          : save.kind === 'saved'
+            ? 'Saved'
+            : save.kind === 'undone'
+              ? 'Undone'
+              : save.kind === 'error'
+                ? save.message
+                : ''}
+        {save.kind === 'saved' && onUndo ? (
+          <button type="button" className="asset-tag-undo" onClick={undo} title="Ctrl+Z">
+            Undo
+          </button>
+        ) : null}
       </p>
 
       {groups.length ? (

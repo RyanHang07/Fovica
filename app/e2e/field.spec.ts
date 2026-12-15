@@ -893,7 +893,7 @@ test('tags: add from known values, remove, and step to the next reference withou
   const label = (await option.locator('.asset-tag-option-label').textContent())!.trim()
   const replaces = (await option.locator('.asset-tag-option-facet').textContent())!.includes('replaces')
   await page.keyboard.press('Enter')
-  await expect(page.locator('.asset-tag-status')).toHaveText('Saved')
+  await expect(page.locator('.asset-tag-status')).toHaveText(/^Saved/)
   await expect(box).toHaveValue('')
   await expect(page.locator('.asset-tag-chip', { hasText: label })).toHaveCount(1)
   await expect(chips).toHaveCount(replaces ? before : before + 1)
@@ -926,4 +926,83 @@ test('tags: add from known values, remove, and step to the next reference withou
   await page.getByRole('button', { name: 'Previous reference' }).click()
   await expect(position).toHaveText('1 of 120')
   await expect(page.locator('.asset-tag-chip', { hasText: label })).toHaveCount(1)
+})
+
+test('tags: Undo after a save and Ctrl+Z each reverse the last change', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+  await page.locator('.fld-tile').first().click()
+  await expect(page.locator('.asset-detail')).toBeVisible()
+
+  const chips = page.locator('.asset-tag-chip')
+  const before = await chips.allTextContents()
+  const status = page.locator('.asset-tag-status')
+
+  // Undo beside Saved puts the removed tag back.
+  await page.locator('.asset-tag-remove').first().click()
+  await expect(chips).toHaveCount(before.length - 1)
+  await status.getByRole('button', { name: 'Undo' }).click()
+  await expect(status).toHaveText('Undone')
+  await expect(chips).toHaveCount(before.length)
+
+  // Ctrl+Z does the same from the empty tag box.
+  await page.locator('.asset-tag-remove').first().click()
+  await expect(chips).toHaveCount(before.length - 1)
+  await page.getByRole('combobox', { name: 'Add a tag' }).focus()
+  await page.keyboard.press('Control+z')
+  await expect(chips).toHaveCount(before.length)
+  expect((await chips.allTextContents()).sort()).toEqual([...before].sort())
+})
+
+test('batch tags: pick references, add a tag to all, remove it, and undo', async ({ page }) => {
+  await page.goto('/')
+  await waitForMap(page)
+  await page.getByRole('tab', { name: 'Library' }).click()
+
+  // Ctrl-click picks a reference without opening it and starts picking.
+  const tiles = page.locator('.fld-grid--wide .fld-tile')
+  await tiles.nth(0).click({ modifiers: ['Control'] })
+  await expect(page.locator('.asset-detail')).toHaveCount(0)
+  await expect(page.locator('.fld-batch-count')).toHaveText('1 selected')
+  await tiles.nth(1).click()
+  await tiles.nth(2).click()
+  await expect(page.locator('.fld-batch-count')).toHaveText('3 selected')
+  await expect(tiles.nth(1)).toHaveAttribute('aria-pressed', 'true')
+
+  // Add a known tag to all three. One already has it, and one already holds two
+  // colour treatments, so it is skipped and counted, not swapped out unseen.
+  const box = page.getByRole('combobox', { name: 'Add a tag to all selected' })
+  await box.fill('monoch')
+  await expect(page.getByRole('option', { name: /Monochrome/ })).toBeVisible()
+  await page.keyboard.press('Enter')
+  const toast = page.locator('.fv-toast')
+  await expect(toast).toContainText(
+    'Added Monochrome to 1 reference. Skipped 1 reference whose colour treatment is full.',
+  )
+  const chip = page.locator('.fld-batch-tag', { hasText: 'Monochrome' })
+  await expect(chip.locator('.fld-batch-tag-count')).toHaveText('2 of 3')
+
+  // Remove it from the ones that have it with the chip's button.
+  await chip.getByRole('button').click()
+  await expect(toast).toContainText('Removed Monochrome from 2 references.')
+  await expect(chip).toHaveCount(0)
+
+  // Undo in the toast puts it back.
+  await toast.getByRole('button', { name: 'Undo' }).click()
+  await expect(toast).toContainText('Undone: removed Monochrome from 2 references')
+  await expect(chip.locator('.fld-batch-tag-count')).toHaveText('2 of 3')
+
+  // Shift-click picks the whole run between two references, in reading order.
+  await page.getByRole('button', { name: 'Clear' }).click()
+  await expect(page.locator('.fld-batch-count')).toHaveText('Pick references to tag them together')
+  await tiles.nth(0).click()
+  await tiles.nth(1).click({ modifiers: ['Shift'] })
+  const picked = Number((await page.locator('.fld-batch-count').textContent())!.split(' ')[0])
+  expect(picked).toBeGreaterThan(2)
+  await expect(page.locator('.fld-tile.is-checked')).toHaveCount(picked)
+
+  // Escape leaves picking before it leaves the page.
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.fld-batch')).toHaveCount(0)
+  await expect(page.locator('.fv-app.is-expanded')).toHaveCount(1)
 })
