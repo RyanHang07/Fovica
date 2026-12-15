@@ -121,6 +121,22 @@ test('takeover: Back, Escape and the corner preview each return to the map', asy
   await expect(page.locator('.fv-app.is-expanded')).toHaveCount(0)
 })
 
+test('takeover: an open reference hides the corner map, closing it brings the map back', async ({
+  page,
+}) => {
+  await page.goto('/')
+  await waitForMap(page)
+
+  await page.getByRole('tab', { name: 'Library' }).click()
+  await expect(page.locator('.fld-main')).toBeVisible()
+  await page.locator('.fld-grid--wide .fld-tile').first().click()
+  await expect(page.locator('.asset-close')).toBeVisible()
+  await expect(page.locator('.fld-main')).toBeHidden()
+
+  await page.locator('.asset-close').click()
+  await expect(page.locator('.fld-main')).toBeVisible()
+})
+
 test('takeover: reduced motion switches pages without a view transition', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/')

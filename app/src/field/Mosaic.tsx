@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Asset } from '../types'
 import { assetKind } from './kind'
 
@@ -19,6 +19,13 @@ const DENSITY: Record<Density, { column: number; gap: number; max: number }> = {
   wide: { column: 230, gap: 14, max: 8 },
   strip: { column: 150, gap: 8, max: 10 },
 }
+
+/** Tiles mounted in the first frame. The rest follow in idle slices, so a
+ *  large library opens its page at once instead of after every tile mounts.
+ *  The masonry places tiles greedily in order, so a growing prefix never
+ *  moves a tile that is already on screen. */
+const FIRST_SLICE = 150
+const NEXT_SLICE = 200
 
 /** Ratios used when a reference has no stored size, so the masonry keeps a
  *  rhythm instead of reading as a uniform grid. Stable per id. */
@@ -63,6 +70,24 @@ export function Mosaic({ assets, selectedId, onSelect, onHover, density = 'compa
     return () => observer.disconnect()
   }, [])
 
+  // Start each new list with the first slice, then grow it while idle.
+  const [shown, setShown] = useState(FIRST_SLICE)
+  const [shownFor, setShownFor] = useState(assets)
+  if (shownFor !== assets) {
+    setShownFor(assets)
+    setShown(FIRST_SLICE)
+  }
+  useEffect(() => {
+    if (shown >= assets.length) return
+    const grow = () => setShown((count) => count + NEXT_SLICE)
+    if (typeof window.requestIdleCallback === 'function') {
+      const handle = window.requestIdleCallback(grow, { timeout: 120 })
+      return () => window.cancelIdleCallback(handle)
+    }
+    const handle = window.setTimeout(grow, 16)
+    return () => window.clearTimeout(handle)
+  }, [shown, assets.length])
+
   const columnCount = Math.max(
     2,
     Math.min(spec.max, Math.floor((width + spec.gap) / (spec.column + spec.gap)) || 2),
@@ -71,7 +96,7 @@ export function Mosaic({ assets, selectedId, onSelect, onHover, density = 'compa
   const columns = useMemo(() => {
     const lanes: Asset[][] = Array.from({ length: columnCount }, () => [])
     const heights = new Array<number>(columnCount).fill(0)
-    for (const asset of assets) {
+    for (const asset of assets.slice(0, shown)) {
       let shortest = 0
       for (let lane = 1; lane < columnCount; lane += 1) {
         if (heights[lane] < heights[shortest] - 0.001) shortest = lane
@@ -80,7 +105,7 @@ export function Mosaic({ assets, selectedId, onSelect, onHover, density = 'compa
       heights[shortest] += 1 / tileRatio(asset)
     }
     return lanes
-  }, [assets, columnCount])
+  }, [assets, columnCount, shown])
 
   return (
     <div
