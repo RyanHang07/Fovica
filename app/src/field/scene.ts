@@ -1,4 +1,4 @@
-import { Application, CanvasSource, Container, Graphics, Rectangle, Sprite, Text, Texture } from 'pixi.js'
+import { Application, CanvasSource, Container, ImageSource, Graphics, Rectangle, Sprite, Text, Texture } from 'pixi.js'
 import type { Asset, Edge, LayoutRow } from '../types'
 import { explainEdge, type EdgeExplanation } from './explain'
 import { computeLensTargets } from './lens'
@@ -38,6 +38,10 @@ const IMAGE_ROOM = 0.92
     larger than this on a 2x screen, so decoding the full preview only costs
     memory and shimmers when it is minified without mipmaps. */
 const THUMB_TEXTURE = 256
+/** Previews start loading a few at a time, so zooming into a large library
+    spreads decoding over frames instead of stalling one. */
+const THUMB_STARTS_PER_FRAME = 4
+const THUMB_IN_FLIGHT = 8
 /** How many of the selected node's links are drawn, strongest first. */
 const SELECTION_LINKS = 12
 /** The selected node's ring pulses for this long, then holds still so the map
@@ -256,6 +260,31 @@ function ease(current: number, target: number, rate: number, snap: number): numb
 }
 
 async function loadMapTexture(url: string): Promise<Texture> {
+  // Raster previews decode and downscale off the main thread. SVG cannot be
+  // decoded by createImageBitmap from a blob, so it takes the image path.
+  if (!url.startsWith('data:image/svg') && !url.endsWith('.svg') && 'createImageBitmap' in window) {
+    try {
+      const response = await fetch(url)
+      if (!response.ok) throw new Error(`Preview ${response.status}`)
+      const blob = await response.blob()
+      const probe = await createImageBitmap(blob)
+      const fit = Math.min(1, THUMB_TEXTURE / Math.max(probe.width, probe.height))
+      let bitmap = probe
+      if (fit < 1) {
+        bitmap = await createImageBitmap(blob, {
+          resizeWidth: Math.max(1, Math.round(probe.width * fit)),
+          resizeHeight: Math.max(1, Math.round(probe.height * fit)),
+          resizeQuality: 'high',
+        })
+        probe.close()
+      }
+      return new Texture({
+        source: new ImageSource({ resource: bitmap, autoGenerateMipmaps: true, scaleMode: 'linear' }),
+      })
+    } catch {
+      // Fall through to the image path, which also handles cross-origin cases.
+    }
+  }
   const image = new Image()
   image.decoding = 'async'
   if (!url.startsWith('data:') && !url.startsWith('blob:')) image.crossOrigin = 'anonymous'
@@ -435,6 +464,10 @@ export class FieldScene {
   private linkCache = new Map<string, Edge[]>()
   private selectionLinks: Edge[] = []
   private selectionHidden = 0
+  private thumbsInFlight = 0
+  private thumbStartsThisFrame = 0
+  /** A preview was wanted this frame but the start budget ran out. */
+  private thumbsWaiting = false
 
   constructor(host: HTMLElement, options: SceneOptions, callbacks: SceneCallbacks) {
     this.host = host
@@ -513,6 +546,7 @@ export class FieldScene {
     // The ticker only decides whether a frame is needed; the stage is drawn
     // by tick() when something changed instead of on every vsync.
     app.ticker.remove(app.render, app)
+    this.warmShaders(app)
     app.ticker.add(() => this.tick())
     this.started = true
   }
@@ -1063,6 +1097,8 @@ export class FieldScene {
     }
     if (this.loadingThumbnails.has(url)) return
     this.loadingThumbnails.add(url)
+    this.thumbStartsThisFrame += 1
+    this.thumbsInFlight += 1
     void loadMapTexture(url)
       .then((texture) => {
         if (this.disposed) {
@@ -1082,6 +1118,8 @@ export class FieldScene {
       })
       .finally(() => {
         this.loadingThumbnails.delete(url)
+        this.thumbsInFlight = Math.max(0, this.thumbsInFlight - 1)
+        this.dirty = true
       })
   }
 
@@ -1681,10 +1719,23 @@ export class FieldScene {
     canvas.style.height = `${this.height}px`
   }
 
+  /** Compile the unbatched graphics shader while the map is loading. Pixi
+      compiles it the first time a Graphics grows past its batch limit, which
+      otherwise lands as a one-off stall on the first zoom into previews. */
+  private warmShaders(app: Application): void {
+    const warm = new Graphics()
+    for (let i = 0; i < 80; i += 1) warm.circle(-40, -40, 2)
+    warm.fill({ color: 0xffffff, alpha: 0.01 })
+    app.stage.addChild(warm)
+    app.render()
+    app.stage.removeChild(warm)
+    warm.destroy()
+  }
+
   /** True while anything on screen is still moving toward its target. */
   private needsFrame(now: number): boolean {
     if (this.dirty || this.focusMove || this.lensRunning || this.dragging) return true
-    if (now < this.pulseUntil || this.labelEasing) return true
+    if (now < this.pulseUntil || this.labelEasing || this.thumbsWaiting) return true
     const d = this.drawn
     if (
       d.zoom !== this.zoom ||
@@ -1788,6 +1839,8 @@ export class FieldScene {
     const focusActive = Boolean(this.selectedId) || this.lit.size > 0
     const margin = 120
     let visibleThumbs = 0
+    this.thumbStartsThisFrame = 0
+    this.thumbsWaiting = false
 
     for (const node of this.order) {
       const point = this.project(node, this.zoom, yaw, pitch, this.camX, this.camY)
@@ -1834,7 +1887,14 @@ export class FieldScene {
         point.x < this.width + margin &&
         point.y < this.height + margin
       if (mix > 0 && onScreen && !node.thumbRequested && node.thumbUrl) {
-        this.loadThumbnail(node)
+        if (
+          this.thumbStartsThisFrame < THUMB_STARTS_PER_FRAME &&
+          this.thumbsInFlight < THUMB_IN_FLIGHT
+        ) {
+          this.loadThumbnail(node)
+        } else {
+          this.thumbsWaiting = true
+        }
       }
       const showThumb = mix > 0.01 && node.thumbReady && onScreen
       if (showThumb) {
