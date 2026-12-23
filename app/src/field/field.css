@@ -1388,9 +1388,10 @@
 
 /* ---- takeover ------------------------------------------------------------ */
 
-/* Opening a page slides the window's left edge across the map, like a drawer;
-   leaving slides it back. The map keeps still underneath. Its corner preview is
-   a separate part, so it arrives once the window is in place. */
+/* Opening a page: the old contents clear (120ms), the empty window grows across
+   the map (400ms), then its new contents rise in one by one (lib/entrance.ts).
+   Leaving runs the same way. The map keeps still underneath, and its corner
+   preview is a separate part that arrives once the window is in place. */
 .fld-panel {
   view-transition-name: fld-panel;
 }
@@ -1419,10 +1420,14 @@
   z-index: 3;
   overflow: clip;
   border-radius: 13px;
-  /* Solid while its contents change over, so the map never shows through. */
+  /* Solid while empty, so the map never shows through. */
   background: var(--surface-2);
-  box-shadow: var(--field-shadow);
-  animation-duration: 480ms;
+  /* The outline belongs to the moving box; the snapshots' own is cut off. */
+  box-shadow:
+    inset 0 0 0 1px var(--line-strong),
+    var(--field-shadow);
+  animation-duration: 400ms;
+  animation-delay: 100ms;
   animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
@@ -1434,22 +1439,25 @@
 ::view-transition-new(fld-panel) {
   /* At their own size, pinned to the moving edge: they slide with it instead
      of stretching. */
-  height: 100%;
-  object-fit: none;
-  object-position: top left;
+  inline-size: auto;
+  block-size: auto;
+  clip-path: inset(2px round 11px);
 }
 
+/* The old contents lie on top and clear away. What is under them starts as the
+   bare window: its contents are held back until it has grown. */
 ::view-transition-old(fld-panel) {
-  animation: fld-vt-out 100ms ease-out both;
+  z-index: 1;
+  animation: fld-vt-out 120ms ease-out both;
 }
 
 ::view-transition-new(fld-panel) {
-  animation: fld-vt-in 200ms 70ms ease-out both;
+  animation: none;
 }
 
 /* The map is only ever covered or uncovered. */
 ::view-transition-old(fld-map) {
-  animation: fld-vt-hold 480ms both;
+  animation: fld-vt-hold 500ms both;
 }
 
 ::view-transition-new(fld-map) {
@@ -1461,7 +1469,7 @@
 }
 
 ::view-transition-new(fld-corner) {
-  animation: fld-vt-corner 220ms 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: fld-vt-corner 240ms 460ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 ::view-transition-old(root),
@@ -1473,12 +1481,6 @@
 
 @keyframes fld-vt-out {
   to {
-    opacity: 0;
-  }
-}
-
-@keyframes fld-vt-in {
-  from {
     opacity: 0;
   }
 }

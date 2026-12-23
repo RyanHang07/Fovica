@@ -141,7 +141,7 @@ test('takeover: an open reference hides the corner map, closing it brings the ma
   await expect(page.locator('.fld-main')).toBeVisible()
 })
 
-test('takeover: the window slides over a still map, at its own size', async ({ page }) => {
+test('takeover: the contents clear, the empty window moves over a still map, then the new ones arrive', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.goto('/')
   await waitForMap(page)
@@ -157,30 +157,64 @@ test('takeover: the window slides over a still map, at its own size', async ({ p
       button?.click()
       document.startViewTransition = original
       await running!.ready
-      for (const animation of document.getAnimations()) {
-        animation.pause()
-        animation.currentTime = 150
+      const seek = (ms: number) => {
+        for (const animation of document.getAnimations()) {
+          animation.pause()
+          animation.currentTime = ms
+        }
       }
+      const shown = () =>
+        [...document.querySelectorAll('.fld-panel .fld-tile, .fld-panel .fld-nav-tab')]
+          .filter((el) => el.getBoundingClientRect().top < window.innerHeight)
+          .map((el) => Number(getComputedStyle(el).opacity))
       const part = (pseudo: string) => getComputedStyle(document.documentElement, pseudo)
-      const read = {
+      seek(100)
+      const cleared = {
         width: parseFloat(part('::view-transition-group(fld-panel)').width),
-        fit: part('::view-transition-new(fld-panel)').objectFit,
+        old: Number(part('::view-transition-old(fld-panel)').opacity),
+      }
+      seek(500)
+      const staggered = shown()
+      seek(170)
+      const read = {
+        cleared,
+        staggered,
+        empty: shown(),
+        width: parseFloat(part('::view-transition-group(fld-panel)').width),
+        contents: parseFloat(part('::view-transition-new(fld-panel)').width),
         backing: part('::view-transition-group(fld-panel)').backgroundColor,
         map: parseFloat(part('::view-transition-group(fld-map)').width),
         screen: window.innerWidth,
       }
       running!.skipTransition()
       await running!.finished
+      for (const animation of document.getAnimations()) animation.play()
       return read
     }, tab)
+  const wide = 1440 - 40
+  await page.setViewportSize({ width: 1440, height: 900 })
   const home = await widthOf(page, '.fld-panel')
   for (const tab of ['Library', 'Search']) {
     const read = await halfway(tab)
+    // Cleared before it moves, empty while it moves, then one after another.
+    expect(read.cleared.old).toBeLessThan(0.1)
+    expect(Math.abs(read.cleared.width - (tab === 'Library' ? home : wide))).toBeLessThan(2)
+    expect(read.empty.length).toBeGreaterThan(10)
+    expect(Math.max(...read.empty)).toBe(0)
+    expect(Math.max(...read.staggered)).toBeGreaterThan(0.3)
+    expect(Math.min(...read.staggered)).toBe(0)
     expect(read.width).toBeGreaterThan(home + 20)
     expect(read.width).toBeLessThan(read.screen - 60)
     expect(read.map).toBe(read.screen)
-    expect(read.fit).toBe('none')
+    expect(Math.abs(read.contents - (tab === 'Library' ? wide : home))).toBeLessThan(2)
     expect(read.backing).not.toBe('rgba(0, 0, 0, 0)')
+    await expect
+      .poll(() =>
+        page
+          .locator('.fld-panel .fld-tile, .fld-panel .fld-nav-tab')
+          .evaluateAll((all) => all.every((el) => getComputedStyle(el).opacity === '1')),
+      )
+      .toBe(true)
   }
 })
 

@@ -26,6 +26,7 @@ import { readLibrarySort, storeLibrarySort } from './lib/librarySort'
 import { assetKind, countKinds, shuffleRank, type KindFilter } from './field/kind'
 import { buildSearchIndex, searchAssets } from './field/search'
 import { fetchSimilar, writeBackup, type IngestResponse } from './data/client'
+import { stageEntrance, type Entrance } from './lib/entrance'
 import { ConfirmDelete } from './lib/ConfirmDelete'
 import { useAssetAnalysis } from './data/hooks'
 import { isTauri } from './lib/platform'
@@ -42,6 +43,9 @@ function describeImport(result: IngestResponse): string {
   if (result.failed.length) parts.push(`${result.failed.length} failed`)
   return parts.join(' · ') || 'Nothing to import'
 }
+
+/** New contents start as the window settles (see the timings in field.css). */
+const ENTRANCE_AFTER_MS = 360
 
 /** Controls a press during a page transition is handed to once it ends. */
 const TRANSITION_CLICK_TARGETS =
@@ -115,6 +119,7 @@ function Shell() {
   // Read by handlers that run outside React's render (Escape, search typing).
   const navPageRef = useRef(navPage)
   const transitionRef = useRef<ViewTransition | null>(null)
+  const entranceRef = useRef<Entrance | null>(null)
   useLayoutEffect(() => {
     navPageRef.current = navPage
   }, [navPage])
@@ -210,9 +215,10 @@ function Shell() {
 
   /**
    * Change page. When the change crosses between the side window and a
-   * takeover page, the DOM swap runs inside a view transition: the window's
-   * edge slides over the map, which stays still, and back off it. Content
-   * renders once in its final layout; nothing reflows per frame.
+   * takeover page, the DOM swap runs inside a view transition, in three steps:
+   * the old contents clear, the empty window changes size over a still map, and
+   * the new contents rise in one after another. Content renders once in its
+   * final layout; nothing reflows per frame.
    */
   const goToPage = useCallback(
     (page: NavPage) => {
@@ -231,8 +237,18 @@ function Shell() {
         apply()
         return
       }
-      const transition = document.startViewTransition(() => flushSync(apply))
+      entranceRef.current?.finish()
+      const transition = document.startViewTransition(() => {
+        flushSync(apply)
+        const panel = panelSlotRef.current?.querySelector<HTMLElement>('.fld-panel')
+        entranceRef.current = panel ? stageEntrance(panel, ENTRANCE_AFTER_MS) : null
+      })
       transitionRef.current = transition
+      // Read when it settles: the update above has run by then.
+      transition.ready.then(
+        () => entranceRef.current?.play(),
+        () => entranceRef.current?.finish(),
+      )
       void transition.finished.finally(() => {
         if (transitionRef.current === transition) transitionRef.current = null
       })
@@ -251,6 +267,7 @@ function Shell() {
       if (event.target !== document.documentElement) return
       const { clientX, clientY, ctrlKey, shiftKey, metaKey, altKey } = event
       transition.skipTransition()
+      entranceRef.current?.finish()
       void transition.finished
         .catch(() => {})
         .then(() => {
