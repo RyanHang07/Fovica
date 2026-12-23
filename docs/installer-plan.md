@@ -55,9 +55,9 @@ Each step ends with a check. If a check fails, the step keeps what is there now.
    and one slideshow that also change between two captures in one browser.
 3. **Pack the service: done 2026-12-22.** `sidecar/tools/pack.py` writes
    `sidecar/dist/service`: Python, the 26 packages the service uses, the code,
-   the CLIP files and the tag vocabulary. 669 MB, of which CLIP is 339 MB and
+   the CLIP files and the tag vocabulary. 662 MB, of which CLIP is 339 MB and
    Playwright 117 MB. It brings two Visual C++ libraries that ONNX Runtime
-   needs and a clean Windows may lack. A release build of the app starts the
+   needs and a clean Windows may lack, and refuses paths too long to install. A release build of the app starts the
    `service` folder beside it and never looks in the repository or on PATH.
 
    `sidecar/tools/test_pack.py` runs all 219 tests inside a pack. The release
@@ -68,7 +68,8 @@ Each step ends with a check. If a check fails, the step keeps what is there now.
 4. **Build the installer.** NSIS, per user, no administrator rights. The
    release program still contains build paths with the Windows user name; remove
    them (`--remap-path-prefix`). The model
-   is included, or downloaded once on first start with its hash checked.
+   is included (an installer of roughly 420 MB), or downloaded once on first
+   start with its hash checked (roughly 110 MB, then 310 MB).
    *Check:* install, import, capture, restart, upgrade over an older version and
    uninstall, on a computer or Windows account that never had Python. The
    library in `%APPDATA%\com.fovica.app` survives all of them.

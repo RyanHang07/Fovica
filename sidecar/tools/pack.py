@@ -30,6 +30,11 @@ BASE = Path(sys.base_prefix)
 
 # Only used to download models, which the sidecar never does itself.
 NOT_NEEDED = {"huggingface-hub"}
+# Developer tools inside packages. Some have paths long enough to pass Windows'
+# 260-character limit once installed.
+UNUSED = tuple(f"onnxruntime/{name}/" for name in ("quantization", "tools", "transformers"))
+# Leaves an installation folder up to 100 characters.
+LONGEST_PATH = 160
 STDLIB_SKIP = shutil.ignore_patterns(
     "__pycache__", "site-packages", "test", "tests", "idlelib", "tkinter", "turtledemo",
     "turtle.py", "ensurepip", "lib2to3", "pydoc_data", "venv",
@@ -70,6 +75,8 @@ def copy_packages(target: Path) -> list[str]:
         for file in package.files or []:
             # Command launchers sit outside site-packages and name this computer.
             if ".." in file.parts or "__pycache__" in file.parts:
+                continue
+            if file.as_posix().startswith(UNUSED):
                 continue
             source = Path(package.locate_file(file))
             if source.is_file():
@@ -170,9 +177,14 @@ def main() -> None:
         ):
             raise SystemExit(f"could not compile {folder}")
 
+    longest = max((str(p.relative_to(target)) for p in target.rglob("*")), key=len)
+    if len(longest) > LONGEST_PATH:
+        raise SystemExit(f"path too long for an installer ({len(longest)}): {longest}")
+
     check = "import fovica.api.app, fovica.mcp.server, onnxruntime, tokenizers, playwright.sync_api"
     subprocess.run([python / "python.exe", "-c", check], check=True, cwd=target, env={
         "SYSTEMROOT": os.environ["SYSTEMROOT"]})
+    print(f"longest path: {len(longest)} characters")
     print("packages:", ", ".join(packages))
     print("added from Windows:", ", ".join(runtime) or "nothing")
     print(f"{target}: {size(target)} MB, of which CLIP {size(target / 'sidecar' / 'models')} MB")
