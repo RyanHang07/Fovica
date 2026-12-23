@@ -104,6 +104,9 @@ Each step ends with a check. If a check fails, the step keeps what is there now.
    Found there and fixed after it: Enter on Approve did not mark a reference as
    checked while a button clicked with the mouse still had focus, such as the
    Approve tab itself.
+   The installer rebuilt from `552f791` differs from the tested one only in
+   `Fovica.exe`, out of 5,292 files. It was not run in the Sandbox again; the fix
+   itself is covered by the browser tests.
 
 A rewrite of the service in Rust is not planned: with PyTorch gone, Python is a
 small share of the size, and a rewrite would put every import and capture
