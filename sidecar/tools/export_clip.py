@@ -48,8 +48,23 @@ def store_compactly(path: str) -> None:
     nodes = widen + list(model.graph.node)
     del model.graph.node[:]
     model.graph.node.extend(nodes)
+    # The exporter notes the source line of every step, with this computer's
+    # folder names in it.
+    graph = model.graph
+    for item in (model, graph, *graph.node, *graph.value_info, *graph.initializer,
+                 *graph.input, *graph.output):
+        item.ClearField("metadata_props")
+        item.ClearField("doc_string")
     onnx.checker.check_model(model)
     onnx.save(model, path)
+
+
+def hashes(folder: str) -> dict[str, str]:
+    files = {}
+    for name in ("vision.onnx", "text.onnx", "tokenizer.json"):
+        with open(os.path.join(folder, name), "rb") as handle:
+            files[name] = hashlib.file_digest(handle, "sha256").hexdigest()
+    return files
 
 
 def main() -> None:
@@ -138,10 +153,7 @@ def main() -> None:
             expected = clip.get_text_features(**original).pooler_output.numpy()[0]
         compare(repr(sample), text.run(None, {"input_ids": np.array([ids])})[0][0], expected)
 
-    files = {}
-    for name in ("vision.onnx", "text.onnx", "tokenizer.json"):
-        with open(os.path.join(work, name), "rb") as handle:
-            files[name] = hashlib.file_digest(handle, "sha256").hexdigest()
+    files = hashes(work)
     # Written last: the sidecar treats a folder without it as not installed.
     manifest = {"model": embeddings.MODEL_ID, "revision": embeddings.MODEL_REVISION, "sha256": files}
     os.makedirs(target, exist_ok=True)

@@ -39,7 +39,6 @@ def default_path() -> str:
     candidates = [
         os.path.normpath(os.path.join(here, "..", "..", "..", "schema", "facet-dictionary.json")),
         os.path.normpath(os.path.join(os.getcwd(), "..", "schema", "facet-dictionary.json")),
-        os.path.normpath(os.path.join(here, "..", "..", "schema", "facet-dictionary.json")),
     ]
     for candidate in candidates:
         if os.path.exists(candidate):

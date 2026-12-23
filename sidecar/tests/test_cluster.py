@@ -13,7 +13,7 @@ from fovica.seed import KIND_MAP, read_manifest
 from fovica.taxonomy import REGIONS, facets_for, region_counts, region_for
 
 HERE = os.path.dirname(__file__)
-SCHEMA = os.path.normpath(os.path.join(HERE, "..", "schema", "facet-dictionary.json"))
+SCHEMA = os.path.normpath(os.path.join(HERE, "..", "..", "schema", "facet-dictionary.json"))
 CORPUS = os.path.normpath(os.path.join(HERE, "..", "..", "app", "public", "corpus"))
 
 EVAL_QUERIES = [

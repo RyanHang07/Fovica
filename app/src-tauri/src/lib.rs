@@ -176,8 +176,9 @@ fn remove_runtime_for(app: &tauri::AppHandle, pid: u32) {
   }
 }
 
-/// Dev runs the package straight from the repository. A bundled build points at
-/// `resource_dir()/sidecar`, and `FOVICA_SIDECAR_DIR` wins in both cases.
+/// A development build runs the package straight from the repository. A release
+/// build only knows the packed service beside it (`sidecar/tools/pack.py`), so
+/// it behaves the same on every computer. `FOVICA_SIDECAR_DIR` wins in both.
 fn resolve_sidecar_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
   if let Ok(value) = env::var("FOVICA_SIDECAR_DIR") {
     let candidate = PathBuf::from(value);
@@ -186,19 +187,22 @@ fn resolve_sidecar_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
     }
   }
 
-  let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-    .join("..")
-    .join("..")
-    .join("sidecar");
-  if dev.join("fovica").is_dir() {
-    return Some(dev);
+  #[cfg(debug_assertions)]
+  {
+    let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+      .join("..")
+      .join("..")
+      .join("sidecar");
+    if dev.join("fovica").is_dir() {
+      return Some(dev);
+    }
   }
 
   app
     .path()
     .resource_dir()
     .ok()
-    .map(|dir| dir.join("sidecar"))
+    .map(|dir| dir.join("service").join("sidecar"))
     .filter(|dir| dir.join("fovica").is_dir())
 }
 
@@ -209,12 +213,15 @@ fn resolve_corpus() -> Option<PathBuf> {
       return Some(candidate);
     }
   }
-  let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-    .join("..")
-    .join("..")
-    .join("corpus");
-  if dev.join("manifest.jsonl").is_file() {
-    return Some(dev);
+  #[cfg(debug_assertions)]
+  {
+    let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+      .join("..")
+      .join("..")
+      .join("corpus");
+    if dev.join("manifest.jsonl").is_file() {
+      return Some(dev);
+    }
   }
   None
 }
@@ -238,10 +245,15 @@ fn stop_child(app: &tauri::AppHandle) {
   }
 }
 
-/// `FOVICA_PYTHON`, then the project's own environment, then PATH.
+/// `FOVICA_PYTHON`, then the Python packed with the service, then the project's
+/// own environment, then PATH.
 fn resolve_python(sidecar_dir: &Path) -> PathBuf {
   if let Ok(python) = env::var("FOVICA_PYTHON") {
     return python.into();
+  }
+  let packed = sidecar_dir.join("../python/python.exe");
+  if packed.is_file() {
+    return packed;
   }
   let local = if cfg!(windows) { ".venv/Scripts/python.exe" } else { ".venv/bin/python" };
   let local = sidecar_dir.join(local);
@@ -351,6 +363,9 @@ fn spawn_sidecar(app: tauri::AppHandle) {
     .env("PYTHONUNBUFFERED", "1")
     // The environment, not an argument: command lines show in the process list.
     .env("FOVICA_TOKEN", TOKEN.as_str())
+    // Output is read as UTF-8. Without this a name with an accent would end the
+    // reader below, which looks the same as the sidecar stopping.
+    .args(["-X", "utf8"])
     .arg("-m")
     .arg("fovica")
     .arg("--host")

@@ -53,14 +53,25 @@ Each step ends with a check. If a check fails, the step keeps what is there now.
    drams.framer.website and domesiconcepthouse.cz. Size, page height and every
    measured field match. The pictures match too, apart from videos, animations
    and one slideshow that also change between two captures in one browser.
-3. **Pack the service.** Build it into one folder with its own Python, only
-   the used packages, and the schema files. The app starts that program.
-   *Check:* the full test suite against the packed service, on a Windows user
-   account without Python.
-4. **Build the installer.** NSIS, per user, no administrator rights. The model
+3. **Pack the service: done 2026-12-22.** `sidecar/tools/pack.py` writes
+   `sidecar/dist/service`: Python, the 26 packages the service uses, the code,
+   the CLIP files and the tag vocabulary. 669 MB, of which CLIP is 339 MB and
+   Playwright 117 MB. It brings two Visual C++ libraries that ONNX Runtime
+   needs and a clean Windows may lack. A release build of the app starts the
+   `service` folder beside it and never looks in the repository or on PATH.
+
+   `sidecar/tools/test_pack.py` runs all 219 tests inside a pack. The release
+   app was also run beside one: ready in 1.8 s, one page captured, and every
+   file its service loaded came from the pack, Windows or Windows Defender.
+   This was on the development computer with Python taken off PATH, not on one
+   that never had Python; step 4 has to cover that.
+4. **Build the installer.** NSIS, per user, no administrator rights. The
+   release program still contains build paths with the Windows user name; remove
+   them (`--remap-path-prefix`). The model
    is included, or downloaded once on first start with its hash checked.
    *Check:* install, import, capture, restart, upgrade over an older version and
-   uninstall. The library in `%APPDATA%\com.fovica.app` survives all of them.
+   uninstall, on a computer or Windows account that never had Python. The
+   library in `%APPDATA%\com.fovica.app` survives all of them.
 
 A rewrite of the service in Rust is not planned: with PyTorch gone, Python is a
 small share of the size, and a rewrite would put every import and capture

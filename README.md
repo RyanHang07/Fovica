@@ -60,6 +60,13 @@ npm run dev         # the interface alone, in a browser, with sample data
 
 The app starts the sidecar from `sidecar/.venv` when it exists, then from `python` on PATH. Set `FOVICA_PYTHON` to use another one. CLIP is read from `sidecar/models`, or from `FOVICA_MODEL_DIR`. The export script checks the files against the original model before it installs them. `npm run build` must pass before a component is considered done.
 
+A release build does not use the repository. It starts the packed service in the `service` folder beside it:
+
+```powershell
+sidecar/.venv/Scripts/python sidecar/tools/pack.py       # writes sidecar/dist/service
+sidecar/.venv/Scripts/python sidecar/tools/test_pack.py  # runs every test inside it
+```
+
 ## The single gate
 
 > On 12 labeled queries, the cluster card beats a good filtered grid on time-to-first-useful-reference — and never dead-ends.
