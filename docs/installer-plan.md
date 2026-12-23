@@ -96,6 +96,16 @@ Each step ends with a check. If a check fails, the step keeps what is there now.
    account has them), and clicking through the setup windows; the installs were
    silent. The capture was requested from the service, not in the window.
 
+   Run again on 2026-12-23 with the installer built from `e840a40`: every step
+   passed. The script's own screenshots were blank, so the installed window was
+   opened by hand in the Sandbox. The map, Library and Approve display properly,
+   the Library starts on Latest, and a changed order survives a restart.
+
+   Found there, not fixed yet: right after clicking the Approve tab, Enter does
+   not mark a reference as checked, because the tab still has focus and
+   `Reviewer.tsx` leaves Enter to a focused button. It works after a click on an
+   empty part of the page, and the arrow keys always work.
+
 A rewrite of the service in Rust is not planned: with PyTorch gone, Python is a
 small share of the size, and a rewrite would put every import and capture
 behaviour at risk.
