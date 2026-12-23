@@ -39,7 +39,13 @@ CREATE TABLE IF NOT EXISTS assets (
   parent_id TEXT,
   page_index INTEGER,
   page_count INTEGER,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  rights TEXT NOT NULL DEFAULT 'open-licence',
+  version_hash TEXT,
+  supersedes TEXT,
+  superseded_by TEXT,
+  retired_at TEXT,
+  capture_meta TEXT
 );
 
 CREATE TABLE IF NOT EXISTS asset_sources (
@@ -49,7 +55,14 @@ CREATE TABLE IF NOT EXISTS asset_sources (
   host TEXT,
   collection TEXT,
   uri TEXT,
-  license TEXT
+  license TEXT,
+  platform TEXT,
+  listing_url TEXT,
+  listing_title TEXT,
+  credit TEXT,
+  award TEXT,
+  discovered_by TEXT,
+  discovered_at TEXT
 );
 
 -- Deterministic facts only: an extractor measured something, it did not guess.

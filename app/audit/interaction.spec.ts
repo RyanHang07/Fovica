@@ -156,8 +156,26 @@ async function nodePoint(page: Page): Promise<{ x: number; y: number; id: string
   })
 }
 
-/** A point that the scene's own hit test resolves to an edge, not a node. */
+/** A point that the scene's own hit test resolves to an edge, not a node.
+ *
+ * Edge explanations are a zoom-in affordance: at the fitted overview the node
+ * hit discs (16–43 px) cover almost the whole web, so a line is only reachable
+ * after stepping in. Start at fit, then zoom toward the field centre until a
+ * point appears. See docs/audit/2026-12-15-revalidation/README.md (R2).
+ */
 async function edgePoint(page: Page): Promise<{ x: number; y: number } | null> {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const point = await scanEdgePoint(page)
+    if (point) return point
+    const box = await canvasBox(page)
+    await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.5)
+    await page.mouse.wheel(0, -260)
+    await page.waitForTimeout(240)
+  }
+  return null
+}
+
+function scanEdgePoint(page: Page): Promise<{ x: number; y: number } | null> {
   return page.evaluate(() => {
     const scene = (window as unknown as {
       __fieldScene?: {
@@ -359,11 +377,17 @@ test('P2 interaction: frame budget, hover trace, selection attribution', async (
   })
   const edgePinShot = await screenshot(page, shots, 'edge-pin-1440x900')
 
-  // Clear the pin without selecting anything: click an empty corner.
+  // Clear the pin without selecting anything: click an empty corner, then
+  // return to the fitted overview so the query scenarios run at the designed
+  // view rather than the zoom tier the edge hover needed.
   {
     const box = await canvasBox(page)
     await page.mouse.click(box.x + 24, box.y + 24)
     await page.waitForTimeout(300)
+    await page.evaluate(() => {
+      ;(window as unknown as { __fieldScene: { fit: (animate?: boolean) => void } }).__fieldScene.fit(false)
+    })
+    await page.waitForTimeout(400)
   }
 
   // Query lens: empty → lit. Clearing returns the field to rest.

@@ -500,6 +500,19 @@ function Shell() {
     [draft, goToPage],
   )
 
+  // Clicking a cluster runs its name as the query and shows the answer on
+  // Search, so the field, search box and visible page never disagree.
+  const askCluster = useCallback(
+    (name: string) => {
+      setDraft(name)
+      setDetailAssetId(null)
+      setAnswerOpen(true)
+      runQuery(name)
+      goToPage('search')
+    },
+    [goToPage, runQuery],
+  )
+
   const browseFiles = async () => {
     try {
       const { open } = await import('@tauri-apps/plugin-dialog')
@@ -697,7 +710,7 @@ function Shell() {
           regions={regions}
           assets={matches}
           litRegion={result?.winnerRegion ?? null}
-          onAsk={(name) => setDraft(name)}
+          onAsk={askCluster}
           onRename={renameRegion}
           {...tiles}
         />
@@ -875,8 +888,8 @@ function Shell() {
           </button>
           <span className="fld-hud-hint">
             {selectedId && !detailAssetId
-              ? 'T to tag · Double-click to focus · Drag to orbit'
-              : 'Drag to orbit · Scroll to zoom · Click a node · Double-click to focus'}
+              ? 'T to tag · Drag to orbit · Right-drag to pan · Double-click to focus'
+              : 'Drag to orbit · Right-drag to pan · Scroll to zoom · Click a node'}
           </span>
         </div>
       ) : null}

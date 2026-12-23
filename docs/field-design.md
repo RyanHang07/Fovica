@@ -73,6 +73,11 @@ Shared vocabulary of node maps like ours:
   right inset matches (`app/src/field/scene.ts` `measureInsets`).
 - **Hover shows the neighborhood.** Hovering a node glows all edges incident
   to it in the signal color, the node grows, and its label is always visible.
+- **Camera gestures.** Left drag orbits, and orbits the selected reference when
+  one is open, so a single asset can be inspected from any side. Middle, right
+  or Space + left drag pan the cloud; the wheel zooms toward the pointer, and
+  tilt runs to ±72°. `Fit` returns to the fitted overview
+  (`docs/camera-flexibility-plan.md`).
 - **A readable field.** Unselected references are crisp marks with no halo;
   only the selected node blooms. A deterministic packing pass enforces a
   minimum world gap (`MIN_GAP`, `spreadNodes`) in x, y and z; the sidecar

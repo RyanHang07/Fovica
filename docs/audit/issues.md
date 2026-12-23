@@ -28,26 +28,82 @@ starts until the audit report is approved.
 **Repair direction:** smallest change that closes it.
 ```
 
-## Open
+## Real-250 pass (2026-12-18) — awaiting approval
 
-| ID | Sev | Area | Issue | Viewports | Evidence | Status |
-|---|---|---|---|---|---|---|
-| A-001 | P2 | map perf | Hover sweep produces 96–217 ms frames because the panel's backdrop-filter re-rasterises on hover state | 1440×900 | 2 interaction runs + 2 diagnosis rounds | confirmed — fix slice |
-| A-002 | P2 | map perf | Selection tail of 46–108 ms is the same panel blur repaint; map paint is 5 ms | 1440×900 | interaction + diagnosis runs | confirmed — fix slice |
-| A-003 | P1 | map clarity | The default field is blank: thumbnail textures resolve empty while `thumbReady` hides the dot fallback | 1440×900 | `clarity-p3.json`, tier screenshots, texture inspection | confirmed — fix slice |
-| A-004 | P1 | startup | Cold sidecar takes 11.5–14.5 s because the ingest package eagerly imports CLIP | n/a | `startup-p1.json`, import trace | open — fix slice |
-| A-005 | P2 | map perf / read surface | First query paint takes 117–133 ms; 63 ms of it is the panel blur, ~40 ms is the answer card's first mount | 1440×900 | interaction + diagnosis runs | confirmed — fix slice |
-| A-006 | P3 | shell | Choosing a theme leaves the menu open; the open menu's scrim then covers the Menu button | 1440×900 | `clarity-p3.json`, menu inspection | confirmed — fix slice |
-| A-007 | P1 | read surface | Real assets claim fixture provenance: "Synthetic fixture", "vision-agent (fixture)", "Values are invented for the fixture" | 1440×900 | `read-surfaces-p4.json`, detail screenshots | confirmed — fix slice |
-| A-008 | P2 | read surface | `--ink-3` tertiary text measures 3.57–3.91:1 in dark and 3.67–3.69:1 in light at 10–12 px; AA needs 4.5:1 | 1440×900 | `surfaces.json` contrast rows (13 surfaces) | confirmed — fix slice |
-| A-009 | P3 | read surface | Near-miss reasons show raw enum slugs and `actual` is always "no value" because the sidecar calls a dead duplicate formatter | 1440×900 | `read-surfaces-p4.json`, `POST /api/v1/query` | confirmed — fix slice |
-| A-010 | P3 | read surface | Closing detail with Escape leaves focus on `BODY` from both entry points | 1440×900 | `read-surfaces-p4.json` focus traces | confirmed — fix slice |
-| A-011 | P3 | read surface / modes | High contrast exists in settings state and tokens but Settings exposes no control, so the mode is unreachable | 1440×900 | `read-surfaces-p4.json` settings block, `tokens.css` | confirmed — fix slice |
-| A-013 | P2 | matrix / interaction | After a page swap, pointer clicks are retargeted to `<html>` while the view transition plays, so the first 2–3 clicks on a visible tile are silently dropped (653–898 ms) | all 9 matrix shapes | `matrix-p5.json` `firstClick`, capture-phase click trace | confirmed — fix slice |
-| A-012 | P2 | matrix / read surface | The answer sheet is taller than its dock at 900×700–1366×600: the runner-up receipt is hidden everywhere, and at 1366×600 an evidence row and all three refine chips are unreachable | 900×700, 1024×768, 1280×720, 1366×600 | `2026-12-14_06-12-07/matrix-p5.json` `answerClip`, query screenshots | confirmed — fix slice |
-| A-014 | P3 | matrix / motion | The OS reduced-motion preference is copied into saved settings on first launch and never re-read, so enabling it later leaves transitions and the answer rise animating | all shapes | `matrix-p5.json` `reducedMotion` | confirmed — fix slice |
-| A-015 | P3 | matrix / first run | On first run the empty 280×180 corner preview is an opaque rectangle over step 03 and its "Go to search" button, which only becomes reachable after scrolling | 1440×900 | `matrix-p5.json` `firstRun.library`, first-run screenshot | confirmed — fix slice |
-| A-016 | P2 | matrix / settings | The settings sidebar is sticky and the takeover page scrolls only 10 px, so its last items stay under the corner preview on 900×700–1366×600 | 900×700, 1024×768, 1280×720, 1366×600 | `2026-12-14_06-26-50/matrix-p5.json` `previewCoveredAtEnd`, settings screenshots | confirmed — fix slice |
+Measured on the real 250-asset library; no fixes applied. Full report:
+`docs/audit/2026-12-18-real-250-pass/README.md`.
+
+| ID | Sev | Area | Issue | Evidence |
+|---|---|---|---|---|
+| R250-01 | P0 | classification / eval | 190 captures unclassified (0 facets, one `Library` region); eval gate **fails** mean rank 54.45 (n=11), state 5/12 | `real-250/inventory.json`, `evals/report.md` |
+| R250-02 | P1 | map / query | `region_defs` sums to 60 (incl. 4 zero legacy regions, no `Library`) while the field renders 250 | `real-250/inventory.json` |
+| R250-03 | P1 | map packing | Real-250 scale gate **fails**: 168 distinct marks of 250; nearest 6.66 px, 124 pairs <8 px | `scale-250.json` |
+| R250-04 | P1 | query latency | First embedding query blocks 14.5 s sidecar / 16.6 s UI on fresh runtime; warm 40–482 ms | `real-250/sidecar.json`, `real-250/ui-walkthrough.json` |
+| R250-05 | P1 | Clusters | Cluster click queries `Library` but stays on Clusters with stale status and no answer | `real-250/ui-walkthrough.json` |
+| R250-06 | P1 | captured detail | Hides rights/terms/capture metadata, shows "License: Not recorded", font-only "Specimen sheet / Regular" copy, no browser frame, no source links | `real-250/ui-walkthrough.json`, detail screenshots |
+| R250-07 | P2 | map perf | GPU-attributed long frames: initial 900 ms settle, query/clear 133–137 ms (GPU finish-paint 118.5–124 ms), hover clean; baseline select/zoom budget misses | `real-250/r1-gpu-trace.json`, `interaction-p2.json`, `run.json` |
+| R250-08 | P2 | capture data | 6 suspicious captures (3 Vercel checkpoints, 1 Framer not-found, 1 404, 1 false positive); duplicate host; missing h1/meta on some captures | `real-250/inventory.json` |
+| R250-09 | P2 | Library taxonomy | 190 captures folded under "Links" (Links 210); no captured-sites filter | `real-250/ui-walkthrough.json` |
+| R250-10 | P3 | Library tiles | 12/80 sampled tiles clip 4 px under `overflow: hidden` | `real-250/ui-walkthrough.json` |
+| R250-11 | P3 | matrix harness | 7 matrix failures are stale assertions: Settings sidebar and `.ans-body` do scroll; verified reachable | `matrix-p5.json`, `real-250/ui-walkthrough.json` |
+
+**Open decision (R250-01):** (a) derive deterministic facets/regions from
+measured facts now, or (b) keep classification enrichment-only and make "not
+analyzed yet" explicit while enrichment waits.
+
+### R250-08 disposition (2026-12-22)
+
+- **Bad captures marked, not retired.** Five confirmed rows are marked
+  `capture_meta.quality.state="suspect"` with a `capture_quality` fact and a
+  per-kind `capture_meta.completeness` record plus `capture_completeness` fact:
+  - `ast_261058e87ee44126` Vercel Security Checkpoint (`makingsoftware.com`)
+  - `ast_44c66abb3b384b08` Vercel Security Checkpoint (`icebug.com`)
+  - `ast_9d2623eb9a87440b` Vercel Security Checkpoint (`viget.com`)
+  - `ast_e1c56d27c1754d05` `Site Not Found | Framer` (`spaces.loversmagazine.com`)
+  - `ast_f1fba551fd3c4f01` `Error, Page not found! Ups!` (`cultura-engiadina.ch`)
+- **False positive stays `ok`.** Wiz (`ast_19fe9170e0854628`, h1
+  `Protect Everything You Build and Run`) is a valid page and remains `ok`;
+  quality classification inspects title/h1/short body text and HTTP status,
+  never styling or optional metadata.
+- **Duplicate host is not a dedupe bug.** The two `www.shopify.com` rows are
+  distinct pages (`/editions/spring2026`, `/editions/winter2026`) with
+  distinct listings, so they stay separate assets.
+- **Missing h1/meta is completeness, not failure.** `website_screenshot`
+  completeness tracks 7 measured fields (`title`, `canonical`,
+  `meta_description`, `h1`, `h1_font_family`, `viewport_width`,
+  `screenshot_frames`); missing optional fields are reported in
+  `capture_meta.completeness.missing`, not as a suspect capture.
+- **Library preserved.** Backfill updated 190 captures in place; 250 assets
+  before and after, 0 retired. Live DB backed up first to
+  `fovica.db.bak-20261222-144604`.
+- **Implementation:** `sidecar/fovica/ingest/url.py`
+  (`classify_capture`, `capture_completeness`), `sidecar/fovica/facts.py`
+  (`COMPLETENESS_FIELDS`), `sidecar/fovica/library.py`,
+  `sidecar/fovica/seed.py` (`backfill_capture_quality`, idempotent startup
+  backfill), `sidecar/tests/test_capture_quality.py`.
+
+## Prior audit items — fixed in `15cde05`, revalidated on real-250
+
+| ID | Sev | Area | Issue | Real-250 disposition |
+|---|---|---|---|---|
+| A-001 | P2 | map perf | Hover sweep backdrop-filter hitch | Pass regression; residual long frames = R250-07 |
+| A-002 | P2 | map perf | Selection paint | Pass in interaction; baseline select p95 41.7 miss = R250-07 |
+| A-003 | P1 | map clarity | Blank default field | Pass (p99 155.7 dark / 243.1 light) |
+| A-004 | P1 | startup | Cold sidecar eager CLIP import | Pass (ready 1.36–1.61 s); cold query moved to R250-04 |
+| A-005 | P2 | map perf / read surface | First query paint | Pass paint (p95 4.3, longest 16.7); wall clock = R250-04 |
+| A-006 | P3 | shell | Theme menu stays open | Prior fix stands; not re-run directly |
+| A-007 | P1 | read surface | Fixture provenance | Pass (honesty clean); capture metadata gap = R250-06 |
+| A-008 | P2 | read surface | `--ink-3` contrast | Pass (0 failures, 14 surfaces) |
+| A-009 | P3 | read surface | Near-miss raw slugs | Pass (labels resolved) |
+| A-010 | P3 | read surface | Escape loses focus | Pass (focus restored) |
+| A-011 | P3 | read surface / modes | High contrast unreachable | Pass (27/27 matrix combos, setting present) |
+| A-012 | P2 | matrix / read surface | Answer sheet past dock | Pass behavior (`.ans-body` scrolls); matrix assertion stale = R250-11 |
+| A-013 | P2 | matrix / interaction | First click after page swap | Pass (1 attempt all 9 viewports) |
+| A-014 | P3 | matrix / motion | Reduced motion overridden | Pass (fresh + persisted) |
+| A-015 | P3 | matrix / first run | Empty preview covers step 03 | Pass (0 clipped interactive) |
+| A-016 | P2 | matrix / settings | Settings sidebar under preview | Pass behavior (sidebar scrolls); matrix assertion stale = R250-11 |
+
+## Legacy open entries (superseded by the real-250 revalidation)
 
 ### A-001 — Hover hitch
 

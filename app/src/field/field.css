@@ -649,7 +649,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   opacity: 0;
-  transform: translateY(4px);
+  /* Slide in from inside the tile; a downward offset extends the scrollable
+     overflow box by 4 px under `overflow: hidden`. */
+  transform: translateY(-4px);
   transition:
     opacity var(--dur-micro) var(--ease-out),
     transform var(--dur-micro) var(--ease-out);

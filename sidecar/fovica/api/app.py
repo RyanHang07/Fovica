@@ -53,7 +53,14 @@ def create_app(cfg):
         import os
         from ..db.connection import ThreadLocalDB
         from ..db.migrations import run_migrations
-        from ..seed import ensure_documents, read_manifest, seed_from_manifest
+        from ..seed import (
+            backfill_capture_facets,
+            backfill_capture_quality,
+            ensure_documents,
+            read_manifest,
+            seed_from_manifest,
+            sync_region_defs,
+        )
 
         schema_path = os.path.join(os.path.dirname(__file__), "..", "db", "schema.sql")
         schema_path = os.path.abspath(schema_path)
@@ -76,12 +83,34 @@ def create_app(cfg):
                 if linked:
                     print(f"Linked {linked} seeded assets to documents", flush=True)
 
+        # Captures imported before deterministic derivation still carry only
+        # measured facts. Derive their facets/regions from those facts once,
+        # then mirror the live asset groups into region_defs.
+        derived = 0
+        try:
+            derived = backfill_capture_facets(db)
+            if derived:
+                print(f"Derived facets for {derived} captures", flush=True)
+        except Exception as exc:  # pragma: no cover - startup must not die here
+            print(f"[fovica] capture facet backfill failed: {exc}", flush=True)
+        try:
+            marked = backfill_capture_quality(db)
+            if marked:
+                print(f"Recorded capture quality for {marked} captures", flush=True)
+        except Exception as exc:  # pragma: no cover - startup must not die here
+            print(f"[fovica] capture quality backfill failed: {exc}", flush=True)
+        try:
+            sync_region_defs(db)
+            db.commit()
+        except Exception as exc:  # pragma: no cover - startup must not die here
+            print(f"[fovica] region sync failed: {exc}", flush=True)
+
         # Positions must exist before the first map frame. This is a no-op when
         # the persisted layout already matches the asset count.
         from ..layout import compute_layout
 
         try:
-            rows = compute_layout(db).get("rows", [])
+            rows = compute_layout(db, force=bool(derived)).get("rows", [])
             print(f"Layout ready: {len(rows)} rows", flush=True)
         except Exception as exc:  # pragma: no cover - startup must not die here
             print(f"[fovica] startup layout failed: {exc}", flush=True)
@@ -96,5 +125,16 @@ def create_app(cfg):
                 print(f"Queued {queued} assets for enrichment", flush=True)
         except Exception as exc:  # pragma: no cover
             print(f"[fovica] enrichment queue seed failed: {exc}", flush=True)
+
+        # Warm CLIP in the background once the server is starting. `/health`
+        # stays fast and `/query` never waits on the model; it reports the
+        # embedding state until the vectors are available.
+        if os.environ.get("FOVICA_WARM_EMBEDDINGS") == "1":
+            try:
+                from ..embeddings import start_warmup
+
+                start_warmup()
+            except Exception as exc:  # pragma: no cover - startup must not die here
+                print(f"[fovica] embedding warmup failed to start: {exc}", flush=True)
 
     return app

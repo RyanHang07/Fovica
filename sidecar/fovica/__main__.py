@@ -1,6 +1,7 @@
 """Fovica sidecar entry point."""
 import argparse
 import json
+import os
 import threading
 import time
 
@@ -21,6 +22,9 @@ def main() -> None:
     parser.add_argument("--dev", action="store_true")
     args = parser.parse_args()
 
+    # The served sidecar warms CLIP off the request path; tests and imports that
+    # construct the app directly stay model-free.
+    os.environ.setdefault("FOVICA_WARM_EMBEDDINGS", "1")
     cfg = load_config(args)
     app = create_app(cfg)
 

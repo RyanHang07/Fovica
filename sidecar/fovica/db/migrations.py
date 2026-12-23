@@ -69,4 +69,30 @@ def run_migrations(conn: sqlite3.Connection, schema_path: str) -> None:
     ):
         conn.execute(statement)
 
+    # 0007_provenance: URL captures carry rights, a capture version and a
+    # supersede chain; each discovery listing is its own source row. Existing
+    # corpus rows predate capture and are open licence by definition.
+    _add_column(conn, "assets", "rights", "TEXT NOT NULL DEFAULT 'open-licence'")
+    _add_column(conn, "assets", "version_hash", "TEXT")
+    _add_column(conn, "assets", "supersedes", "TEXT")
+    _add_column(conn, "assets", "superseded_by", "TEXT")
+    _add_column(conn, "assets", "retired_at", "TEXT")
+    _add_column(conn, "assets", "capture_meta", "TEXT")
+    _add_column(conn, "asset_sources", "platform", "TEXT")
+    _add_column(conn, "asset_sources", "listing_url", "TEXT")
+    _add_column(conn, "asset_sources", "listing_title", "TEXT")
+    _add_column(conn, "asset_sources", "credit", "TEXT")
+    _add_column(conn, "asset_sources", "award", "TEXT")
+    _add_column(conn, "asset_sources", "discovered_by", "TEXT")
+    _add_column(conn, "asset_sources", "discovered_at", "TEXT")
+    conn.execute("UPDATE assets SET rights='open-licence' WHERE rights IS NULL")
+    for statement in (
+        "CREATE INDEX IF NOT EXISTS idx_assets_version ON assets(version_hash)",
+        "CREATE INDEX IF NOT EXISTS idx_assets_superseded ON assets(superseded_by)",
+        "CREATE INDEX IF NOT EXISTS idx_assets_live ON assets(superseded_by, retired_at)",
+        "CREATE INDEX IF NOT EXISTS idx_sources_asset ON asset_sources(asset_id)",
+        "CREATE INDEX IF NOT EXISTS idx_sources_platform ON asset_sources(platform)",
+    ):
+        conn.execute(statement)
+
     conn.commit()

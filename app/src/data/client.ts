@@ -10,9 +10,18 @@ import type {
   ReviewCategory,
   ReviewItem,
   ReviewQueueResponse,
+  SourceOrigin,
+  CaptureMeta,
 } from '../types'
 
 /** The sidecar speaks snake_case; the renderer speaks the `Asset` type. */
+type ApiSource = SourceOrigin & {
+  listing_url?: string
+  listing_title?: string
+  discovered_by?: string
+  discovered_at?: string
+}
+
 type ApiAsset = Asset & {
   asset_index?: number
   region_name?: string
@@ -22,6 +31,25 @@ type ApiAsset = Asset & {
   parent_id?: string
   page_index?: number
   page_count?: number
+  version_hash?: string
+  superseded_by?: string | null
+  retired_at?: string | null
+  capture_meta?: string | null
+  sources?: ApiSource[]
+}
+
+function normaliseCapture(raw: ApiAsset): CaptureMeta | null {
+  const value = raw.capture ?? raw.capture_meta
+  if (!value) return null
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value) as CaptureMeta
+      return parsed && typeof parsed === 'object' ? parsed : null
+    } catch {
+      return null
+    }
+  }
+  return value
 }
 
 function normaliseAsset(raw: ApiAsset): Asset {
@@ -32,13 +60,25 @@ function normaliseAsset(raw: ApiAsset): Asset {
     regionName: raw.regionName ?? raw.region_name ?? raw.region,
     regionIndex: raw.regionIndex ?? raw.region_index ?? 0,
     sourceCount: raw.sourceCount ?? raw.source_count ?? raw.sources?.length ?? 0,
-    sources: raw.sources ?? [],
+    sources: ((raw.sources ?? []) as ApiSource[]).map((source) => ({
+      ...source,
+      listingUrl: source.listingUrl ?? source.listing_url,
+      listingTitle: source.listingTitle ?? source.listing_title,
+      discoveredBy: source.discoveredBy ?? source.discovered_by,
+      discoveredAt: source.discoveredAt ?? source.discovered_at,
+    })),
     summary: raw.summary ?? '',
     seed: raw.seed ?? 0,
     documentSha: raw.documentSha ?? raw.document_sha,
     parentId: raw.parentId ?? raw.parent_id,
     pageIndex: raw.pageIndex ?? raw.page_index,
     pageCount: raw.pageCount ?? raw.page_count,
+    rights: raw.rights ?? 'open-licence',
+    versionHash: raw.versionHash ?? raw.version_hash,
+    supersedes: raw.supersedes ?? null,
+    supersededBy: raw.supersededBy ?? raw.superseded_by ?? null,
+    retiredAt: raw.retiredAt ?? raw.retired_at ?? null,
+    capture: normaliseCapture(raw),
     facts: raw.facts ?? [],
     // The sidecar returns a path so the renderer can prefix the port Tauri
     // chose for this launch.

@@ -23,6 +23,37 @@ export interface SourceOrigin {
   collection: string
   uri?: string
   license?: string
+  /** A gallery platform (`awwwards`) or `direct` for a hand-entered URL. */
+  platform?: string | null
+  listingUrl?: string
+  listingTitle?: string
+  credit?: string
+  award?: string
+  discoveredBy?: string
+  discoveredAt?: string
+}
+
+/** robots.txt and terms evidence recorded with a URL capture. */
+export interface CaptureRobots {
+  allowed: boolean
+  reason?: string
+  rule?: string | null
+  crawl_delay?: number | null
+  checked_at?: string
+  override_reason?: string | null
+}
+
+export interface CaptureMeta {
+  tool?: string
+  version?: string
+  viewport?: { width: number; height: number }
+  pages_captured?: number
+  canonical_url?: string
+  captured_at?: string
+  robots?: CaptureRobots
+  /** Why this capture was allowed at all. Mandatory on every URL capture. */
+  terms_basis?: string
+  rights?: string
 }
 
 /** A deterministic measurement from a local extractor. Never an agent claim. */
@@ -59,6 +90,14 @@ export interface Asset {
   parentId?: string
   pageIndex?: number
   pageCount?: number
+  /** `open-licence` for the seeded corpus, `third-party-site` for captures. */
+  rights?: 'open-licence' | 'third-party-site'
+  /** Capture identity: the URL alone dedupes, this hashes the capture too. */
+  versionHash?: string
+  supersedes?: string | null
+  supersededBy?: string | null
+  retiredAt?: string | null
+  capture?: CaptureMeta | null
   /** Measured facts (font family, palette, dHash, page text…). */
   facts?: AssetFact[]
 }
@@ -147,6 +186,15 @@ export interface EvidenceItem {
   assetId: string
   reason: string
   crop?: { x: number; y: number; w: number; h: number }
+  /** CLIP text-image similarity when embeddings answered the query. */
+  similarity?: number
+}
+
+/** How the sidecar answered: lexical always, embeddings when warm. */
+export interface ClusterMeta {
+  embedding?: 'idle' | 'loading' | 'ready' | 'failed' | 'off' | string
+  avg_similarity?: number
+  max_similarity?: number
 }
 
 export interface Alternative {
@@ -199,6 +247,7 @@ export interface ClusterResult {
   winnerRegion: string | null
   facetChips: FacetChip[]
   nearestValues?: FacetChip[]
+  meta?: ClusterMeta
 }
 
 export interface FacetValueDef {

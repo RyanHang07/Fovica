@@ -89,6 +89,21 @@ export function AnswerCard({ result, assets, onOpen, onRefine, onHide }: AnswerC
 
   const answerTitle = result.winner?.name ?? result.title ?? 'Answer'
 
+  const embeddingState = result.meta?.embedding ?? 'local'
+  const similarity = (value: number) => `${Math.round(value * 100)}%`
+  const embeddingStatus =
+    embeddingState === 'ready'
+      ? result.meta?.avg_similarity !== undefined
+        ? `Similarity ready · avg ${similarity(result.meta.avg_similarity)} · max ${similarity(result.meta.max_similarity ?? result.meta.avg_similarity)}`
+        : 'Similarity ready'
+      : embeddingState === 'loading' || embeddingState === 'idle'
+        ? 'Similarity warming · lexical results complete'
+        : embeddingState === 'failed'
+          ? 'Similarity unavailable · lexical results only'
+          : embeddingState === 'off'
+            ? 'Similarity off · lexical results only'
+            : 'Local lexical match · similarity not used'
+
   return (
     <section className="ans-card" aria-label="Answer">
       <header className="ans-head">
@@ -147,6 +162,11 @@ export function AnswerCard({ result, assets, onOpen, onRefine, onHide }: AnswerC
         </div>
 
         <p className="ans-confidence">{result.confidence}</p>
+
+        <p className="ans-embedding" data-state={embeddingState}>
+          <span className="ans-embedding-dot" aria-hidden="true" />
+          {embeddingStatus}
+        </p>
 
         {result.evidence.length ? (
           <ul className="ans-evidence" role="list">

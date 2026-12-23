@@ -1,14 +1,18 @@
 # Fovica — current state and next slices
 
-Updated 2026-12-13. This file records what the working tree actually does, then
+Updated 2026-12-18. This file records what the working tree actually does, then
 breaks the remaining work into slices. It supersedes older status claims where
 they disagree.
 
-The repository is still Phase 0. The map, its window, the desktop runtime, the
-document spine, the deterministic fact store, the answer surface, the
-enrichment loop and the review/correction path are built. The answer card is
-verified against the synthetic fixture and the Python engine against the
-committed corpus manifest. The eval harness is not.
+Phase 0's map, window, desktop runtime, document spine, deterministic fact
+store, answer surface, enrichment loop, review/correction path and URL sourcing
+pipeline are built. Phase 1's decision-6 map proof at 500 nodes is met against
+a synthetic library (§7.1), and the real library has reached **250 assets, all
+embedded** (§7.2). The S0–S2 measurement pass on that real library is complete:
+it **fails** the eval gate and the real-250 scale gate, and its ranked findings
+await approval before any S3 fixes. The answer card is verified against the
+synthetic fixture and the Python engine against the committed corpus manifest;
+the N8 timed human pass is still pending.
 
 ---
 
@@ -134,8 +138,9 @@ replaces it when available.
 
 ### Corpus and vocabulary
 
-- 120 manifest rows: 40 images, 40 font specimens, 20 PDF pages, 20 URL
-  captures. Open licences only.
+- 60 manifest rows: 40 font specimens and 20 website captures. Open licences
+  only. The 40 artwork images and 20 PDF pages were removed on 2026-12-16 so the
+  map is a design reference library rather than a general image collection.
 - Closed facet dictionary v2: 9 facets / 84 values with aliases, rules and
   query expansions.
 - Groups and facets are derived from curated manifest `demo_tags` and
@@ -148,7 +153,7 @@ replaces it when available.
 
 | Slice | Status | What exists | What is missing / acceptance gap |
 |---|---|---|---|
-| **S0** Corpus + dictionary | **Partial** | 120 rows, source metadata, dictionary v2, verify script | No hand-labelled 20-asset gold set; the 12 eval queries are not verified by hand |
+| **S0** Corpus + dictionary | **Partial** | 60 rows, source metadata, dictionary v2, verify script | No hand-labelled 20-asset gold set; the 12 eval queries are not verified by hand |
 | **S1** Library spine | **Partial** | Tauri 2 shell, React, FastAPI, SQLite/WAL, file picker, ingest endpoints; Tauri spawns/stops the Python sidecar on a per-launch loopback port with a fixed `dev` token and app-data DB/library; SHA-256 document dedupe, picker + drag-drop + clipboard import, URL field, persisted status badge and Library status filter | Sidecar is not yet bundled/frozen; assets are still keyed per page, not by `assets.sha256` unique (dedupe lives in `documents`) |
 | **S2** Deterministic facts | **Done** | `fact` table (one row per measurement, multi-value ordinals); image LAB k-means palette (k=5), 64-bit dHash and dominant colour; fontTools family/weight/width/licence; per-page PDF facts; Playwright 1440×900 viewport + 3-screen capture with private-host blocking; facts returned by `/assets` and shown in AssetDetail; `python -m fovica.backfill --facts` fills seeded rows | Facts are local; the MCP enrichment loop does not read them yet (N5) |
 | **S3** MCP enrichment | **Done** | Stdio shim (`fovica_next_batch`, `fovica_submit_result`, `fovica_fail_job`), one job per asset with 15-minute leases, homogeneous six-asset batches, structural/vocabulary/fact gates, one repair round, hypothesis promotion inside cardinality, abstain and `failed_permanent`, Audit status; offline tests drive 20 assets and the failure paths | The live six-image OpenCode spike is still unrun; offline tests prove wire shape, not model ordering |
@@ -170,7 +175,7 @@ replaces it when available.
    `dev` token (random per-launch tokens are still a release task) with DB and
    library under `%APPDATA%\com.fovica.app`.
 2. **The fixture no longer masks integration by default.** With a sidecar and a
-   seeded library the app renders the real 120 assets; the fixture remains only
+   seeded library the app renders the real 60 assets; the fixture remains only
    as the no-sidecar fallback. There is still no automated integration test
    against the live sidecar.
 3. **The answer now has receipts.** The right window renders the full cluster
@@ -648,7 +653,171 @@ Each slice ends in something visible or checkable.
 
 ---
 
-## 6. Recommended order
+## 6. Post-audit polish (2026-12-15)
+
+- **Dark theme lifted.** `--bg` `#070708` → `#101014`, `--surface` → `#16161b`,
+  `--surface-2` → `#1e1e25`; `--ink-3` raised to `#8b8997` so tertiary text still
+  clears 4.5:1 on the brighter surfaces, and the signal nudged to `#8466ff` so
+  accent text does too. Light theme is unchanged.
+- **Field base lifted.** The scene ground follows `--bg`; base edge alpha is up
+  about 45%, dashed edges 0.16 → 0.2 in dark, and the dot tint/alpha is raised.
+  Home-field mean luminance went 10.19 → 19.48, p99 127 → 149.
+- **R3–R5 fixed.** Selected Settings cards use `--ink-2` for descriptions; the
+  contrast harness skips `aria-hidden` decoration; the detail zoom row fits its
+  chip (30/30 instead of 30/37).
+- **R2 settled.** Edge tooltips are a zoom-in affordance; `interaction.spec.ts`
+  now zooms until an edge is reachable instead of assuming one at fit.
+- **R1 open.** Headed on the RTX 2060 (ANGLE D3D11) the long frame is
+  intermittent rather than consistent: across three runs the hover longest was
+  12.6, 120.8 and 204.2 ms, query 25–63 ms, clear 13–133 ms, select 33–54 ms.
+  p95 stays at 4.3 ms every time. Render-only in LoAF, so the remaining work is
+  GPU-side attribution, not a React change.
+- **Verified:** `read-surfaces.spec.ts` and `clarity.spec.ts` pass headed; 14/14
+  contrast surfaces report 0 failing rows.
+
+---
+
+## 7. Camera flexibility (2026-12-16)
+
+Plan and decisions: `docs/camera-flexibility-plan.md`.
+
+- **Pan exists now.** The scene moved from a world-space camera offset to a
+  view-space pan applied after yaw/pitch. Middle drag, right drag and
+  Space + left drag all pan; a pan release never selects. Pan stops at the
+  cloud's own rotated extent (plus 8 units), so the farthest node can be
+  brought to the middle of the frame and the map can never be lost.
+- **Wheel zoom anchors on the pointer.** Hovering a node and rolling the wheel
+  keeps that node still (measured drift 1.8–2.5 px across a 2.4× zoom) instead of
+  pushing it out from the centre.
+- **Tilt range ±72°** (was ±40°), one `PITCH_LIMIT` instead of three literals.
+  Shift + wheel still tilts; the extreme reads as an over/under view without
+  collapsing edge-on.
+- **Orbit turns around the selection.** With a node selected and on screen, a
+  drag holds that node's screen point (drift 1.6–1.9 px across a 0.54 rad turn),
+  so a reference can be inspected from any side. No selection, or a selection
+  panned off screen, orbits the view centre as before.
+- **Fit** restores yaw, pitch, pan and zoom; the HUD hint now names the pan.
+- **Tests:** new `app/audit/camera.spec.ts` drives the real gestures and asserts
+  fit defaults, pan (both bindings, no accidental selection), the clamps,
+  pointer-anchored zoom, ±1.25 rad pitch stops, pivot-orbit hold and Fit home.
+  Passes headed on the RTX 2060. `clarity.spec.ts` and `interaction.spec.ts`
+  still pass.
+
+---
+
+## 7.1 500-node proof — decision 6 met (2026-12-18)
+
+Full report: `docs/audit/2026-12-18-500-node/README.md`.
+
+- **Synthetic library.** `audit/synthetic.py` copies the live DB to the ignored
+  `audit/.work/` and adds 440 clones round-robin from the 60 base assets with
+  jittered int8 embeddings, keeping regions, facts, sources and real thumbnail
+  paths. Live DB and library untouched. Sidecar served the 500-node copy on
+  8765; production preview on 4173.
+- **Layout v3 (`sidecar/fovica/layout.py`).** One FCC lattice ball per region,
+  deterministic rotation + 1.5% jitter, ring order minimising max adjacent
+  radius sum, radius 0.9× that sum, depth ±R/√2 in a view-aligned octahedron,
+  app-matching normalisation. Synthetic layout: 36.9 ms, 500 rows, version 3.
+- **Scene (`app/src/field/scene.ts`).** Greedy edge selection within 120/24/6
+  budgets with proportional region quotas and degree caps (3/2); region-tier
+  edges filter to the exposed map and reselect on camera settle. Labels stack
+  label/subtitle with a 3 px gap and score candidate placements by node-dot then
+  hit-disc hits, staying inside the exposed map. View-plane guard tuned
+  (`VIEW_GAP=12`, `VIEW_PASSES=280`, `VIEW_PUSH_EPSILON=0.1`,
+  `RELAX_PASSES=160`).
+- **Scale gate passed** (`audit/artifacts/2026-12-18_01-26-13/scale-500.json`):
+  500 placed, 500 distinct marks, nearest pair 12.9 px, 0 pairs <8/<10 px, 3D
+  min gap 31.18 with 0 pairs <30, purity 0.986, centroid 0.992, occupancy 0.51;
+  120 edges touching 240 nodes, max degree 1, same-region share 1.0, all six
+  regions; dense label 0 dot hits / 1 hit disc; region tier 470/470 previews
+  ready and 24 edges; detail 6 edges; query lights 69; startup 500 nodes at
+  882.1 ms; 0 errors.
+- **Baseline passed** (`audit/artifacts/2026-12-18_01-25-59/run.json`): 500
+  nodes at 952.8 ms, FCP 892 ms, p95 4.3 ms idle and 8.3–8.4 ms across
+  orbit/zoom/hover/select/query, 0 errors. Orbit projections still collapse
+  56–101 pairs under 8 px while 3D separation holds; those are inherent.
+- **Other suites at 500:** camera, clarity, interaction, startup, read-surfaces
+  and memory all pass (memory: warm heap -3.4%, DOM/texture drift 0, 500
+  previews steady, 0 failures). Matrix completes with 0 errors and records its
+  seven pre-existing layout findings (narrow Settings controls under preview;
+  1366×600 answer sheet 63 px past dock).
+- **Harness fix:** `memory.spec.ts` now checks warmed `thumbReady` from lap 5
+  instead of the baseline fit reading (which is 0 because previews load on
+  demand).
+- **Next:** the first live harvest appended 73 queue links (Awwwards 30,
+  Httpster 23, Recent 20; SiteInspire skipped on 429) and all 72 capturable
+  targets were captured (Awwwards 30, Httpster 22, Recent 20); one Httpster
+  target failed on unreadable robots (`patrickmason.studio`). The harvester
+  then gained `extra_listing_urls` (same-host validation, per-page robots and
+  throttle, global dedupe and `max_links` cap); Httpster reads pages 1–3 and
+  appended 27 more links. Queue is 100 (Awwwards 30, Httpster 50, Recent 20);
+  a second capture run added 22 assets, leaving 6 failed (5 unreadable
+  robots/DNS/TLS, 1 decompression-bomb guard), then marked skipped with
+  reasons. Hoverstat.es was added as a fifth reviewed collector (no terms page,
+  robots 404, cards selectors verified 2026-12-18) and harvested 49 new links;
+  capture added 48 assets plus 1 duplicate (`wip.llc` redirected to Oliver Du
+  Puy), 0 failures. Long-running sourcing then raised Hoverstat's cap to its 72
+  static cards (+22 links) and added Best Website Gallery (page 1, 35 links),
+  reaching the 250 checkpoint: a 48-target capture run (0 duplicates, 0
+  failures) brought the live DB to **250 assets, all embedded**, with 191
+  harvest rows (Hoverstat 62, Httpster 44, Best Website 35, Awwwards 30, Recent
+  20). Queue is 206; `queue-state.json` marks 191 captured, 6 skipped and 9
+  pending (Hoverstat). SiteInspire was still 429 on a cautious probe and its
+  rules plus Httpster's still need a DOM check before a bulk run; N8 human
+  pass, sidecar packaging/freeze, six-image OpenCode spike and R1 GPU-side
+  attribution remain open.
+
+---
+
+## 7.2 Real-250 pass — S0–S2 measured (2026-12-18)
+
+Full report: `docs/audit/2026-12-18-real-250-pass/README.md`. Plan:
+`docs/audit/2026-12-18-real-250-pass/plan.md`. Measurement only: no app or DB
+fixes, no commit.
+
+- **S0 backup:** `sourcing/backups/20261218-025911/` — integrity ok, 250 assets,
+  250 embedded, 251 sources, 694 library files, 242,709,234 bytes. Sidecar
+  suite 121 passed; `tsc -b`/`build` pass; lint warnings only; audit runtime
+  ready in 1.36–1.61 s.
+- **Real library shape:** 40 font, 20 web, 190 `website_screenshot`; 190
+  captures have empty facets and sit in one `Library` region; six curated
+  regions hold the other 60. `region_defs` still sums to 60 and has no
+  `Library` entry. 251 sources / 191 harvest rows; 8,367 facts; 0 missing
+  thumbnails; 0 duplicate canonical captures; 250 queued jobs (202 live).
+- **Eval gate FAILED:** mean `first_good_rank` 54.45 (n=11), state 5/12,
+  stable 12/12, dead ends 0, parity 12/12; `dithering`/`red`/`halftone`/
+  `editorial spreads`/`editorial`/`didone`/`didone editorial` fail.
+- **Real-250 scale gate FAILED:** 250 placed but only **168 distinct marks**;
+  nearest pair 6.66 px, 124 pairs under 8 px, occupancy 0.27 (190-node Library
+  lobe). 3D separation holds (39.3 min gap, 0 pairs under 30). Edges pass (120
+  visible, all 7 regions, max degree 3). Synthetic-500 gate remains default and
+  must be re-run if layout/scene changes.
+- **Startup/interaction:** cold FCP 164 ms, canvas 239.8 ms, 250 nodes
+  586.8 ms; warm FCP 100 ms, nodes 440.6 ms; 0 console/page/HTTP errors in all
+  runs. Baseline select p95 41.7 / longest 54.3 (budget miss); interaction zoom
+  p95 25.0 / 25 dropped16; idle longest 650 ms (LoAF no scripts). R1 GPU trace
+  attributes long query/clear frames (137.5/133.3 ms; GPU finish-paint
+  118.5–124 ms) and initial 900 ms settle to GPU paint/compositor, not React.
+- **Passing surfaces:** clarity (home p99 155.7 dark / 243.1 light), read
+  surfaces (0 contrast failures on 14 surfaces, focus returns, honesty clean,
+  no overflow), memory (warm heap 0%, DOM 1073, texture drift 0, 10/10 laps),
+  camera. Matrix 9×3 completed 0 errors; its 7 failures are stale harness
+  assertions (Settings sidebar and `.ans-body` do scroll; verified
+  independently).
+- **Other findings:** first embedding query blocks **14.5 s** sidecar / **16.6 s**
+  UI on a fresh runtime, warm 40–482 ms; Clusters click queries `Library` but
+  stays on Clusters with stale status; captured detail hides robots/terms/
+  viewport/pages/canonical/listing metadata, misstates rights as "Not recorded",
+  shows font-only copy ("Specimen sheet / Regular") and no browser frame; six
+  suspicious captures (3 Vercel checkpoints, 1 Framer not-found, 1 404 page,
+  1 false positive); Library folds 190 captures under "Links"; tiles clip 4 px.
+- **Open decision:** if 190 captured sites stay unclassified, choose (a)
+  derive deterministic facets/regions from measured facts now or (b) keep
+  classification enrichment-only and make "not analyzed yet" explicit.
+
+---
+
+## 8. Recommended order
 
 ```
 N1  desktop runtime
@@ -668,7 +837,13 @@ N1  desktop runtime
                      └─ audit P4 (done; A-007 P1, A-008 P2)
                          └─ audit P5 (done; A-012/A-013 P2, A-014/A-015)
                              └─ audit P6 (done; no leak)
-                                 └─ F1…F4 fix slices (awaiting approval)
+                                 └─ audit fixes (landed in 15cde05)
+                                     └─ re-validation (docs/audit/2026-12-15-revalidation)
+                                         └─ sourcing plumbing (Phase 0, built)
+                                             └─ 500-node proof (2026-12-18, met)
+                                                 └─ harvest → capture 250 (done)
+                                                     └─ real-250 S0–S2 (done, findings open)
+                                                         └─ next: approve findings → S3 fixes → S4 re-run
 ```
 
 N4 is the highest visible value and does not depend on the sidecar work, so run
@@ -677,7 +852,7 @@ nothing after it should be treated as done before it passes.
 
 ---
 
-## 7. Working-tree notes
+## 9. Working-tree notes
 
 - N1–N6 are committed: `38c8ea9` (N1–N3), `7510f33` (N4), `30f9093` (N5) and
   `90e1c7b` (N6). The follow-up review/map fix makes user-accepted claims
@@ -698,6 +873,83 @@ nothing after it should be treated as done before it passes.
   `docs/field-*.md`, `docs/redesign-proposal.md`, `docs/slice-3-plan.md`,
   `docs/ui-audit/`, `reports/`, `research_notes/` and `skills-lock.json` are
   still untracked from earlier passes.
+- **Corpus trimmed to web references, 2026-12-16.** 40 public-domain artworks
+  and 20 scanned PDF pages left both the live library and `corpus/`; 60 assets
+  remain (40 font, 20 web). The live DB was backed up first
+  (`%APPDATA%\com.fovica.app\fovica.db.bak-20261215-190624`) and the removed
+  originals/thumbnails plus corpus binaries sit in
+  `%TEMP%\fovica-removed-20261215-190624`. The only embedded assets had been
+  those images, so all 60 remaining assets were re-embedded with CLIP
+  (`60/60`, 0 failures); `/edges` now returns 134 likeness edges and the query
+  engine still answers. `corpus/build.py` no longer has image/PDF stages,
+  `sources.json` lost those source rows, and `corpus/verify.py` checks 60 rows
+  and the wide-grotesque × website-hero pair. Sidecar tests: 63 pass.
+- **URL sourcing plumbing, 2026-12-16.** Migration 0007 adds rights, a capture
+  version hash, supersede/retire columns and a `capture_meta` JSON block to
+  `assets`, plus platform/listing/credit/award columns to `asset_sources`. URL
+  ingest now normalises the URL (tracking stripped, host lowercased, default
+  port dropped), consults `robots.txt` per origin with an injectable fetcher,
+  merges canonical/redirected duplicates, inserts one source row per listing,
+  requires a CLIP embedding, and re-captures into a new row that supersedes the
+  old one. Superseded and retired rows are hidden from `/assets`, `/query`,
+  `/edges`, `/similar`, layout and the enrichment queue. `POST /ingest/urls`
+  accepts `{targets: [...]}` and still accepts the app's legacy `{paths: [...]}`.
+  The live DB was migrated in place (60 rows, all `open-licence`).
+  `sidecar/tests/test_sourcing.py` covers the gate, dedupe, provenance,
+  supersede, embedding refusal and the per-host throttle; `test_harvest.py`
+  covers the allowlist gate, link extraction, queue/state, the capture bridge
+  and the backup. The sidecar suite was 109 tests then. A live smoke capture of
+  `https://example.com` into a throwaway DB exercised the real path
+  (robots → Playwright → canonical → CLIP) and stored one embedded asset; a
+  repeat imported as a duplicate. `robots.py` and the sourcing scripts share
+  `fovica/http.py`, which uses `certifi`'s CA bundle when available, because
+  this Windows Python cannot verify HTTPS without it.
+
+  Phase 0 items 3–6 are built. `ingest/throttle.py` spaces per-host requests
+  (`Crawl-delay` wins, 2 s default) and `ingest_urls` waits before each
+  capture. `sourcing/` holds `harvest.py` (allowlist-gated, links only),
+  `capture.py` (posts grouped targets and records `captured|failed|skipped`
+  per queue row), `backup.py`, `queue.jsonl`, `queue-state.json`,
+  `allowlist.json` and `README.md`. Every allowlist collector shipped disabled
+  with `terms_checked_at: null` until the 2026-12-17 terms review; enabling one
+  needs a terms review plus link rules. The pre-bulk
+  backup is `sourcing/backups/20261216-033552` (60 assets, 60 embedded, 120
+  library files, integrity ok).
+- **500-node proof, 2026-12-18.** Synthetic 500-node library, sidecar layout v3
+  and the scene edge/label/view-plane changes pass the scale and baseline gates
+  (`docs/audit/2026-12-18-500-node/README.md`, §7.1). All other audit specs
+  except the non-gating matrix findings are green at 500. Terms review
+  2026-12-17 enabled Awwwards, Best Website Gallery, Hoverstat, Recent,
+  SiteInspire and Httpster in `sourcing/allowlist.json`; CSSDA and FWA are
+  manual-only. Awwwards, Recent, Hoverstat and Best Website Gallery selectors
+  were verified against the live DOM on 2026-12-18. `robots.py` now uses a
+  custom matcher so query rules, `*` wildcards and `$` anchors work (Awwwards
+  `/websites/` allowed, `/websites/?page=2` blocked); `harvest.py` gained
+  `detail` mode for Recent and `extra_listing_urls` pagination. Sidecar tests
+  121 pass. First live harvest (2026-12-18) appended
+  73 links (Awwwards 30, Httpster 23, Recent 20; SiteInspire skipped, listing
+  429) into `sourcing/queue.jsonl`. A fresh pre-capture backup
+  (`sourcing/backups/20261218-020346`, 60 assets, integrity ok) preceded the
+  capture run: 72 targets captured (Awwwards 30, Httpster 22, Recent 20), 1
+  failed on unreadable robots (`patrickmason.studio`), 0 duplicates. A second
+  harvest with Httpster pages 1–3 appended 27 links (queue 100: Awwwards 30,
+  Httpster 50, Recent 20) after backup `sourcing/backups/20261218-022529` (132
+  assets, integrity ok). The second capture run added 22 targets (0 duplicates)
+  and left 6 failed (5 unreadable robots/DNS/TLS, 1 decompression-bomb guard);
+  those 6 were marked skipped with reasons. A Hoverstat harvest added 49 new
+  links (queue 149: Awwwards 30, Httpster 50, Recent 20, Hoverstat 49) after
+  backup `sourcing/backups/20261218-023549` (154 assets, integrity ok); capture
+  added 48 assets plus 1 duplicate (`wip.llc` redirected to Oliver Du Puy),
+  0 failures. Hoverstat's cap then rose to its 72 static cards (+22 links) and
+  Best Website Gallery was added (page 1, 35 links, terms/robots reviewed,
+  selectors DOM-verified 2026-12-18) after backup
+  `sourcing/backups/20261218-024552` (202 assets, integrity ok). A 48-target
+  capture run (0 duplicates, 0 failures) reached **250 assets / 250 embedded**
+  with 191 third-party-site harvest rows (Hoverstat 62, Httpster 44, Best
+  Website 35, Awwwards 30, Recent 20). Queue is 206 (Awwwards 30, Httpster 50,
+  Recent 20, Hoverstat 71, Best Website 35); `queue-state.json` marks 191
+  captured, 6 skipped and 9 pending (Hoverstat). SiteInspire was still 429 on a
+  cautious probe. Sidecar stopped afterwards; working tree is uncommitted.
 - The Playwright project uses system Edge (`channel: 'msedge'`) and expects a
   Vite server on `http://localhost:5173`.
 - The sidecar expects `--db`, `--library` and optionally `--corpus`; with

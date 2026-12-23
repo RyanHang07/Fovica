@@ -4,7 +4,7 @@ A private, local library for visual references that answers short design questio
 
 Ask `dithering`, `red`, `wide font`, `website heroes`. Get the tightest group of references that proves it — exemplars, independent-source count, clickable evidence, the runner-up and why it lost, the near-misses it excluded, and one honest sentence about confidence. When the evidence is thin, it says so at the top. It never returns nothing.
 
-**Status:** Phase 0 in build. The 120-asset corpus, the map/window surface and the
+**Status:** Phase 0 in build. The 60-asset corpus, the map/window surface and the
 query engines are in place. The packaged app cannot yet start its sidecar, the
 library spine and deterministic fact store are incomplete, the enrichment loop
 and eval harness are not started, and the answer card is not rendered. See
@@ -33,6 +33,7 @@ shell/      Tauri 2 desktop shell
 sidecar/    Python: ingest, facts, clustering, MCP server
 schema/     facet dictionary + enrichment JSON Schema
 corpus/     seed evaluation assets and manifest (files gitignored)
+sourcing/   gallery harvest, review queue and pre-bulk backup
 evals/      labeled queries and the Phase 0 harness
 docs/       brief, runtime agent spec, build plan
 ```
@@ -59,4 +60,5 @@ Nothing else is built until that holds.
 - [`docs/agent-spec.md`](docs/agent-spec.md) — enrichment loop, schema, promotion rules
 - [`docs/build-plan.md`](docs/build-plan.md) — slices, database, eval
 - [`docs/components/`](docs/components/) — canonical component specs and multi-agent build contract
+- [`sourcing/README.md`](sourcing/README.md) — allowlist-gated harvest, queue and backup scripts
 - [`app/README.md`](app/README.md) — app stack, component ownership, fixture states

@@ -20,73 +20,39 @@ THUMBNAIL_HEADERS = {"Vary": "Origin", "Cache-Control": "private, max-age=3600"}
 
 
 @router.get("/assets")
-def list_assets(request: Request, limit: int = 1000, offset: int = 0):
+def list_assets(
+    request: Request, limit: int = 1000, offset: int = 0, include_hidden: bool = False
+):
     conn = request.app.state.db
     from ..db.repo import AssetRepo
 
-    rows = conn.execute(
-        "SELECT id, asset_index, region, region_name, region_index, label, kind, facets_json, "
-        "summary, seed, thumbnail, width, height, status, confidence, document_sha, "
-        "parent_id, page_index, page_count FROM assets "
-        "ORDER BY asset_index LIMIT ? OFFSET ?",
-        (limit, offset),
-    ).fetchall()
-    cols = ["id", "asset_index", "region", "region_name", "region_index", "label", "kind",
-            "facets_json", "summary", "seed", "thumbnail", "width", "height", "status", "confidence",
-            "document_sha", "parent_id", "page_index", "page_count"]
-    items = []
-    for r in rows:
-        d = dict(zip(cols, r))
-        d["index"] = d.pop("asset_index")
-        d["facets"] = __import__("json").loads(d.pop("facets_json"))
-        d["sources"] = []
-        d["sourceCount"] = 0
-        # fetch sources
-        srcs = conn.execute(
-            "SELECT name, host, collection, uri, license FROM asset_sources WHERE asset_id=?",
-            (d["id"],),
-        ).fetchall()
-        d["sources"] = [{"name": s[0], "host": s[1], "collection": s[2], "uri": s[3], "license": s[4]} for s in srcs]
-        d["sourceCount"] = len(d["sources"])
-        if d.get("thumbnail"):
-            d["thumbnail"] = f"/api/v1/thumbnails/{d['id']}"
-        items.append(d)
-    facts_by_asset = AssetRepo(conn).facts_for_many([item["id"] for item in items])
+    repo = AssetRepo(conn)
+    items = repo.list_all(limit, offset, include_hidden=include_hidden)
+    for item in items:
+        if item.get("thumbnail"):
+            item["thumbnail"] = f"/api/v1/thumbnails/{item['id']}"
+    facts_by_asset = repo.facts_for_many([item["id"] for item in items])
     for item in items:
         item["facts"] = facts_by_asset.get(item["id"], [])
-    total = conn.execute("SELECT COUNT(*) FROM assets").fetchone()[0]
-    return {"items": items, "total": total}
+    return {
+        "items": items,
+        "total": repo.count(visible_only=not include_hidden),
+    }
 
 
 @router.get("/assets/{asset_id}")
 def get_asset(asset_id: str, request: Request):
     conn = request.app.state.db
-    row = conn.execute(
-        "SELECT id, asset_index, region, region_name, region_index, label, kind, facets_json, "
-        "summary, seed, thumbnail, width, height, status, confidence, document_sha, "
-        "parent_id, page_index, page_count FROM assets WHERE id=?",
-        (asset_id,),
-    ).fetchone()
-    if not row:
-        raise HTTPException(status_code=404, detail="not found")
-    cols = ["id", "asset_index", "region", "region_name", "region_index", "label", "kind",
-            "facets_json", "summary", "seed", "thumbnail", "width", "height", "status", "confidence",
-            "document_sha", "parent_id", "page_index", "page_count"]
-    d = dict(zip(cols, row))
-    d["index"] = d.pop("asset_index")
-    d["facets"] = __import__("json").loads(d.pop("facets_json"))
-    srcs = conn.execute(
-        "SELECT name, host, collection, uri, license FROM asset_sources WHERE asset_id=?",
-        (asset_id,),
-    ).fetchall()
-    d["sources"] = [{"name": s[0], "host": s[1], "collection": s[2], "uri": s[3], "license": s[4]} for s in srcs]
-    d["sourceCount"] = len(d["sources"])
-    if d.get("thumbnail"):
-        d["thumbnail"] = f"/api/v1/thumbnails/{asset_id}"
     from ..db.repo import AssetRepo
 
-    d["facts"] = AssetRepo(conn).facts_for(asset_id)
-    return d
+    repo = AssetRepo(conn)
+    asset = repo.get(asset_id)
+    if not asset:
+        raise HTTPException(status_code=404, detail="not found")
+    if asset.get("thumbnail"):
+        asset["thumbnail"] = f"/api/v1/thumbnails/{asset_id}"
+    asset["facts"] = repo.facts_for(asset_id)
+    return asset
 
 
 @router.get("/assets/{asset_id}/analysis")
@@ -175,13 +141,23 @@ def thumbnail(asset_id: str, request: Request):
 
 @router.get('/similar')
 def similar(request: Request, q: str = '', limit: int = 20):
-    from ..embeddings import embed_text, cosine_similarity
+    from ..embeddings import (
+        cosine_similarity,
+        embed_text,
+        embedding_status,
+        is_ready,
+        start_warmup,
+    )
 
+    if os.environ.get("FOVICA_WARM_EMBEDDINGS") == "1" and not is_ready():
+        start_warmup()
+    status = embedding_status()
     conn = request.app.state.db
-    query_emb = embed_text(q) if q else None
+    query_emb = embed_text(q) if (q and status["ready"]) else None
     rows = conn.execute(
         'SELECT id, asset_index, region, region_name, region_index, label, kind, facets_json, '
-        'summary, seed, thumbnail, width, height, status, confidence, embedding FROM assets'
+        'summary, seed, thumbnail, width, height, status, confidence, embedding FROM assets '
+        'WHERE superseded_by IS NULL AND retired_at IS NULL'
     ).fetchall()
     cols = ['id', 'asset_index', 'region', 'region_name', 'region_index', 'label', 'kind',
             'facets_json', 'summary', 'seed', 'thumbnail', 'width', 'height', 'status', 'confidence', 'embedding']
@@ -200,4 +176,8 @@ def similar(request: Request, q: str = '', limit: int = 20):
         d.pop('embedding', None)
         results.append(d)
     results.sort(key=lambda x: -x.get('similarity', 0))
-    return {'items': results[:limit], 'total': len(results)}
+    return {
+        'items': results[:limit],
+        'total': len(results),
+        'embedding': status['state'],
+    }

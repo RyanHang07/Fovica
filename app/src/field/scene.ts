@@ -21,6 +21,9 @@ const DEPTH = 260
     starts as soon as nodes carry thumbnails; detail is the close inspection
     tier, where only the selected node's strongest links survive. */
 const EDGE_BUDGETS = { library: 120, region: 24, detail: 6 } as const
+/** Per-node ceiling while choosing an edge tier, so the strongest hub does not
+    swallow the budget and groups stay legible as groups. */
+const EDGE_DEGREE_CAP = { library: 3, region: 2 } as const
 /** Semantic zoom tiers, measured against the fitted overview rather than as
     absolute zoom, so the overview always reads the same whatever the window or
     library size. At the overview every reference is a dot; from TIER_IMAGE up
@@ -95,14 +98,36 @@ const SPREAD = 1.2
     groups are the point of the map, but at the fitted zoom two references
     inside one lobe must still read as separate marks. */
 const MIN_GAP = 40
-const RELAX_PASSES = 80
+const RELAX_PASSES = 160
+/** Minimum projected gap in view-plane units for the default camera. The
+    sidecar already spaces nodes in 3D; this only stops pairs aligned in depth
+    from landing on the same pixel at fit. It is deliberately far below
+    MIN_GAP: at 500 nodes a full 40-unit screen gap cannot fit in the exposed
+    map and trying to enforce it tears groups apart. */
+const VIEW_GAP = 12
+const VIEW_PASSES = 280
+const VIEW_PUSH_EPSILON = 0.1
+/** The view-plane pass can move two nodes toward each other in 3D when other
+    screen overlaps push them. Repair any pair below this floor and re-settle
+    the home view until both gaps hold. */
+const SETTLE_GAP = 32
+const SETTLE_PASSES = 60
+const SETTLE_ROUNDS = 16
 /** The soft dot texture is 64px; the visible core is about 34% of that. */
 const TEX = 64
 const SPRITE = 3.8
 /** The camera sits off-axis so the cloud has visible depth, not just a tilted
-    plane. Drag orbits from here. */
+    plane. Drag orbits from here, and around the selection when one is open. */
 const DEFAULT_YAW = 0.62
 const DEFAULT_PITCH = -0.34
+/** How far the camera may tilt. ±72° looks over and under the cloud without
+    going edge-on, where every node lands on one line and depth stops reading. */
+const PITCH_LIMIT = 1.25
+/** A pan drag stops at the cloud's own rotated extent, with a few units of
+    slack for float comfort. Panning further would only push the map behind the
+    library window or off the frame, so bringing the farthest node to the middle
+    of the view is as far as it goes. */
+const PAN_SLACK = 8
 /** Depth spread relative to the x/y spread. 1 would be a sphere; below ~0.5
     the cloud reads as a tilted sheet. */
 const DEPTH_RATIO = 0.85
@@ -192,16 +217,23 @@ interface ScreenPoint {
   y: number
 }
 
+interface ScreenRect {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
 const PLATE_ALPHA = 0.22
 
 const DARK: RGB = {
-  dot: 0xb6b2c2,
-  edge: 0x928ea0,
+  dot: 0xc6c2d2,
+  edge: 0x9d99ab,
   plate: 0xffffff,
-  signal: 0x7c5cff,
+  signal: 0x8466ff,
   signalHi: 0xa78bfa,
   ink: 0xf2f1f4,
-  ground: 0x070708,
+  ground: 0x101014,
 }
 
 const LIGHT: RGB = {
@@ -219,6 +251,13 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 /** Stable 0..1 value for an id. Layout and depth must survive a reload. */
+/** Whether a label rectangle touches a circular mark (dot, hit disc or ring). */
+function rectHitsCircle(rect: ScreenRect, cx: number, cy: number, radius: number): boolean {
+  const nx = Math.max(rect.x, Math.min(cx, rect.x + rect.w))
+  const ny = Math.max(rect.y, Math.min(cy, rect.y + rect.h))
+  return Math.hypot(cx - nx, cy - ny) <= radius
+}
+
 function hash(text: string): number {
   let total = 2166136261
   for (let index = 0; index < text.length; index += 1) {
@@ -354,6 +393,9 @@ export class FieldScene {
   private allEdges: Edge[] = []
   private edges: Edge[] = []
   private edgeTierBudget: number = EDGE_BUDGETS.library
+  /** Membership hash of the nodes in the exposed map at region tier. Edges
+      are reselected only after the camera settles and this changes. */
+  private regionEdgeKey = ''
   private texture: Texture | null = null
   private glowTexture: Texture | null = null
   private regionTexture: Texture | null = null
@@ -452,11 +494,11 @@ export class FieldScene {
   /** A timed camera move. While it runs it owns the camera; any drag or wheel
       input cancels it and hands control back to the user. */
   private focusMove: {
-    fromX: number
-    fromY: number
+    fromPanX: number
+    fromPanY: number
     fromZoom: number
-    toX: number
-    toY: number
+    toPanX: number
+    toPanY: number
     toZoom: number
     start: number
     duration: number
@@ -469,10 +511,13 @@ export class FieldScene {
   private targetPitch = DEFAULT_PITCH
   private zoom = 1
   private targetZoom = 1
-  private camX = 0
-  private camY = 0
-  private targetCamX = 0
-  private targetCamY = 0
+  /** Pan in rotated view space, applied after yaw and pitch. Keeping it out of
+      world space is what makes pointer-anchored zoom and pivot orbit one-line
+      operations instead of degenerate inversions at yaw ±90°. */
+  private panX = 0
+  private panY = 0
+  private targetPanX = 0
+  private targetPanY = 0
   private parallaxX = 0
   private parallaxY = 0
   private targetParallaxX = 0
@@ -482,6 +527,12 @@ export class FieldScene {
   private dragMode: 'orbit' | 'pan' = 'orbit'
   private dragDistance = 0
   private lastPointer = { x: 0, y: 0 }
+  /** Held Space turns a left drag into a pan. Tracked on window so the gesture
+      works without the canvas owning keyboard focus. */
+  private spaceHeld = false
+  /** The node an orbit is turning around: the selection, sampled when the drag
+      starts, with the screen point it must keep. Null orbits the view centre. */
+  private orbitPivot: { x: number; y: number; z: number; sx: number; sy: number } | null = null
   private width = 1
   private height = 1
   // Screen space covered by the library window, measured by FieldCanvas from
@@ -510,7 +561,7 @@ export class FieldScene {
   private labelEasing = false
   /** Camera values the last frame was drawn with. A change from outside the
       scene (tests, devtools) still gets a frame. */
-  private drawn = { zoom: NaN, camX: NaN, camY: NaN, yaw: NaN, pitch: NaN }
+  private drawn = { zoom: NaN, panX: NaN, panY: NaN, yaw: NaN, pitch: NaN }
   /** The fitted overview zoom. Tiers and the wheel limits are relative to it. */
   private fitRef = 1
   /** 0 = dots, 1 = previews. Eases between the two when the tier changes. */
@@ -612,19 +663,22 @@ export class FieldScene {
       .join('|')
     this.allEdges = [...data.edges].sort((a, b) => (b.a ?? 0) - (a.a ?? 0))
     this.linkCache.clear()
+    this.regionEdgeKey = ''
     this.dirty = true
-    this.refreshEdgeBudget()
     if (layoutKey === this.dataKey) {
       // Layout is stable but labels, thumbnails or facets may have changed.
       // Refresh the asset references without resetting the camera or home
       // coordinates.
       this.updateAssets(data.assets)
       if (this.selectedId) this.computeNeighbourhood()
+      this.refreshEdgeBudget()
       return
     }
     this.dataKey = layoutKey
     this.buildNodes(data.assets, data.layout)
     this.computeNeighbourhood()
+    // Edge selection reads region memberships and degrees, so nodes must exist.
+    this.refreshEdgeBudget()
     if (this.lit.size) this.applyLens()
     if (this.started) {
       this.applyHighlight()
@@ -665,7 +719,7 @@ export class FieldScene {
         // the view is still near the fitted overview.
         const fit = this.fitZoom()
         const toZoom = clamp(Math.max(this.zoom, fit * 1.2), this.zoom, this.zoom * 1.25)
-        this.focusOn(node.homeX, node.homeY, toZoom)
+        this.focusOn(node.homeX, node.homeY, toZoom, undefined, node.homeZ)
       }
     }
     this.dirty = true
@@ -701,23 +755,25 @@ export class FieldScene {
   }
 
   /** Ease the camera to a point. Slow-in, slow-out, and a duration that grows
-      with the distance travelled, so short hops stay short. */
-  private focusOn(x: number, y: number, zoom: number, duration?: number): number {
+      with the distance travelled, so short hops stay short. `z` is the layout
+      depth, so a node is centred exactly rather than approximately. */
+  private focusOn(x: number, y: number, zoom: number, duration?: number, z = 0): number {
+    const target = this.rotate(x, y, z, this.targetYaw, this.targetPitch)
     if (this.reducedMotion) {
       this.focusMove = null
-      this.camX = this.targetCamX = x
-      this.camY = this.targetCamY = y
+      this.panX = this.targetPanX = target.x
+      this.panY = this.targetPanY = target.y
       this.zoom = this.targetZoom = zoom
       return 0
     }
-    const distance = Math.hypot(x - this.camX, y - this.camY) * this.zoom
+    const distance = Math.hypot(target.x - this.panX, target.y - this.panY) * this.zoom
     const ms = duration ?? clamp(700 + distance * 0.9, 800, 1300)
     this.focusMove = {
-      fromX: this.camX,
-      fromY: this.camY,
+      fromPanX: this.panX,
+      fromPanY: this.panY,
       fromZoom: this.zoom,
-      toX: x,
-      toY: y,
+      toPanX: target.x,
+      toPanY: target.y,
       toZoom: zoom,
       start: performance.now(),
       duration: ms,
@@ -923,7 +979,7 @@ export class FieldScene {
       (sum, node) => ({ x: sum.x + node.homeX / nodes.length, y: sum.y + node.homeY / nodes.length }),
       { x: 0, y: 0 },
     )
-    const distance = Math.hypot(centre.x - this.camX, centre.y - this.camY) * this.zoom
+    const distance = Math.hypot(centre.x - this.panX, centre.y - this.panY) * this.zoom
     return this.focusOn(centre.x, centre.y, this.zoom, clamp(0.8 * (500 + distance * 0.6), 400, 700))
   }
 
@@ -1017,8 +1073,8 @@ export class FieldScene {
   fit(animate = true): void {
     if (!this.nodes.size) return
     this.focusMove = null
-    this.targetCamX = 0
-    this.targetCamY = 0
+    this.targetPanX = 0
+    this.targetPanY = 0
     this.targetYaw = DEFAULT_YAW
     this.targetPitch = DEFAULT_PITCH
     this.targetZoom = this.fitZoom()
@@ -1028,8 +1084,8 @@ export class FieldScene {
       this.zoom = this.targetZoom
       this.yaw = this.targetYaw
       this.pitch = this.targetPitch
-      this.camX = 0
-      this.camY = 0
+      this.panX = 0
+      this.panY = 0
       this.parallaxX = 0
       this.parallaxY = 0
     }
@@ -1062,6 +1118,10 @@ export class FieldScene {
         edges: this.edges.length,
         lit: this.lit.size,
         zoom: this.zoom,
+        yaw: this.yaw,
+        pitch: this.pitch,
+        panX: this.panX,
+        panY: this.panY,
         insetRight: this.insetRight,
         thumbs: this.visibleThumbs,
         edgeHover: this.hoveredEdge ? 1 : 0,
@@ -1179,7 +1239,11 @@ export class FieldScene {
     this.normaliseSpace()
     this.normaliseDepth()
     this.spreadNodes()
-    this.spreadInView()
+    for (let round = 0; round < SETTLE_ROUNDS; round += 1) {
+      const repaired = this.spreadNodes(SETTLE_GAP, SETTLE_PASSES)
+      const settled = this.spreadInView()
+      if (!repaired && !settled) break
+    }
     for (const node of this.order) {
       node.homeX = node.x
       node.homeY = node.y
@@ -1259,12 +1323,13 @@ export class FieldScene {
    * is while giving each dot room to be seen and clicked. A 2D pass would let
    * nodes separated only in depth project on top of one another.
    */
-  private spreadNodes(): void {
+  private spreadNodes(minGap = MIN_GAP, maxPasses = RELAX_PASSES): boolean {
     const nodes = this.order
     const xs = new Float64Array(nodes.length)
     const ys = new Float64Array(nodes.length)
     const zs = new Float64Array(nodes.length)
-    for (let pass = 0; pass < RELAX_PASSES; pass += 1) {
+    let movedAny = false
+    for (let pass = 0; pass < maxPasses; pass += 1) {
       let moved = false
       for (let index = 0; index < nodes.length; index += 1) {
         xs[index] = nodes[index].x
@@ -1273,7 +1338,7 @@ export class FieldScene {
       }
       // Cells two gaps wide also list pairs that drift into range during the
       // pass, so the result matches checking every pair.
-      const { start, list } = nearbyPairs(xs, ys, zs, MIN_GAP * 2)
+      const { start, list } = nearbyPairs(xs, ys, zs, minGap * 2)
       for (let index = 0; index < nodes.length; index += 1) {
         const a = nodes[index]
         for (let slot = start[index]; slot < start[index + 1]; slot += 1) {
@@ -1283,7 +1348,7 @@ export class FieldScene {
           let dy = b.y - a.y
           let dz = b.z - a.z
           let distance = Math.hypot(dx, dy, dz)
-          if (distance >= MIN_GAP) continue
+          if (distance >= minGap) continue
           if (distance < 0.001) {
             // Two references with the same seed get a stable direction in the
             // full volume, not a line on the page.
@@ -1294,7 +1359,7 @@ export class FieldScene {
             dz = Math.sin(tilt)
             distance = 1
           }
-          const push = (MIN_GAP - distance) * 0.5
+          const push = (minGap - distance) * 0.5
           const nx = (dx / distance) * push
           const ny = (dy / distance) * push
           const nz = (dz / distance) * push
@@ -1305,10 +1370,12 @@ export class FieldScene {
           b.y += ny
           b.z += nz
           moved = true
+          movedAny = true
         }
       }
       if (!moved) break
     }
+    return movedAny
   }
 
   /**
@@ -1320,7 +1387,7 @@ export class FieldScene {
    * divided by that node's perspective factor so it lands in world units, and
    * depth along the view direction is left alone.
    */
-  private spreadInView(): void {
+  private spreadInView(): boolean {
     const cosY = Math.cos(DEFAULT_YAW)
     const sinY = Math.sin(DEFAULT_YAW)
     const cosP = Math.cos(DEFAULT_PITCH)
@@ -1330,13 +1397,13 @@ export class FieldScene {
     const u = { x: cosY, y: 0, z: -sinY }
     const v = { x: sinY * sinP, y: cosP, z: cosY * sinP }
     const w = { x: -sinY * cosP, y: sinP, z: -cosY * cosP }
-    // The 3D gap, as it reads at the centre of the view.
-    const gap = MIN_GAP * (FOCAL / CAMERA)
+    const gap = VIEW_GAP
     const nodes = this.order
     const sx = new Float64Array(nodes.length)
     const sy = new Float64Array(nodes.length)
     const sp = new Float64Array(nodes.length)
-    for (let pass = 0; pass < RELAX_PASSES; pass += 1) {
+    let movedAny = false
+    for (let pass = 0; pass < VIEW_PASSES; pass += 1) {
       for (let index = 0; index < nodes.length; index += 1) {
         const node = nodes[index]
         const depth = node.x * w.x + node.y * w.y + node.z * w.z
@@ -1353,7 +1420,7 @@ export class FieldScene {
           let dx = sx[other] - sx[index]
           let dy = sy[other] - sy[index]
           let distance = Math.hypot(dx, dy)
-          if (distance >= gap) continue
+          if (distance >= gap - VIEW_PUSH_EPSILON) continue
           if (distance < 0.001) {
             const angle =
               hash(`${nodes[index].asset.id}|${nodes[other].asset.id}`) * Math.PI * 2
@@ -1377,10 +1444,12 @@ export class FieldScene {
             sy[slot] += dy * sign * push
           }
           moved = true
+          movedAny = true
         }
       }
       if (!moved) break
     }
+    return movedAny
   }
 
   private applyHighlight(): void {
@@ -1401,8 +1470,8 @@ export class FieldScene {
           : nearby
             ? 0.9
             : this.selectedId
-              ? 0.32 + node.near * 0.4
-              : 0.48 + node.near * 0.5
+              ? 0.4 + node.near * 0.45
+              : 0.58 + node.near * 0.4
       // A halo is selection feedback, not decoration. Unselected nodes carry no
       // glow at all, so only the chosen reference blooms.
       node.glow.tint = c.signalHi
@@ -1426,17 +1495,158 @@ export class FieldScene {
     return EDGE_BUDGETS.library
   }
 
+  /** True when a node currently projects into the exposed map area. */
+  private inExposedMap(node: SceneNode): boolean {
+    if (node.sx < -9000) return false
+    return (
+      node.sx >= 0 &&
+      node.sx <= this.width - this.insetRight &&
+      node.sy >= 0 &&
+      node.sy <= this.height
+    )
+  }
+
+  /** Hash of which nodes are inside the exposed map, used to defer region-tier
+      edge reselection until the camera has settled. */
+  private regionVisibilityKey(): string {
+    let value = 2166136261
+    let count = 0
+    for (const node of this.order) {
+      if (!this.inExposedMap(node)) continue
+      count += 1
+      const id = node.asset.id
+      for (let i = 0; i < id.length; i += 1) {
+        value = Math.imul(value ^ id.charCodeAt(i), 16777619)
+      }
+    }
+    return `${count}:${value >>> 0}`
+  }
+
+  /** Greedily choose up to `budget` edges without exceeding `degreeCap` per
+      node. Nodes with no visible edge yet are covered first, ties broken by
+      strength; each region gets a quota proportional to its node count so one
+      dense group cannot take the whole budget. */
+  private selectEdges(
+    pool: Edge[],
+    budget: number,
+    degreeCap: number,
+    visibleOnly: boolean,
+  ): Edge[] {
+    if (!this.nodes.size || budget <= 0) return []
+    const eligible: Edge[] = []
+    for (const relation of pool) {
+      const a = this.nodes.get(relation.source)
+      const b = this.nodes.get(relation.target)
+      if (!a || !b) continue
+      if (visibleOnly && (!this.inExposedMap(a) || !this.inExposedMap(b))) continue
+      eligible.push(relation)
+    }
+    if (!eligible.length) return []
+
+    const regionCounts = new Map<string, number>()
+    let total = 0
+    for (const node of this.nodes.values()) {
+      if (visibleOnly && !this.inExposedMap(node)) continue
+      total += 1
+      const region = node.asset.region
+      regionCounts.set(region, (regionCounts.get(region) ?? 0) + 1)
+    }
+    const quotas = new Map<string, number>()
+    let quotaSum = 0
+    for (const [region, count] of regionCounts) {
+      const quota = Math.max(1, Math.floor((budget * count) / Math.max(1, total)))
+      quotas.set(region, quota)
+      quotaSum += quota
+    }
+    while (quotaSum > budget) {
+      let largest: string | null = null
+      for (const [region, quota] of quotas) {
+        if (quota <= 1) continue
+        if (largest === null || quota > (quotas.get(largest) ?? 0)) largest = region
+      }
+      if (!largest) break
+      quotas.set(largest, (quotas.get(largest) ?? 1) - 1)
+      quotaSum -= 1
+    }
+
+    const selected: Edge[] = []
+    const used = new Set<string>()
+    const degree = new Map<string, number>()
+    const edgeRegion = (relation: Edge): string => {
+      const a = this.nodes.get(relation.source)
+      const b = this.nodes.get(relation.target)
+      if (!a || !b) return ''
+      return a.asset.region === b.asset.region ? a.asset.region : ''
+    }
+    // Keep overview edges mostly inside groups. Small regions run out of local
+    // edges before the budget is full, so allow a small cross-group share to
+    // keep wide node coverage without turning the map into a web of long links.
+    const crossBudget = Math.floor(budget * 0.08)
+    let crossSelected = 0
+    const pick = (allow: (relation: Edge) => boolean): boolean => {
+      let best: Edge | null = null
+      let bestScore = -Infinity
+      for (const relation of eligible) {
+        if (used.has(relation.id) || !allow(relation)) continue
+        const da = degree.get(relation.source) ?? 0
+        const db = degree.get(relation.target) ?? 0
+        if (da >= degreeCap || db >= degreeCap) continue
+        if (!edgeRegion(relation) && crossSelected >= crossBudget) continue
+        const fresh = (da === 0 ? 1 : 0) + (db === 0 ? 1 : 0)
+        const score = fresh * 10 + clamp(relation.a ?? 0.4, 0, 1)
+        if (score > bestScore) {
+          bestScore = score
+          best = relation
+        }
+      }
+      if (!best) return false
+      used.add(best.id)
+      selected.push(best)
+      if (!edgeRegion(best)) crossSelected += 1
+      degree.set(best.source, (degree.get(best.source) ?? 0) + 1)
+      degree.set(best.target, (degree.get(best.target) ?? 0) + 1)
+      return true
+    }
+
+    const regionOrder = [...regionCounts.entries()].sort(
+      (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+    )
+    for (const [region] of regionOrder) {
+      const quota = quotas.get(region) ?? 0
+      let taken = 0
+      while (taken < quota && selected.length < budget) {
+        if (!pick((relation) => edgeRegion(relation) === region)) break
+        taken += 1
+      }
+    }
+    while (selected.length < budget && pick(() => true)) {
+      // Fill any unused quota or leave the loop when no edge can be added
+      // without exceeding the degree cap.
+    }
+    return selected
+  }
+
   /** Keep the visible edge list inside the current tier's budget. */
   private refreshEdgeBudget(): void {
     const budget = this.budgetForZoom()
     this.edgeTierBudget = budget
-    const pool =
-      budget === EDGE_BUDGETS.detail && this.selectedId
+    if (budget === EDGE_BUDGETS.detail) {
+      const pool = this.selectedId
         ? this.allEdges.filter(
             (edge) => edge.source === this.selectedId || edge.target === this.selectedId,
           )
         : this.allEdges
-    this.edges = pool.slice(0, budget)
+      this.edges = pool.slice(0, budget)
+      this.regionEdgeKey = ''
+      return
+    }
+    if (budget === EDGE_BUDGETS.library) {
+      this.edges = this.selectEdges(this.allEdges, budget, EDGE_DEGREE_CAP.library, false)
+      this.regionEdgeKey = ''
+      return
+    }
+    this.edges = this.selectEdges(this.allEdges, budget, EDGE_DEGREE_CAP.region, true)
+    this.regionEdgeKey = this.regionVisibilityKey()
   }
 
   private fitZoom(): number {
@@ -1445,8 +1655,7 @@ export class FieldScene {
     // not to the full canvas, or a third of the cloud hides behind the panel.
     const availW = Math.max(160, this.width - this.insetRight - pad * 2)
     const availH = Math.max(160, this.height - this.insetTop - this.insetBottom - pad * 2)
-    const cx = this.insetRight > 0 ? (this.width - this.insetRight) / 2 : this.width / 2
-    const cy = (this.height + this.insetTop - this.insetBottom) / 2
+    const centre = this.viewCentre()
     // Fit the farthest node on each side of the view centre, at the angles
     // fit() is about to restore, so the whole cloud lands inside the frame
     // even when its projection is not centred.
@@ -1454,48 +1663,55 @@ export class FieldScene {
     let halfH = 0
     for (const node of this.order) {
       const point = this.project(node, 1, DEFAULT_YAW, DEFAULT_PITCH, 0, 0)
-      halfW = Math.max(halfW, Math.abs(point.x - cx))
-      halfH = Math.max(halfH, Math.abs(point.y - cy))
+      halfW = Math.max(halfW, Math.abs(point.x - centre.x))
+      halfH = Math.max(halfH, Math.abs(point.y - centre.y))
     }
     if (!halfW || !halfH) return 1
     return clamp(Math.min(availW / (2 * halfW), availH / (2 * halfH)) * 0.96, 0.08, 4)
   }
 
+  /** Centre of the exposed map area: the canvas minus the library window. */
+  private viewCentre(): { x: number; y: number } {
+    return {
+      x: this.insetRight > 0 ? (this.width - this.insetRight) / 2 : this.width / 2,
+      y: (this.height + this.insetTop - this.insetBottom) / 2,
+    }
+  }
+
+  /** Rotated view-space position of a layout point, before pan and zoom.
+      Layout z is negated because it points toward the camera. */
+  private rotate(
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    pitch: number,
+  ): { x: number; y: number; depth: number } {
+    const cosY = Math.cos(yaw)
+    const sinY = Math.sin(yaw)
+    const cosP = Math.cos(pitch)
+    const sinP = Math.sin(pitch)
+    const rx = x * cosY - z * sinY
+    const rz = -x * sinY - z * cosY
+    return { x: rx, y: y * cosP - rz * sinP, depth: y * sinP + rz * cosP }
+  }
 
   private project(
     node: { x: number; y: number; z: number },
     zoom: number,
     yaw: number,
     pitch: number,
-    camX: number,
-    camY: number,
+    panX: number,
+    panY: number,
   ): { x: number; y: number; scale: number; depth: number } {
-    // The cloud fills the exposed area. With the window open that is the left
-    // side of the screen; without it, the whole canvas.
-    const cx = this.insetRight > 0 ? (this.width - this.insetRight) / 2 : this.width / 2
-    const cy = (this.height + this.insetTop - this.insetBottom) / 2
-    const x = node.x - camX
-    const y = node.y - camY
-    // Layout positive z is toward the camera, so it shortens the camera
-    // distance. The scene stores z in world units, not normalised units.
-    const z = -node.z
-
-    const cosY = Math.cos(yaw)
-    const sinY = Math.sin(yaw)
-    const cosP = Math.cos(pitch)
-    const sinP = Math.sin(pitch)
-
-    const rx = x * cosY + z * sinY
-    const rz = -x * sinY + z * cosY
-    const ry = y * cosP - rz * sinP
-    const rz2 = y * sinP + rz * cosP
-
-    const perspective = FOCAL / (CAMERA + rz2)
+    const centre = this.viewCentre()
+    const r = this.rotate(node.x, node.y, node.z, yaw, pitch)
+    const perspective = FOCAL / (CAMERA + r.depth)
     return {
-      x: cx + rx * perspective * zoom,
-      y: cy + ry * perspective * zoom,
+      x: centre.x + (r.x - panX) * perspective * zoom,
+      y: centre.y + (r.y - panY) * perspective * zoom,
       scale: perspective * zoom,
-      depth: rz2,
+      depth: r.depth,
     }
   }
 
@@ -1912,8 +2128,8 @@ export class FieldScene {
     const d = this.drawn
     if (
       d.zoom !== this.zoom ||
-      d.camX !== this.camX ||
-      d.camY !== this.camY ||
+      d.panX !== this.panX ||
+      d.panY !== this.panY ||
       d.yaw !== this.yaw ||
       d.pitch !== this.pitch
     ) {
@@ -1921,8 +2137,8 @@ export class FieldScene {
     }
     const zoomRef = Math.max(1e-3, this.zoom)
     if (Math.abs(this.targetZoom - this.zoom) / zoomRef > 1e-4) return true
-    if (Math.abs(this.targetCamX - this.camX) * zoomRef > 0.05) return true
-    if (Math.abs(this.targetCamY - this.camY) * zoomRef > 0.05) return true
+    if (Math.abs(this.targetPanX - this.panX) * zoomRef > 0.05) return true
+    if (Math.abs(this.targetPanY - this.panY) * zoomRef > 0.05) return true
     if (Math.abs(this.targetYaw - this.yaw) > 1e-4) return true
     if (Math.abs(this.targetPitch - this.pitch) > 1e-4) return true
     if (Math.abs(this.targetParallaxX - this.parallaxX) > 1e-3) return true
@@ -1973,8 +2189,8 @@ export class FieldScene {
       const t = clamp((now - move.start) / move.duration, 0, 1)
       // easeInOutCubic: slow-in, slow-out.
       const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
-      this.camX = this.targetCamX = move.fromX + (move.toX - move.fromX) * e
-      this.camY = this.targetCamY = move.fromY + (move.toY - move.fromY) * e
+      this.panX = this.targetPanX = move.fromPanX + (move.toPanX - move.fromPanX) * e
+      this.panY = this.targetPanY = move.fromPanY + (move.toPanY - move.fromPanY) * e
       this.zoom = this.targetZoom = move.fromZoom + (move.toZoom - move.fromZoom) * e
       if (t >= 1) this.focusMove = null
     }
@@ -1985,8 +2201,8 @@ export class FieldScene {
       this.computeNeighbourhood()
     }
     const camSnap = 0.05 / Math.max(1e-3, this.zoom)
-    this.camX = ease(this.camX, this.targetCamX, 0.12, camSnap)
-    this.camY = ease(this.camY, this.targetCamY, 0.12, camSnap)
+    this.panX = ease(this.panX, this.targetPanX, 0.12, camSnap)
+    this.panY = ease(this.panY, this.targetPanY, 0.12, camSnap)
     this.yaw = ease(this.yaw, this.targetYaw, 0.12, 1e-4)
     this.pitch = ease(this.pitch, this.targetPitch, 0.12, 1e-4)
     this.parallaxX = ease(this.parallaxX, this.targetParallaxX, 0.06, 1e-3)
@@ -1995,7 +2211,7 @@ export class FieldScene {
     // No idle sway: the map holds still at rest so it costs nothing to leave
     // open. Pointer parallax still shows the volume while you move.
     const yaw = this.yaw + this.parallaxX * 0.055
-    const pitch = clamp(this.pitch + this.parallaxY * 0.04, -0.7, 0.7)
+    const pitch = clamp(this.pitch + this.parallaxY * 0.04, -PITCH_LIMIT, PITCH_LIMIT)
 
     const relative = this.relativeZoom()
     const imageTarget = this.imageTarget()
@@ -2018,7 +2234,7 @@ export class FieldScene {
     this.thumbsWaiting = false
 
     for (const node of this.order) {
-      const point = this.project(node, this.zoom, yaw, pitch, this.camX, this.camY)
+      const point = this.project(node, this.zoom, yaw, pitch, this.panX, this.panY)
       node.sx = point.x
       node.sy = point.y
       // 1 is nearest the camera, 0 is farthest. This is the depth cue used by
@@ -2044,7 +2260,7 @@ export class FieldScene {
       dot.position.set(point.x, point.y)
       const size = (scale * SPRITE) / TEX
       dot.scale.set(size)
-      dot.alpha = lit || selected || hovered ? 1 : 0.48 + node.near * 0.5
+      dot.alpha = lit || selected || hovered ? 1 : 0.58 + node.near * 0.4
       // Selected nodes read as the signal; only the wireframe tone for the rest.
       if (selected || lit) dot.tint = this.colors.signalHi
       else if (hovered) dot.tint = this.colors.ink
@@ -2127,6 +2343,24 @@ export class FieldScene {
       glow.zIndex = -point.depth - 0.5
     }
 
+    // Region tier shows only local edges. Wait until the camera has stopped
+    // before reselecting them, so a pan or zoom does not churn the edge list
+    // every frame; the projection above is current for this frame.
+    if (this.edgeTierBudget === EDGE_BUDGETS.region) {
+      const zoomRef = Math.max(1e-3, this.zoom)
+      const settled =
+        !this.focusMove &&
+        !this.dragging &&
+        !this.lensRunning &&
+        Math.abs(this.targetZoom - this.zoom) / zoomRef <= 1e-4 &&
+        Math.abs(this.targetPanX - this.panX) * zoomRef <= 0.05 &&
+        Math.abs(this.targetPanY - this.panY) * zoomRef <= 0.05 &&
+        Math.abs(this.targetYaw - this.yaw) <= 1e-4 &&
+        Math.abs(this.targetPitch - this.pitch) <= 1e-4
+      if (settled && this.regionVisibilityKey() !== this.regionEdgeKey) {
+        this.refreshEdgeBudget()
+      }
+    }
     this.drawRegions()
     this.drawEdges()
     // While a regroup runs, edges and the hull step back so the moving
@@ -2168,16 +2402,115 @@ export class FieldScene {
         : focusNode.asset.regionName
       if (this.labelSub.text !== subText) this.labelSub.text = subText
       this.labelSub.visible = subText.length > 0
+      const subVisible = this.labelSub.visible
       const gap = radius + 10
-      const labelWidth = Math.max(this.label.width, this.labelSub.width)
-      const maxX = this.width - 12
-      let labelX = focusNode.sx + gap
-      if (labelX + labelWidth > maxX) {
-        labelX = focusNode.sx - gap - labelWidth
+      const stackGap = 3
+      const labelH = this.label.height
+      const subH = subVisible ? this.labelSub.height : 0
+      const stackW = Math.max(this.label.width, subVisible ? this.labelSub.width : 0)
+      const stackH = labelH + (subVisible ? stackGap + subH : 0)
+      const margin = 8
+      const rightEdge = this.width - this.insetRight - margin
+      const bottomEdge = this.height - margin
+      const candidates: Array<{ x: number; top: number; distance: number }> = []
+      const labelAngles = [
+        0,
+        Math.PI,
+        -Math.PI / 2,
+        Math.PI / 2,
+        -Math.PI / 4,
+        Math.PI / 4,
+        -3 * Math.PI / 4,
+        3 * Math.PI / 4,
+        -Math.PI / 8,
+        Math.PI / 8,
+        -3 * Math.PI / 8,
+        3 * Math.PI / 8,
+        -5 * Math.PI / 8,
+        5 * Math.PI / 8,
+        -7 * Math.PI / 8,
+        7 * Math.PI / 8,
+      ]
+      const halfStackW = stackW / 2
+      const halfStackH = stackH / 2
+      for (const factor of [1, 1.35, 1.75, 2.25, 2.85, 3.6, 4.5, 5.6, 7, 9, 11.5]) {
+        const reach = gap * factor
+        for (const angle of labelAngles) {
+          const dx = Math.cos(angle)
+          const dy = Math.sin(angle)
+          // Place the box just outside a circle of radius `reach` around the
+          // focus, so every direction keeps the same clearance from the mark.
+          const support = Math.abs(dx) * halfStackW + Math.abs(dy) * halfStackH
+          const distance = reach + support
+          candidates.push({
+            x: focusNode.sx + dx * distance - halfStackW,
+            top: focusNode.sy + dy * distance - halfStackH,
+            distance,
+          })
+        }
       }
-      this.label.position.set(labelX, focusNode.sy - (this.labelSub.visible ? 4 : 0))
+      // Node dots must stay clear; a few hit targets under the label are
+      // tolerable, but too many read as a broken click area. Distance keeps
+      // the label next to its mark instead of fleeing to the nearest empty
+      // corner of the map.
+      const labelScore = (dots: number, discs: number, distance: number) =>
+        dots * 1_000_000 +
+        Math.max(0, discs - 4) * 10_000 +
+        discs * 25 +
+        distance
+      const scoreLabel = (
+        x: number,
+        top: number,
+        distance: number,
+        limitScore: number,
+      ) => {
+        const labelBox: ScreenRect = { x, y: top, w: this.label.width, h: labelH }
+        const subBox: ScreenRect | null = subVisible
+          ? { x, y: top + labelH + stackGap, w: this.labelSub.width, h: subH }
+          : null
+        let dots = 0
+        let discs = 0
+        let score = labelScore(0, 0, distance)
+        for (const node of this.order) {
+          if (node === focusNode || node.sx < -9000) continue
+          const dotR = Math.max(3, node.markR)
+          if (rectHitsCircle(labelBox, node.sx, node.sy, dotR)) dots += 1
+          if (rectHitsCircle(labelBox, node.sx, node.sy, node.hitRadius)) discs += 1
+          if (subBox) {
+            if (rectHitsCircle(subBox, node.sx, node.sy, dotR)) dots += 1
+            if (rectHitsCircle(subBox, node.sx, node.sy, node.hitRadius)) discs += 1
+          }
+          score = labelScore(dots, discs, distance)
+          if (score >= limitScore) break
+        }
+        return { x, top, dots, discs, score }
+      }
+      let bestLabel: { x: number; top: number; dots: number; discs: number; score: number } | null =
+        null
+      for (const candidate of candidates) {
+        if (candidate.x < margin || candidate.x + stackW > rightEdge) continue
+        if (candidate.top < margin || candidate.top + stackH > bottomEdge) continue
+        const scored = scoreLabel(
+          candidate.x,
+          candidate.top,
+          candidate.distance,
+          bestLabel ? bestLabel.score : Infinity,
+        )
+        if (!bestLabel || scored.score < bestLabel.score) {
+          bestLabel = scored
+        }
+      }
+      if (!bestLabel) {
+        const fallback = candidates[0]
+        const x = clamp(fallback.x, margin, Math.max(margin, rightEdge - stackW))
+        const top = clamp(fallback.top, margin, Math.max(margin, bottomEdge - stackH))
+        bestLabel = scoreLabel(x, top, fallback.distance, Infinity)
+      }
+      this.label.position.set(bestLabel.x, bestLabel.top + labelH / 2)
       this.label.visible = true
-      this.labelSub.position.set(labelX, focusNode.sy + 7)
+      if (subVisible) {
+        this.labelSub.position.set(bestLabel.x, bestLabel.top + labelH + stackGap + subH / 2)
+      }
       const targetAlpha =
         (this.hoveredId === focusNode.asset.id ? 0.96 : selected ? 0.72 : 0.52) * this.lensChrome
       this.label.alpha = ease(this.label.alpha, targetAlpha, 0.2, 0.004)
@@ -2197,8 +2530,8 @@ export class FieldScene {
     }
     const drawn = this.drawn
     drawn.zoom = this.zoom
-    drawn.camX = this.camX
-    drawn.camY = this.camY
+    drawn.panX = this.panX
+    drawn.panY = this.panY
     drawn.yaw = this.yaw
     drawn.pitch = this.pitch
   }
@@ -2316,7 +2649,7 @@ export class FieldScene {
       // recede, so the field reads as groups rather than one uniform web.
       const locality = a.asset.regionName === b.asset.regionName ? 1 : 0.35
       const baseAlpha =
-        (0.08 + strength * 0.16) * (0.5 + near * 0.8) * lengthFade * locality * recede
+        (0.11 + strength * 0.2) * (0.55 + near * 0.75) * lengthFade * locality * recede
       // Settings can raise the base web so it stays legible over thumbnails.
       const litAlpha = clamp(baseAlpha * this.edgeBrightness, 0, 1)
       // Trait and group edges claim shared vocabulary, not likeness. Dashes
@@ -2343,7 +2676,7 @@ export class FieldScene {
       dash.stroke({
         width: 1,
         color: c.edge,
-        alpha: clamp((this.darkMode ? 0.16 : 0.22) * this.edgeBrightness * recede, 0, 1),
+        alpha: clamp((this.darkMode ? 0.2 : 0.22) * this.edgeBrightness * recede, 0, 1),
       })
     }
 
@@ -2393,6 +2726,9 @@ export class FieldScene {
     host.addEventListener('wheel', this.onWheel, { passive: false })
     host.addEventListener('dblclick', this.onDoubleClick)
     host.addEventListener('contextmenu', this.onContextMenu)
+    window.addEventListener('keydown', this.onKeyDown)
+    window.addEventListener('keyup', this.onKeyUp)
+    window.addEventListener('blur', this.onWindowBlur)
   }
 
   private unbind(): void {
@@ -2404,6 +2740,9 @@ export class FieldScene {
     host.removeEventListener('wheel', this.onWheel)
     host.removeEventListener('dblclick', this.onDoubleClick)
     host.removeEventListener('contextmenu', this.onContextMenu)
+    window.removeEventListener('keydown', this.onKeyDown)
+    window.removeEventListener('keyup', this.onKeyUp)
+    window.removeEventListener('blur', this.onWindowBlur)
   }
 
   private localPoint(event: PointerEvent | WheelEvent | MouseEvent): { x: number; y: number } {
@@ -2412,16 +2751,67 @@ export class FieldScene {
   }
 
   private onPointerDown = (event: PointerEvent): void => {
-    // Left drag orbits; middle or right drag pans the cloud.
+    // Left drag orbits, and orbits the selection when one is open. Middle,
+    // right or Space + left drag pans.
     if (event.button !== 0 && event.button !== 1 && event.button !== 2) return
     this.focusMove = null
     if (!this.pinnedEdge && this.hoveredEdge) this.setHoveredEdge(null, this.tooltipPoint)
     this.dragging = true
-    this.dragMode = event.button === 0 ? 'orbit' : 'pan'
+    const orbit = event.button === 0 && !this.spaceHeld
+    this.dragMode = orbit ? 'orbit' : 'pan'
+    this.orbitPivot = orbit ? this.pivotForDrag() : null
     this.dragDistance = 0
     this.lastPointer = { x: event.clientX, y: event.clientY }
     this.host.setPointerCapture(event.pointerId)
     this.host.dataset.dragging = 'true'
+  }
+
+  /** The node an orbit turns around: the selection, at its current screen
+      point. Null means the view centre, as before. A selection that has been
+      panned out of the free area is not a useful pivot, so it falls back too. */
+  private pivotForDrag(): { x: number; y: number; z: number; sx: number; sy: number } | null {
+    const node = this.selectedId ? this.nodes.get(this.selectedId) : null
+    if (!node || !Number.isFinite(node.sx) || !Number.isFinite(node.sy)) return null
+    const right = this.width - this.insetRight
+    const onScreen =
+      node.sx > 24 && node.sx < right - 24 && node.sy > 24 && node.sy < this.height - 24
+    if (!onScreen) return null
+    return { x: node.x, y: node.y, z: node.z, sx: node.sx, sy: node.sy }
+  }
+
+  /** Hold the orbit pivot still while the angles change, by moving the pan to
+      compensate. This is what lets you inspect one reference from any side. */
+  private holdPivot(): void {
+    const pivot = this.orbitPivot
+    if (!pivot) return
+    const r = this.rotate(pivot.x, pivot.y, pivot.z, this.targetYaw, this.targetPitch)
+    const perspective = FOCAL / (CAMERA + r.depth)
+    const centre = this.viewCentre()
+    this.targetPanX = r.x - (pivot.sx - centre.x) / (perspective * this.targetZoom)
+    this.targetPanY = r.y - (pivot.sy - centre.y) / (perspective * this.targetZoom)
+  }
+
+  /** Rotated extents of the cloud at the current angles, with slack so a drag
+      can reach the edges but can never push the map out of sight. */
+  private panLimits(): { minX: number; maxX: number; minY: number; maxY: number } {
+    let minX = Infinity
+    let maxX = -Infinity
+    let minY = Infinity
+    let maxY = -Infinity
+    for (const node of this.order) {
+      const r = this.rotate(node.x, node.y, node.z, this.targetYaw, this.targetPitch)
+      if (r.x < minX) minX = r.x
+      if (r.x > maxX) maxX = r.x
+      if (r.y < minY) minY = r.y
+      if (r.y > maxY) maxY = r.y
+    }
+    if (!Number.isFinite(minX)) return { minX: -200, maxX: 200, minY: -200, maxY: 200 }
+    return {
+      minX: minX - PAN_SLACK,
+      maxX: maxX + PAN_SLACK,
+      minY: minY - PAN_SLACK,
+      maxY: maxY + PAN_SLACK,
+    }
   }
 
   private onPointerMove = (event: PointerEvent): void => {
@@ -2435,10 +2825,19 @@ export class FieldScene {
       this.lastPointer = { x: event.clientX, y: event.clientY }
       this.dragDistance += Math.abs(dx) + Math.abs(dy)
       if (this.dragDistance > 2) {
-        this.targetYaw += dx * 0.0045
-        this.targetPitch = clamp(this.targetPitch + dy * 0.003, -0.7, 0.7)
-        this.targetCamX = this.camX
-        this.targetCamY = this.camY
+        if (this.dragMode === 'pan') {
+          // One screen pixel is one divided by the projected scale in rotated
+          // units. The perspective is sampled at the view centre, where there
+          // is no depth term to apply.
+          const scale = (FOCAL / CAMERA) * this.zoom
+          const limits = this.panLimits()
+          this.targetPanX = clamp(this.targetPanX - dx / scale, limits.minX, limits.maxX)
+          this.targetPanY = clamp(this.targetPanY - dy / scale, limits.minY, limits.maxY)
+        } else {
+          this.targetYaw += dx * 0.0045
+          this.targetPitch = clamp(this.targetPitch + dy * 0.003, -PITCH_LIMIT, PITCH_LIMIT)
+          this.holdPivot()
+        }
       }
       return
     }
@@ -2471,6 +2870,7 @@ export class FieldScene {
   private onPointerUp = (event: PointerEvent): void => {
     if (!this.dragging) return
     this.dragging = false
+    this.orbitPivot = null
     this.host.dataset.dragging = 'false'
     if (this.host.hasPointerCapture(event.pointerId)) {
       this.host.releasePointerCapture(event.pointerId)
@@ -2525,16 +2925,37 @@ export class FieldScene {
     this.focusMove = null
     // Shift-drag on the wheel changes pitch; plain wheel still zooms.
     if (event.shiftKey) {
-      this.targetPitch = clamp(this.targetPitch - event.deltaY * 0.0022, -0.7, 0.7)
+      this.targetPitch = clamp(this.targetPitch - event.deltaY * 0.0022, -PITCH_LIMIT, PITCH_LIMIT)
       return
     }
     // Limits follow the fitted overview, so a large library can still zoom
     // out to its fit and in far enough to read previews.
-    this.targetZoom = clamp(
+    const next = clamp(
       this.targetZoom * Math.exp(-event.deltaY * 0.0013),
       Math.min(0.4, this.fitRef * 0.8),
-      Math.max(5, this.fitRef * 6),
+      this.maxZoom(),
     )
+    if (next !== this.targetZoom) this.zoomToward(next, this.localPoint(event))
+  }
+
+  /** The zoom ceiling: enough to read a preview at detail tier on any library. */
+  private maxZoom(): number {
+    return Math.max(5, this.fitRef * 6)
+  }
+
+  /** Zoom while keeping the point under the pointer still, so a wheel step on
+      an item near the edge does not push it further out. Exact for a node,
+      because its own depth sets the perspective; over empty space the view
+      centre is the anchor, which is the old behaviour. */
+  private zoomToward(zoom: number, point: { x: number; y: number }): void {
+    const node = this.hitTest(point.x, point.y)
+    const r = node
+      ? this.rotate(node.x, node.y, node.z, this.targetYaw, this.targetPitch)
+      : { x: this.targetPanX, y: this.targetPanY }
+    const k = this.targetZoom / zoom
+    this.targetPanX = r.x - (r.x - this.targetPanX) * k
+    this.targetPanY = r.y - (r.y - this.targetPanY) * k
+    this.targetZoom = zoom
   }
 
   private onDoubleClick = (event: MouseEvent): void => {
@@ -2542,13 +2963,36 @@ export class FieldScene {
     const node = this.hitTest(point.x, point.y)
     if (!node) return
     // Double-click is the deliberate "look closer": the same eased move with
-    // more zoom.
+    // more zoom, up to the same ceiling the wheel uses.
     const detail = this.fitRef * TIER_DETAIL
     this.focusOn(
       node.x,
       node.y,
-      clamp(Math.max(this.zoom * 1.6, detail), this.zoom, Math.max(this.zoom, this.fitRef * 3.5)),
+      clamp(Math.max(this.zoom * 1.6, detail), this.zoom, this.maxZoom()),
+      undefined,
+      node.z,
     )
+  }
+
+  private onKeyDown = (event: KeyboardEvent): void => {
+    if (event.code !== 'Space' || event.defaultPrevented || this.spaceHeld) return
+    const target = event.target as HTMLElement | null
+    if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON|A)$/.test(target.tagName))) {
+      return
+    }
+    // Only over the map: Space elsewhere belongs to the focused control.
+    if (!this.host.matches(':hover')) return
+    event.preventDefault()
+    this.spaceHeld = true
+    this.host.style.cursor = 'grab'
+  }
+
+  private onKeyUp = (event: KeyboardEvent): void => {
+    if (event.code === 'Space') this.spaceHeld = false
+  }
+
+  private onWindowBlur = (): void => {
+    this.spaceHeld = false
   }
 
   private onContextMenu = (event: MouseEvent): void => {

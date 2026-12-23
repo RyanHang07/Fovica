@@ -6,6 +6,7 @@ cost the sidecar seconds at every start before it could answer /health.
 """
 import io
 import os
+import threading
 from typing import Optional
 
 import numpy as np
@@ -13,6 +14,67 @@ from PIL import Image
 
 _MODEL = None
 _PROCESSOR = None
+
+# CLIP text/vision towers take ~15 s to import and load on a cold Windows
+# process. Loading them on the first query puts that wait on the interaction
+# path, so the sidecar warms them in a background thread once it is serving
+# and reports progress; requests never block on the load.
+_WARM_LOCK = threading.Lock()
+_WARM_STARTED = False
+_WARM_STATE = "idle"  # idle | loading | ready | failed
+_WARM_ERROR: str | None = None
+
+
+def _set_warm_state(state: str, error: str | None = None) -> None:
+    global _WARM_STATE, _WARM_ERROR
+    with _WARM_LOCK:
+        _WARM_STATE = state
+        _WARM_ERROR = error
+
+
+def embedding_status() -> dict:
+    with _WARM_LOCK:
+        return {
+            "state": _WARM_STATE,
+            "ready": _WARM_STATE == "ready",
+            "error": _WARM_ERROR,
+        }
+
+
+def is_ready() -> bool:
+    with _WARM_LOCK:
+        return _WARM_STATE == "ready"
+
+
+def _warm_worker() -> None:
+    try:
+        import torch  # noqa: F401  (imported here, off the request path)
+
+        _load_model()
+    except Exception as exc:  # pragma: no cover - depends on local model cache
+        _set_warm_state("failed", str(exc))
+        return
+    _set_warm_state("ready")
+
+
+def start_warmup() -> bool:
+    """Begin loading CLIP in the background once per process.
+
+    Safe to call from startup and from request handlers: only the first call
+    starts the thread. A failed load leaves the state `failed` rather than
+    retrying on every query.
+    """
+    global _WARM_STARTED, _WARM_STATE, _WARM_ERROR
+    with _WARM_LOCK:
+        if _WARM_STARTED:
+            return False
+        _WARM_STARTED = True
+        _WARM_STATE = "loading"
+        _WARM_ERROR = None
+    threading.Thread(
+        target=_warm_worker, name="fovica-clip-warmup", daemon=True
+    ).start()
+    return True
 
 
 def _load_model():

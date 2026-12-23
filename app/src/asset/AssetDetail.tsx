@@ -220,7 +220,15 @@ function buildFactRows(asset: Asset): FactRow[] {
   if (chars) push('Text', `${chars} chars · ${first('text_words') ?? '0'} words`)
   const page = first('page_number')
   if (page) push('Page', `${page} of ${first('page_count') ?? '?'}`)
+  push('H1', first('h1'))
   push('H1 type', first('h1_font_family'))
+  const h1Size = first('h1_font_size')
+  const h1Weight = first('h1_font_weight')
+  if (h1Size || h1Weight) {
+    push('H1 size', [h1Size, h1Weight ? `weight ${h1Weight}` : ''].filter(Boolean).join(' · '))
+  }
+  push('Meta description', first('meta_description'))
+  push('Screenshot frames', first('screenshot_frames'))
   return rows
 }
 
@@ -331,13 +339,35 @@ export function AssetDetail({
     [asset, isFixture, analysis],
   )
   const description = useMemo(() => buildDescription(asset), [asset])
+  const factMap = useMemo(() => factsByName(asset), [asset])
+  const firstFact = (name: string) => factMap.get(name)?.[0]?.value
   const factRows = useMemo(() => buildFactRows(asset), [asset])
   const palette = useMemo(() => buildPalette(asset), [asset])
-  const webUrl = isFixture
-    ? fixtureWebUrl(asset)
-    : asset.kind === 'web'
-      ? asset.sources[0]?.uri
-      : undefined
+  const capture = asset.capture ?? null
+  const webUrl = useMemo(() => {
+    if (isFixture) return fixtureWebUrl(asset)
+    if (asset.kind === 'website_screenshot') {
+      return (
+        asset.capture?.canonical_url ??
+        factMap.get('source_url')?.[0]?.value ??
+        asset.sources[0]?.uri
+      )
+    }
+    if (asset.kind === 'web') {
+      return asset.sources[0]?.uri ?? factMap.get('source_url')?.[0]?.value
+    }
+    return undefined
+  }, [asset, isFixture, factMap])
+  const webHost = useMemo(() => {
+    if (webUrl) {
+      try {
+        return new URL(webUrl).hostname
+      } catch {
+        // A malformed stored URL still falls through to the recorded host.
+      }
+    }
+    return asset.sources[0]?.host ?? 'web'
+  }, [asset.sources, webUrl])
 
   const [notes, setNotes] = useState('')
   const [noteKept, setNoteKept] = useState(false)
@@ -368,7 +398,16 @@ export function AssetDetail({
   const announceTimer = useRef<number | null>(null)
 
   const primarySource = asset.sources[0]
-  const license = asset.sources.find((source) => source.license)?.license ?? 'Not recorded'
+  const licenseSource = asset.sources.find((source) => source.license)
+  const license = licenseSource?.license ?? null
+  const licenseUrl = firstFact('license_url')
+  const rights = asset.rights ?? (capture?.rights as Asset['rights'] | undefined) ?? null
+  const rightsNote =
+    rights === 'third-party-site'
+      ? 'Third-party site; local personal study only.'
+      : rights === 'open-licence'
+        ? 'Open licence; see the recorded terms.'
+        : 'No rights statement on record.'
   const plate = String(asset.index + 1).padStart(3, '0')
   const glyph = GLYPHS[(asset.seed >>> 0) % GLYPHS.length] ?? 'A'
   const typeClassLabel =
@@ -390,6 +429,12 @@ export function AssetDetail({
   const sourceLine = primarySource
     ? `${primarySource.name} · ${primarySource.host} / ${primarySource.collection}`
     : 'No source on record'
+  const canonicalUrl = capture?.canonical_url ?? firstFact('canonical')
+  const sourceUrl = firstFact('source_url') ?? primarySource?.uri
+  const captureQuality = firstFact('capture_quality')
+  const captureCompleteness = firstFact('capture_completeness')
+  const captureRobots = capture?.robots
+  const sourceEntries = asset.sources.map((source, index) => ({ source, key: `${source.host}:${source.collection}:${index}` }))
 
   useEffect(() => {
     setNotes('')
@@ -723,7 +768,11 @@ export function AssetDetail({
       )
     }
 
-    if (asset.kind === 'web') {
+    if (asset.kind === 'web' || asset.kind === 'website_screenshot') {
+      const shotAlt =
+        asset.kind === 'website_screenshot'
+          ? `Captured screenshot of ${asset.label}. ${description}`
+          : `Screenshot of ${asset.label}. ${description}`
       return (
         <div className="asset-web-frame">
           <div className="asset-web-chrome">
@@ -746,7 +795,7 @@ export function AssetDetail({
             </button>
           </div>
           <div className="asset-web-shot">
-            <img src={asset.thumbnail} alt={`Screenshot of ${asset.label}. ${description}`} />
+            <img src={asset.thumbnail} alt={shotAlt} />
           </div>
         </div>
       )
@@ -850,9 +899,23 @@ export function AssetDetail({
       return (
         <>
           <span className="asset-preview-hint">
-            {isFixture ? 'Fixture screenshot' : 'Screenshot'} · {primarySource?.host ?? 'web'}
+            {isFixture ? 'Fixture screenshot' : 'Web reference'} · {webHost}
           </span>
-          <span className="asset-preview-meta">Web capture</span>
+          <span className="asset-preview-meta">Link</span>
+        </>
+      )
+    }
+
+    if (asset.kind === 'website_screenshot') {
+      const pages = capture?.pages_captured
+      return (
+        <>
+          <span className="asset-preview-hint">
+            {isFixture ? 'Fixture screenshot' : 'Captured page'} · {webHost}
+          </span>
+          <span className="asset-preview-meta">
+            {pages ? `Web capture · ${pages} ${pages === 1 ? 'page' : 'pages'}` : 'Web capture'}
+          </span>
         </>
       )
     }
@@ -952,10 +1015,38 @@ export function AssetDetail({
             <div className="asset-fact">
               <dt>License</dt>
               <dd>
-                {license}
-                {license === 'Not recorded' ? (
-                  <span>{isFixture ? 'No license in the fixture record.' : 'No license on record.'}</span>
-                ) : null}
+                {license ? (
+                  <>
+                    {license}
+                    {licenseUrl ? (
+                      <a
+                        className="asset-link"
+                        href={licenseUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        {licenseUrl}
+                      </a>
+                    ) : null}
+                  </>
+                ) : rights === 'third-party-site' ? (
+                  <>
+                    No reuse license recorded
+                    <span>Third-party site · local personal study only.</span>
+                  </>
+                ) : (
+                  <>
+                    Not recorded
+                    <span>{isFixture ? 'No license in the fixture record.' : 'No license on record.'}</span>
+                  </>
+                )}
+              </dd>
+            </div>
+            <div className="asset-fact">
+              <dt>Rights</dt>
+              <dd>
+                {rights ?? 'Not recorded'}
+                <span>{rightsNote}</span>
               </dd>
             </div>
             <div className="asset-fact">
@@ -996,6 +1087,185 @@ export function AssetDetail({
               </div>
             ) : null}
           </div>
+
+          {capture ? (
+            <section className="asset-section asset-capture" aria-labelledby="asset-capture-title">
+              <div className="asset-section-head">
+                <h3 className="asset-section-title" id="asset-capture-title">
+                  Capture
+                </h3>
+                <span className="asset-section-count">{capture.tool ?? 'URL capture'}</span>
+              </div>
+              <dl className="asset-provenance asset-capture-list">
+                {capture.rights || rights ? (
+                  <div>
+                    <dt>Rights</dt>
+                    <dd>{capture.rights ?? rights}</dd>
+                  </div>
+                ) : null}
+                {capture.terms_basis ? (
+                  <div>
+                    <dt>Terms basis</dt>
+                    <dd>{capture.terms_basis}</dd>
+                  </div>
+                ) : null}
+                {captureRobots ? (
+                  <div>
+                    <dt>Robots</dt>
+                    <dd>
+                      {captureRobots.allowed ? 'Allowed' : 'Disallowed'}
+                      {captureRobots.reason ? ` · ${captureRobots.reason}` : ''}
+                      {captureRobots.rule ? ` (${captureRobots.rule})` : ''}
+                    </dd>
+                  </div>
+                ) : null}
+                {capture.viewport ? (
+                  <div>
+                    <dt>Viewport</dt>
+                    <dd>
+                      {capture.viewport.width} × {capture.viewport.height}
+                    </dd>
+                  </div>
+                ) : null}
+                {capture.pages_captured ? (
+                  <div>
+                    <dt>Pages captured</dt>
+                    <dd>
+                      {capture.pages_captured} {capture.pages_captured === 1 ? 'page' : 'pages'}
+                    </dd>
+                  </div>
+                ) : null}
+                {canonicalUrl ? (
+                  <div>
+                    <dt>Canonical</dt>
+                    <dd>
+                      <a className="asset-link" href={canonicalUrl} target="_blank" rel="noreferrer">
+                        {canonicalUrl}
+                      </a>
+                    </dd>
+                  </div>
+                ) : null}
+                {sourceUrl ? (
+                  <div>
+                    <dt>Source URL</dt>
+                    <dd>
+                      <a className="asset-link" href={sourceUrl} target="_blank" rel="noreferrer">
+                        {sourceUrl}
+                      </a>
+                    </dd>
+                  </div>
+                ) : null}
+                {capture.captured_at ? (
+                  <div>
+                    <dt>Captured</dt>
+                    <dd>{formatRunDate(capture.captured_at)}</dd>
+                  </div>
+                ) : null}
+                {captureQuality ? (
+                  <div>
+                    <dt>Capture quality</dt>
+                    <dd>{captureQuality}</dd>
+                  </div>
+                ) : null}
+                {captureCompleteness ? (
+                  <div>
+                    <dt>Completeness</dt>
+                    <dd>{captureCompleteness}</dd>
+                  </div>
+                ) : null}
+              </dl>
+            </section>
+          ) : null}
+
+          {sourceEntries.length ? (
+            <section className="asset-section asset-sources" aria-labelledby="asset-sources-title">
+              <div className="asset-section-head">
+                <h3 className="asset-section-title" id="asset-sources-title">
+                  Sources
+                </h3>
+                <span className="asset-section-count">
+                  {sourceEntries.length} on record
+                </span>
+              </div>
+              <ul className="asset-source-list" role="list">
+                {sourceEntries.map(({ source, key }) => (
+                  <li className="asset-source-row" key={key}>
+                    <div className="asset-source-head">
+                      <span className="asset-source-name">{source.name}</span>
+                      <span className="asset-source-meta">
+                        {source.host} / {source.collection}
+                      </span>
+                    </div>
+                    <dl className="asset-provenance asset-source-facts">
+                      {source.platform ? (
+                        <div>
+                          <dt>Platform</dt>
+                          <dd>{source.platform}</dd>
+                        </div>
+                      ) : null}
+                      {source.listingUrl ? (
+                        <div>
+                          <dt>Listing</dt>
+                          <dd>
+                            {source.listingTitle ? (
+                              <span className="asset-source-listing-title">{source.listingTitle}</span>
+                            ) : null}
+                            <a
+                              className="asset-link"
+                              href={source.listingUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              {source.listingUrl}
+                            </a>
+                          </dd>
+                        </div>
+                      ) : null}
+                      {source.uri ? (
+                        <div>
+                          <dt>Source</dt>
+                          <dd>
+                            <a className="asset-link" href={source.uri} target="_blank" rel="noreferrer">
+                              {source.uri}
+                            </a>
+                          </dd>
+                        </div>
+                      ) : null}
+                      {source.discoveredAt || source.discoveredBy ? (
+                        <div>
+                          <dt>Discovered</dt>
+                          <dd>
+                            {[source.discoveredBy, source.discoveredAt].filter(Boolean).join(' · ')}
+                          </dd>
+                        </div>
+                      ) : null}
+                      {source.license ? (
+                        <div>
+                          <dt>License</dt>
+                          <dd>
+                            {source.license}
+                            {licenseUrl ? (
+                              <>
+                                {' '}
+                                <a
+                                  className="asset-link"
+                                  href={licenseUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                >
+                                  {licenseUrl}
+                                </a>
+                              </>
+                            ) : null}
+                          </dd>
+                        </div>
+                      ) : null}
+                    </dl>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
 
           <div className="asset-note-field">
             <div className="asset-note-head">

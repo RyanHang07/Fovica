@@ -1,7 +1,7 @@
 import type { Asset, AssetKind } from '../types'
 
-/** The four ingest types, in the order the panel shows them. */
-export type KindFilter = 'all' | 'image' | 'font' | 'pdf' | 'web'
+/** Ingest types plus captured sites, in the order the panel shows them. */
+export type KindFilter = 'all' | 'image' | 'font' | 'pdf' | 'web' | 'capture'
 
 export const KIND_FILTERS: Array<{ id: KindFilter; label: string }> = [
   { id: 'all', label: 'All' },
@@ -9,13 +9,15 @@ export const KIND_FILTERS: Array<{ id: KindFilter; label: string }> = [
   { id: 'font', label: 'Fonts' },
   { id: 'pdf', label: 'PDFs' },
   { id: 'web', label: 'Links' },
+  { id: 'capture', label: 'Captured sites' },
 ]
 
 /** Derived assets belong to the ingest type that produced them. */
 export function kindOf(kind: AssetKind): Exclude<KindFilter, 'all'> {
   if (kind === 'font' || kind === 'font_specimen') return 'font'
   if (kind === 'pdf' || kind === 'pdf_page') return 'pdf'
-  if (kind === 'web' || kind === 'website_screenshot') return 'web'
+  if (kind === 'web') return 'web'
+  if (kind === 'website_screenshot') return 'capture'
   return 'image'
 }
 
@@ -30,6 +32,7 @@ export function countKinds(assets: Asset[]): Record<KindFilter, number> {
     font: 0,
     pdf: 0,
     web: 0,
+    capture: 0,
   }
   for (const asset of assets) counts[assetKind(asset)] += 1
   return counts

@@ -78,7 +78,8 @@ def _canonical(payload: dict) -> str:
 def seed_queue(conn) -> int:
     """One queued job for every asset that has never been scheduled."""
     rows = conn.execute(
-        "SELECT id, kind FROM assets WHERE id NOT IN (SELECT asset_id FROM job)"
+        "SELECT id, kind FROM assets WHERE id NOT IN (SELECT asset_id FROM job) "
+        "AND superseded_by IS NULL AND retired_at IS NULL"
     ).fetchall()
     moment = _iso(_now())
     for asset_id, kind in rows:

@@ -39,6 +39,66 @@ def _text(value) -> str:
     return str(value).strip()
 
 
+# Per-kind completeness: which measured fields make a record useful for its
+# kind. Missing fields are reported as completeness gaps, never as a failed
+# capture or a reason to retire a row.
+COMPLETENESS_FIELDS: dict[str, tuple[str, ...]] = {
+    "website_screenshot": (
+        "title",
+        "canonical",
+        "meta_description",
+        "h1",
+        "h1_font_family",
+        "viewport_width",
+        "screenshot_frames",
+    ),
+    "web": ("title", "source_url", "license"),
+    "font": ("family", "weight_class", "width_class", "license"),
+    "font_specimen": ("family", "weight_class", "width_class", "license"),
+    "image": ("width", "height", "mime", "palette_size"),
+    "pdf_page": ("page_number", "page_count", "text_chars"),
+}
+
+
+def completeness(kind: str, present) -> dict:
+    """Summarise which of a kind's measured fields are present."""
+    fields = list(COMPLETENESS_FIELDS.get(kind, ()))
+    if isinstance(present, dict):
+        have = {name for name, ok in present.items() if ok}
+    else:
+        have = {str(name) for name in present}
+    present_fields = [field for field in fields if field in have]
+    missing = [field for field in fields if field not in have]
+    total = len(fields)
+    return {
+        "kind": kind,
+        "fields": fields,
+        "present": len(present_fields),
+        "total": total,
+        "ratio": round(len(present_fields) / total, 3) if total else 1.0,
+        "present_fields": present_fields,
+        "missing": missing,
+    }
+
+
+def completeness_summary(record: dict | None) -> str:
+    if not record or not record.get("total"):
+        return ""
+    missing = record.get("missing") or []
+    base = f"{record.get('present')}/{record.get('total')} fields"
+    return base if not missing else f"{base} (missing: {', '.join(missing)})"
+
+
+def quality_summary(quality: dict | None) -> str:
+    if not quality:
+        return ""
+    if quality.get("state") == "ok":
+        return "ok"
+    reason = quality.get("reason") or "suspect"
+    detail = quality.get("detail")
+    return f"suspect: {reason}" + (f" · {detail}" if detail else "")
+
+
 class FactSet:
     """Collect facts in one asset, deduped by (name, ordinal)."""
 
@@ -205,6 +265,17 @@ def url_facts(meta: dict) -> list[dict]:
     fs.add("screenshot_height", shots.get("pages_height"), unit="px", source=source)
     fs.add("screenshot_frames", 2, unit="frames", source=source)
     fs.add("file_sha256", meta.get("sha256"), source=source)
+    fs.add("http_status", meta.get("http_status"), source=source)
+    quality = meta.get("quality")
+    if quality:
+        fs.add("capture_quality", quality_summary(quality), source=source)
+    completeness_record = meta.get("completeness")
+    if completeness_record:
+        fs.add(
+            "capture_completeness",
+            completeness_summary(completeness_record),
+            source=source,
+        )
     return fs.as_list()
 
 

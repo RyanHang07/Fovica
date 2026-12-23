@@ -24,27 +24,40 @@ def query(req: QueryRequest, request: Request):
     if assets is None:
         rows = conn.execute(
             "SELECT id, asset_index, region, region_name, region_index, label, kind, facets_json, "
-            "summary, seed, thumbnail, width, height, status, confidence, embedding FROM assets"
+            "summary, seed, thumbnail, width, height, status, confidence, embedding FROM assets "
+            "WHERE superseded_by IS NULL AND retired_at IS NULL"
         ).fetchall()
         cols = ["id", "asset_index", "region", "region_name", "region_index", "label", "kind",
                 "facets_json", "summary", "seed", "thumbnail", "width", "height", "status", "confidence", "embedding"]
+        from ..db.repo import AssetRepo
+
+        repo = AssetRepo(conn)
         assets = []
         for r in rows:
             d = dict(zip(cols, r))
             d["index"] = d.pop("asset_index")
             d["facets"] = json.loads(d.pop("facets_json"))
-            srcs = conn.execute("SELECT name, host, collection, uri, license FROM asset_sources WHERE asset_id=?", (d["id"],)).fetchall()
-            d["sources"] = [{"name": s[0], "host": s[1], "collection": s[2], "uri": s[3], "license": s[4]} for s in srcs]
+            d["regionName"] = d.get("region_name") or d.get("region")
+            d["sources"] = repo.sources_for(d["id"])
             d["sourceCount"] = len(d["sources"])
             assets.append(d)
-    # regions
-    rrows = conn.execute("SELECT id, name, count FROM region_defs").fetchall()
-    regions = [{"id": r[0], "name": r[1], "count": r[2]} for r in rrows]
-    if not regions:
-        # fallback: derive from assets
-        from collections import Counter
-        c = Counter(a.get("region") for a in assets)
-        regions = [{"id": rid, "name": rid, "count": n} for rid, n in c.items()]
+    # Regions always mirror the live assets. `region_defs` supplies names and
+    # order; a stale table can never make query counts disagree with the map.
+    name_rows = conn.execute("SELECT id, name FROM region_defs").fetchall()
+    names = {row[0]: row[1] for row in name_rows}
+    order = {row[0]: index for index, row in enumerate(name_rows)}
+    counts: dict[str, int] = {}
+    for asset in assets:
+        region_id = asset.get("region") or ""
+        counts[region_id] = counts.get(region_id, 0) + 1
+    region_ids = sorted(
+        counts,
+        key=lambda rid: (order.get(rid, len(order)), -counts[rid], rid),
+    )
+    regions = [
+        {"id": rid, "name": names.get(rid, rid), "count": counts[rid]}
+        for rid in region_ids
+    ]
     dict_path = os.path.join(os.path.dirname(__file__), "..", "..", "..", "schema", "facet-dictionary.json")
     dict_path = os.path.abspath(dict_path)
     if not os.path.exists(dict_path):
@@ -53,27 +66,50 @@ def query(req: QueryRequest, request: Request):
         dict_path = os.path.join(cfg.library_path, "..", "schema", "facet-dictionary.json")
     engine = ClusterEngine(assets, regions, dict_path)
     result = engine.build(req.query)
-    # Hybrid scoring: boost by embedding similarity
-    if req.use_embeddings:
-        try:
-            from ..embeddings import embed_text, cosine_similarity
-            q_emb = embed_text(req.query)
-            if q_emb:
-                # Re-rank evidence by combined score
-                for ev in result.get("evidence", []):
-                    aid = ev.get("assetId")
-                    asset = next((a for a in assets if a["id"] == aid), None)
-                    if asset and asset.get("embedding"):
-                        sim = cosine_similarity(q_emb, asset["embedding"])
-                        ev["similarity"] = round(sim, 3)
-                # Add embedding similarity to stats
-                sims = [cosine_similarity(q_emb, a["embedding"]) for a in assets if a.get("embedding")]
-                if sims:
-                    result.setdefault("meta", {})
-                    result["meta"]["avg_similarity"] = round(sum(sims) / len(sims), 3)
-                    result["meta"]["max_similarity"] = round(max(sims), 3)
-        except Exception:
-            pass
+    result.setdefault("meta", {})
+    # Hybrid scoring: annotate with embedding similarity once CLIP is warm.
+    # Loading the model takes ~15 s on a cold process; a query never waits on
+    # it. The response says which state answered so the UI can tell the user
+    # that similarity is still warming while lexical results are complete.
+    if not req.use_embeddings:
+        result["meta"]["embedding"] = "off"
+    else:
+        from ..embeddings import (
+            cosine_similarity,
+            embed_text,
+            embedding_status,
+            is_ready,
+            start_warmup,
+        )
+
+        if os.environ.get("FOVICA_WARM_EMBEDDINGS") == "1" and not is_ready():
+            start_warmup()
+        status = embedding_status()
+        result["meta"]["embedding"] = status["state"]
+        if status["ready"]:
+            try:
+                q_emb = embed_text(req.query)
+                if q_emb:
+                    # Re-rank evidence by combined score
+                    for ev in result.get("evidence", []):
+                        aid = ev.get("assetId")
+                        asset = next((a for a in assets if a["id"] == aid), None)
+                        if asset and asset.get("embedding"):
+                            sim = cosine_similarity(q_emb, asset["embedding"])
+                            ev["similarity"] = round(sim, 3)
+                    # Add embedding similarity to stats
+                    sims = [
+                        cosine_similarity(q_emb, a["embedding"])
+                        for a in assets
+                        if a.get("embedding")
+                    ]
+                    if sims:
+                        result["meta"]["avg_similarity"] = round(
+                            sum(sims) / len(sims), 3
+                        )
+                        result["meta"]["max_similarity"] = round(max(sims), 3)
+            except Exception:
+                result["meta"]["embedding"] = "failed"
     return result
 
 
@@ -89,7 +125,8 @@ def edges(request: Request, neighbours: int = 3, minimum: float = 0.6):
 
     conn = request.app.state.db
     rows = conn.execute(
-        "SELECT id, embedding FROM assets WHERE embedding IS NOT NULL"
+        "SELECT id, embedding FROM assets "
+        "WHERE embedding IS NOT NULL AND superseded_by IS NULL AND retired_at IS NULL"
     ).fetchall()
     if len(rows) < 2:
         return {"items": []}

@@ -2,7 +2,7 @@
 """Check the corpus manifest against the files on disk.
 
 This is intentionally factual: it verifies counts, hashes, licences and the
-three demo pairs. It does not guess facet labels.
+demo pair. It does not guess facet labels.
 
     python corpus/verify.py
 """
@@ -20,9 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "corpus" / "manifest.jsonl"
 
 EXPECTED = {
-    "image": 40,
     "font_specimen": 40,
-    "pdf_page": 20,
     "website_screenshot": 20,
 }
 
@@ -87,15 +85,6 @@ def main() -> int:
                 errors.append(f"{key}: empty {field}")
 
     pair_rows = {
-        "didone × editorial": [
-            row for row in rows if "didone_editorial" in row.get("demo_tags", [])
-        ],
-        "halftone × poster": [
-            row
-            for row in rows
-            if "halftone" in row.get("demo_tags", [])
-            and "poster" in row.get("demo_tags", [])
-        ],
         "wide grotesque × website hero": [
             row for row in rows if "wide" in row.get("demo_tags", [])
         ]
@@ -116,19 +105,6 @@ def main() -> int:
         for origin, count in sorted(origins.items()):
             print(f"     {origin}: {count}")
 
-    didone = pair_rows["didone × editorial"]
-    if len(didone) < 4:
-        errors.append("didone × editorial has fewer than 4 assets")
-    if len(
-        {
-            row.get("facts", {}).get("publication")
-            or urlparse(row.get("source_url", "")).netloc
-            for row in didone
-        }
-    ) < 3:
-        errors.append("didone × editorial has fewer than 3 origins")
-    if len(pair_rows["halftone × poster"]) < 2:
-        errors.append("halftone × poster has fewer than 2 assets")
     if len(pair_rows["wide grotesque × website hero"]) < 8:
         errors.append("wide grotesque × website hero is too thin")
 
@@ -144,7 +120,7 @@ def main() -> int:
             print(f"  ... and {len(errors) - 30} more")
         return 1
 
-    print("\nPASS · 120 assets, hashes match, licences present, demo pairs co-visible")
+    print("\nPASS · 60 assets, hashes match, licences present, demo pair co-visible")
     return 0
 
 

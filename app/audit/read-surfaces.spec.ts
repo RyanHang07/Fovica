@@ -175,7 +175,11 @@ const CONTRAST_SCRIPT = (rootSelector: string): ContrastReport => {
         seen.add(parent)
         const style = getComputedStyle(parent)
         const rect = parent.getBoundingClientRect()
+        // Punctuation and icon glyphs marked aria-hidden are decoration: they
+        // are exempt from the text-contrast rule and are announced to nobody.
+        const decorative = parent.closest('[aria-hidden="true"]') !== null
         const visible =
+          !decorative &&
           style.display !== 'none' &&
           style.visibility !== 'hidden' &&
           rect.width > 2 &&

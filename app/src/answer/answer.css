@@ -221,6 +221,35 @@
   line-height: 1.45;
 }
 
+.ans-embedding {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: -4px 0 10px;
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-11);
+  line-height: 1.4;
+  letter-spacing: 0.02em;
+}
+
+.ans-embedding-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--line-strong);
+}
+
+.ans-embedding[data-state='ready'] .ans-embedding-dot {
+  background: var(--signal);
+}
+
+.ans-embedding[data-state='loading'] .ans-embedding-dot,
+.ans-embedding[data-state='idle'] .ans-embedding-dot {
+  background: var(--ink-3);
+}
+
 .ans-evidence {
   display: flex;
   flex-direction: column;
