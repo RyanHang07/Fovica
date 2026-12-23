@@ -56,6 +56,9 @@ graphify-out/
 # Secrets and local environment files
 .env*
 
+# OpenCode setup, holds paths of this computer
+/opencode.json
+
 # Playwright output
 test-results/
 playwright-report/

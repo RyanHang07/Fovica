@@ -112,4 +112,21 @@ With `--all`, 7 more moved from Light, Mid-tone and Dark into Warm and Cool. Bac
 `fovica.db.bak-20261223-014923-before-regroup-7`. Every capture is now in the group the
 rule gives it.
 
-Still open: 14 captures show a loading page, and Archivo Black has two type classes.
+Then open: 24 captures showed a loading page (first counted as 14; replaced
+later that day, see "Loading pages, replaced"), and Archivo Black has two type classes.
+
+## Loading pages, replaced
+
+Fovica took its picture about 0.5 s after the network went quiet. On 24 websites that
+was a loader, a counter or a half-faded page; the real page came 3 to 20 s later.
+
+- A capture now waits until the picture has content and holds still, 4 to 25 s
+  (`settle` in `ingest/url.py`). It can still be fooled by an intro that pauses.
+- The 24 were captured again, checked by eye, and swapped in with `audit/recapture.py`.
+  LIDO Map needed a fixed 15 s wait. Titles and gallery sources carried over; the old
+  captures stay in the database, hidden. Backup:
+  `fovica.db.bak-20261223-100234-before-recapture`.
+- They have measured color tags only. The old judgement tags described the loaders, so
+  they were not copied; the references wait for the tagging agent like any new import.
+- Left as they were: Threejs-Punk Drive and No Mercy Michel never finish loading here,
+  and the robots.txt of The Feminist Welding Club could not be read.
