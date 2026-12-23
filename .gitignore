@@ -10,11 +10,15 @@ shell/src-tauri/target/
 
 # Python
 .venv/
+.venv-export/
 __pycache__/
 *.py[cod]
 .pytest_cache/
 .ruff_cache/
 *.egg-info/
+
+# CLIP files, about 360 MB, written by sidecar/tools/export_clip.py
+sidecar/models/
 
 # Local library data — never committed
 library/

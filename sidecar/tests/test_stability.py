@@ -76,31 +76,38 @@ def test_an_image_without_an_embedding_is_reported_not_stored(tmp_path, monkeypa
     conn.close()
 
 
-def test_clip_is_loaded_once_and_never_half_ready(monkeypatch):
+def test_clip_is_loaded_once_and_never_half_ready(tmp_path, monkeypatch):
     calls = []
 
-    def part(name):
-        def from_pretrained(*args, **kwargs):
-            calls.append((name, kwargs["revision"], kwargs.get("backend")))
-            time.sleep(0.05)
-            return SimpleNamespace(name=name, eval=lambda: None)
+    def session(path, options, providers):
+        calls.append(os.path.basename(path))
+        time.sleep(0.05)
+        return os.path.basename(path)
 
-        return SimpleNamespace(from_pretrained=from_pretrained)
-
-    monkeypatch.setitem(
-        sys.modules,
-        "transformers",
-        SimpleNamespace(CLIPModel=part("model"), CLIPProcessor=part("processor")),
+    onnxruntime = pytest.importorskip("onnxruntime")
+    tokenizers = pytest.importorskip("tokenizers")
+    monkeypatch.setattr(onnxruntime, "InferenceSession", session)
+    monkeypatch.setattr(
+        tokenizers,
+        "Tokenizer",
+        SimpleNamespace(
+            from_file=lambda path: SimpleNamespace(
+                no_padding=lambda: None, enable_truncation=lambda limit: None
+            )
+        ),
     )
+    monkeypatch.setenv("FOVICA_MODEL_DIR", str(tmp_path))
     monkeypatch.setattr(embeddings, "_LOADED", None)
+    with pytest.raises(RuntimeError, match="not installed"):
+        embeddings._load_model()
+    (tmp_path / "model.json").write_text('{"revision": "other"}')
+    with pytest.raises(RuntimeError, match="revision other"):
+        embeddings._load_model()
+    (tmp_path / "model.json").write_text(json.dumps({"revision": embeddings.MODEL_REVISION}))
     with ThreadPoolExecutor(8) as pool:
         loaded = list(pool.map(lambda _: embeddings._load_model(), range(8)))
-    # The exact weights and resize behind every stored vector.
-    assert calls == [
-        ("model", embeddings.MODEL_REVISION, None),
-        ("processor", embeddings.MODEL_REVISION, "torchvision"),
-    ]
-    assert {(m.name, p.name) for m, p in loaded} == {("model", "processor")}
+    assert calls == ["vision.onnx", "text.onnx"]
+    assert {parts[:2] for parts in loaded} == {("vision.onnx", "text.onnx")}
 
 
 def test_a_burst_of_imports_shares_layout_runs(tmp_path, monkeypatch):

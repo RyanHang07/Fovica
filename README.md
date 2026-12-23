@@ -46,13 +46,18 @@ python -m venv sidecar/.venv
 sidecar/.venv/Scripts/python -m pip install -r sidecar/requirements.lock -e "sidecar[test]"
 sidecar/.venv/Scripts/python -m playwright install chromium
 
+# Once: the CLIP files (about 360 MB). This needs PyTorch, so it runs in its own environment
+python -m venv sidecar/.venv-export
+sidecar/.venv-export/Scripts/python -m pip install -e "sidecar[export]"
+sidecar/.venv-export/Scripts/python sidecar/tools/export_clip.py
+
 cd app
 npm install
 npm run tauri dev   # the desktop app
 npm run dev         # the interface alone, in a browser, with sample data
 ```
 
-The app starts the sidecar from `sidecar/.venv` when it exists, then from `python` on PATH. Set `FOVICA_PYTHON` to use another one. If `torchvision` is missing or CLIP versions change, new embeddings stop matching stored ones, so keep to the lock file. `npm run build` must pass before a component is considered done.
+The app starts the sidecar from `sidecar/.venv` when it exists, then from `python` on PATH. Set `FOVICA_PYTHON` to use another one. CLIP is read from `sidecar/models`, or from `FOVICA_MODEL_DIR`. The export script checks the files against the original model before it installs them. `npm run build` must pass before a component is considered done.
 
 ## The single gate
 

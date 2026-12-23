@@ -1,10 +1,13 @@
 """CLIP embedding pipeline for visual similarity.
 
-torch and transformers are imported on first use, not at module import. The
-API imports this module through the ingest package, and loading torch there
-cost the sidecar seconds at every start before it could answer /health.
+CLIP runs on ONNX Runtime from three local files that `tools/export_clip.py`
+writes. Weights are in 16 bits only where that is exact: rounding all of them
+gave 28 of 250 references different nearest neighbours.
+
+ONNX Runtime is imported on first use, not at module import, so the sidecar
+answers /health before the model is read.
 """
-import io
+import json
 import os
 import threading
 from typing import Optional
@@ -12,15 +15,19 @@ from typing import Optional
 import numpy as np
 from PIL import Image
 
+from . import clip_input
+
 MODEL_ID = "openai/clip-vit-base-patch32"
 # Pinned, so every vector in a library comes from the same weights.
 MODEL_REVISION = "3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268"
 
+# CLIP reads at most this many tokens; longer queries are cut.
+MAX_TOKENS = 77
+
 _LOADED = None
 _LOAD_LOCK = threading.Lock()
 
-# CLIP text/vision towers take ~15 s to import and load on a cold Windows
-# process. Loading them on the first query puts that wait on the interaction
+# Reading both halves of CLIP takes seconds on a cold process. Loading them on the first query puts that wait on the interaction
 # path, so the sidecar warms them in a background thread once it is serving
 # and reports progress; requests never block on the load.
 _WARM_LOCK = threading.Lock()
@@ -52,8 +59,6 @@ def is_ready() -> bool:
 
 def _warm_worker() -> None:
     try:
-        import torch  # noqa: F401  (imported here, off the request path)
-
         _load_model()
     except Exception as exc:  # pragma: no cover - depends on local model cache
         _set_warm_state("failed", str(exc))
@@ -81,47 +86,62 @@ def start_warmup() -> bool:
     return True
 
 
+def model_dir() -> str:
+    return os.environ.get("FOVICA_MODEL_DIR") or os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "models",
+        "clip-vit-base-patch32",
+    )
+
+
 def _load_model():
-    """The model and its processor, loaded once and published together."""
+    """The image half, text half and tokenizer, loaded once and published together."""
     global _LOADED
     with _LOAD_LOCK:
         if _LOADED is None:
-            from transformers import CLIPModel, CLIPProcessor
+            folder = model_dir()
+            try:
+                with open(os.path.join(folder, "model.json"), encoding="utf-8") as handle:
+                    revision = json.load(handle)["revision"]
+            except FileNotFoundError:
+                raise RuntimeError(
+                    f"CLIP is not installed in {folder}; run sidecar/tools/export_clip.py"
+                ) from None
+            if revision != MODEL_REVISION:
+                raise RuntimeError(f"CLIP in {folder} is revision {revision}, not {MODEL_REVISION}")
 
-            def load(kind, **options):
-                try:  # The local copy needs no network once it is downloaded.
-                    return kind.from_pretrained(
-                        MODEL_ID, revision=MODEL_REVISION, local_files_only=True, **options
-                    )
-                except OSError:
-                    return kind.from_pretrained(MODEL_ID, revision=MODEL_REVISION, **options)
+            import onnxruntime
+            from tokenizers import Tokenizer
 
-            model = load(CLIPModel)
-            # Named, because without torchvision installed this quietly falls
-            # back to Pillow's resize and vectors stop matching stored ones.
-            processor = load(CLIPProcessor, backend="torchvision")
-            model.eval()
-            _LOADED = (model, processor)
+            options = onnxruntime.SessionOptions()
+            # Idle workers sleep instead of keeping processor cores busy.
+            options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+
+            def session(name):
+                return onnxruntime.InferenceSession(
+                    os.path.join(folder, name), options, providers=["CPUExecutionProvider"]
+                )
+
+            tokenizer = Tokenizer.from_file(os.path.join(folder, "tokenizer.json"))
+            tokenizer.no_padding()
+            tokenizer.enable_truncation(MAX_TOKENS)
+            _LOADED = (session("vision.onnx"), session("text.onnx"), tokenizer)
     return _LOADED
+
+
+def _quantized(vector: np.ndarray) -> bytes:
+    """Unit length, then one signed byte per dimension: the stored format."""
+    vector = vector / np.linalg.norm(vector)
+    return (vector * 127).clip(-128, 127).astype(np.int8).tobytes()
 
 
 def embed_image(path: str) -> Optional[bytes]:
     """Generate a quantized (int8) CLIP image embedding. Returns bytes or None."""
     try:
-        import torch
-
-        model, processor = _load_model()
-        image = Image.open(path).convert("RGB")
-        inputs = processor(images=image, return_tensors="pt")
-        with torch.no_grad():
-            out = model.get_image_features(**inputs)
-            features = out.pooler_output if hasattr(out, 'pooler_output') else out.last_hidden_state[:, 0]
-        # Normalize
-        features = features / features.norm(dim=-1, keepdim=True)
-        vec = features.squeeze().cpu().numpy().astype(np.float32)
-        # Quantize to int8
-        q = (vec * 127).clip(-128, 127).astype(np.int8)
-        return q.tobytes()
+        vision, _, _ = _load_model()
+        with Image.open(path) as image:
+            values = clip_input.pixel_values(image)
+        return _quantized(vision.run(None, {"pixel_values": values})[0][0])
     except Exception as exc:
         print(f"[fovica] embedding failed: {exc!r}", flush=True)
         return None
@@ -130,17 +150,9 @@ def embed_image(path: str) -> Optional[bytes]:
 def embed_text(text: str) -> Optional[bytes]:
     """Generate a quantized (int8) CLIP text embedding. Returns bytes or None."""
     try:
-        import torch
-
-        model, processor = _load_model()
-        inputs = processor(text=[text], return_tensors="pt", padding=True)
-        with torch.no_grad():
-            out = model.get_text_features(**inputs)
-            features = out.pooler_output if hasattr(out, 'pooler_output') else out.last_hidden_state[:, 0]
-        features = features / features.norm(dim=-1, keepdim=True)
-        vec = features.squeeze().cpu().numpy().astype(np.float32)
-        q = (vec * 127).clip(-128, 127).astype(np.int8)
-        return q.tobytes()
+        _, words, tokenizer = _load_model()
+        ids = np.array([tokenizer.encode(text).ids], dtype=np.int64)
+        return _quantized(words.run(None, {"input_ids": ids})[0][0])
     except Exception as exc:
         print(f"[fovica] embedding failed: {exc!r}", flush=True)
         return None

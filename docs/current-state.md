@@ -2,7 +2,8 @@
 
 Updated 2026-12-22. All stability and security findings from the
 [2026-12-22 audit](audit/2026-12-22-stability-security.md) are fixed except the
-installer, which has a [plan](installer-plan.md). On that code: 214 sidecar
+installer, which has a [plan](installer-plan.md); its first step, running CLIP
+without PyTorch, is done. On that code: 217 sidecar
 tests, 77 browser tests, the eval gate, the scale gates at 250 and 500
 references, and a run of the real desktop app all pass. Older results below are
 kept as history.
@@ -208,7 +209,7 @@ replaces it when available.
 8. **Dependency manifest drift.** `sidecar/pyproject.toml` now declares
    `numpy`, `pypdfium2` and `playwright` alongside FastAPI, Uvicorn, Pydantic,
    Pillow and fontTools. Fixed 2026-12-22: `torch`, `torchvision` and
-   `transformers` are declared too, and `sidecar/requirements.lock` holds the
+   `transformers` were declared too (since replaced by ONNX Runtime), and `sidecar/requirements.lock` holds the
    exact tested versions for `sidecar/.venv`.
 
 ---

@@ -11,24 +11,32 @@ Measured 2026-12-22 on this machine.
 | Part | Size | In the installer |
 |---|---|---|
 | App shell with the interface (debug build) | 16 MB | Yes, as a release build |
-| PyTorch | 612 MB | Replaced by ONNX Runtime (17 MB download), if step 1 passes |
-| transformers, sympy, networkx and other PyTorch helpers | about 250 MB | No, if step 1 passes |
+| PyTorch and its helpers | about 860 MB | Gone, see step 1 |
+| ONNX Runtime | 17 MB download | Yes |
 | Playwright | 117 MB | Yes, most of it is its own runtime |
 | Chromium for captures | separate download | No. Installed Edge is used |
-| CLIP model | about 580 MB | Decided in step 1 |
-| Whole Python environment | 1,179 MB | Only the used parts |
+| CLIP model | 358 MB, was 610 MB | Yes, or downloaded on first start |
+| Whole Python environment | 361 MB, was 1,179 MB | Only the used parts |
 
 ## Steps
 
 Each step ends with a check. If a check fails, the step keeps what is there now.
 
-1. **Replace PyTorch.** Export both halves of the pinned CLIP model to ONNX.
-   Resizing must be reproduced too: it is `torchvision`'s, and Pillow's gives
-   different vectors.
-   *Check:* all 250 stored images get the same five nearest neighbours, and
-   every vector stays within 0.9999 of the stored one. Text queries are compared
-   the same way. If it fails, PyTorch stays and the installer is large.
-   Then measure a half-size (16-bit) model with the same check.
+1. **Replace PyTorch: done 2026-12-22.** The service runs CLIP on ONNX Runtime
+   from files that `sidecar/tools/export_clip.py` writes, and repeats
+   torchvision's resize in `fovica/clip_input.py`. Compared with the library:
+
+   | Check | Result |
+   |---|---|
+   | Resized pixels, 250 references and 133 other sizes | Identical |
+   | Stored image vectors | 248 of 250 identical; the other two differ by one step in one number (cosine 0.99996) |
+   | Five nearest neighbours, same order | 250 of 250 |
+   | Links on the map | 620 of 620 unchanged |
+   | Text queries | 574 of 574 identical |
+
+   Weights are stored in 16 bits where that is exact, which loses nothing.
+   Rounding all of them was tried and rejected: 28 of 250 references got
+   different neighbours and 13 map links changed.
 2. **Capture with installed Edge.** All 42 capture-protection tests already
    pass on Edge 159.
    *Check:* the six comparison sites look the same as before, and a computer

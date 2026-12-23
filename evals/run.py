@@ -327,7 +327,11 @@ def write_report(
             "",
         ]
     )
-    (EVALS / "report.md").write_text("\n".join(lines), encoding="utf-8")
+    # The report is committed, so it must not name this computer's folders.
+    text = "\n".join(lines).replace(str(ROOT) + os.sep, "")
+    if os.environ.get("APPDATA"):
+        text = text.replace(os.environ["APPDATA"], "%APPDATA%")
+    (EVALS / "report.md").write_text(text, encoding="utf-8")
 
 
 def main() -> int:

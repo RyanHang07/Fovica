@@ -2,12 +2,10 @@
 
 The served sidecar warms CLIP off the request path. `/health` and `/query`
 stay fast and report the embedding state; a query only annotates similarity
-once the model is ready. No test imports torch or loads model weights.
+once the model is ready. No test here loads model weights.
 """
 from __future__ import annotations
 
-import sys
-import types
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
@@ -41,7 +39,6 @@ def test_start_warmup_sets_loading_synchronously_and_is_idempotent(monkeypatch):
 
 def test_warm_worker_marks_ready_or_failed(monkeypatch):
     _reset(monkeypatch, "loading")
-    monkeypatch.setitem(sys.modules, "torch", types.ModuleType("torch"))
     monkeypatch.setattr(embeddings, "_load_model", lambda: (object(), object()))
 
     embeddings._warm_worker()

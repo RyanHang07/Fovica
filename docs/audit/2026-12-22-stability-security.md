@@ -94,6 +94,9 @@ code as it was audited.
 without it CLIP resizes images differently, and new vectors drift from stored
 ones (13 of 250 references got different nearest neighbours).
 
+Later the same day PyTorch was replaced by ONNX Runtime. `fovica/clip_input.py`
+now does that resize itself and `test_clip_input.py` guards it.
+
 ## Security
 
 ### SEC-01 — Login bypass through the `Host` header (P1)
