@@ -102,10 +102,10 @@ behaviour at risk.
 
 ## After 0.1.0 is closed out
 
-Asked for on 2026-12-22. None of these has started.
+Asked for on 2026-12-22.
 
-- **Explore icon designs** the same way as for the Bridge project. Read that
-  project's conversation history first to see how it was done. The current F with
+- **Explore icon designs** the same way as for the Bridge project. Started
+  2026-12-23: the method and verdicts are in `design/icon-dna.md`. The current F with
   a purple dot is the old mark in the current colours, not a final choice.
 - **Review the populated tags:** whether the tags now on the references are right
   and useful.

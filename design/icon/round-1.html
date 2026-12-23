@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>Fovica icon, round 1</title>
+<style>
+:root{color-scheme:dark}
+body{margin:0;padding:32px;background:#070708;color:#f2f1f4;font:13px/1.45 "Noto Sans","Segoe UI",sans-serif}
+main{max-width:1240px;margin:auto}
+h1{font:600 24px/1.2 Sora,"Segoe UI",sans-serif;margin:0 0 6px}
+h2{font:600 15px/1.3 Sora,"Segoe UI",sans-serif;margin:36px 0 2px}
+p{margin:0;color:#a6a4ae;max-width:68ch}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:28px 24px;margin-top:16px}
+.id{font:600 13px Sora,"Segoe UI",sans-serif;margin:10px 0 2px}
+.sizes{display:flex;align-items:center;gap:14px;margin-top:12px;height:66px}
+.bar{display:flex;align-items:center;gap:20px;padding:10px 16px;margin-top:10px}
+.bar.d{background:#1c1c1f}.bar.l{background:#e9e9ec;color:#101014}
+.bar span{display:grid;justify-items:center;gap:5px;font-size:11px;min-width:38px}
+svg{display:block;flex:none}
+</style>
+<main>
+<h1>Fovica icon, round 1</h1>
+<p>The fovea is the small spot in the eye that sees sharply. White is the library, purple is the one answer. Every mark is shown at 160, 64, 36, 24 and 18 px.</p>
+<div id="board"></div>
+<h2>In the taskbar, 24 px</h2><div class="bar d" id="dark"></div><div class="bar l" id="light"></div>
+<h2>One color, 48 px</h2><p>A mark that needs the purple to make sense is weaker.</p><div class="bar l" id="mono"></div>
+</main>
+<script>
+const W='#f2f1f4',P='#7c5cff',B='#101014'
+let n=0
+// cut(shapes, holes): white shapes with real holes, so the ground shows through
+const cut=(s,h)=>{const i='m'+n++;return `<mask id="${i}" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100"><rect width="100" height="100" fill="#fff"/><g fill="#000" stroke="none">${h}</g></mask><g fill="var(--w)" mask="url(#${i})">${s}</g>`}
+const c=(x,y,r,f='')=>`<circle cx="${x}" cy="${y}" r="${r}" ${f}/>`
+const r=(x,y,w,h,q=3)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${q}"/>`
+const dot=(x,y,q)=>c(x,y,q,'fill="var(--p)"')
+const line=(x1,y1,x2,y2,w)=>`<path d="M${x1} ${y1}L${x2} ${y2}" stroke="#000" stroke-width="${w}"/>`
+const M=[
+['A. Mosaic with a focus','Your references as uneven tiles. The place where they meet is carved out for the answer.',[
+ ['01','Four tiles, one focus',()=>cut(r(8,8,46,32)+r(8,46,46,46)+r(60,8,32,52)+r(60,66,32,26),c(57,50,21))+dot(57,50,14)],
+ ['02','Three tiles',()=>cut(r(8,8,40,84,5)+r(54,8,38,34,5)+r(54,48,38,44,5),c(52,45,23))+dot(52,45,15.5)],
+ ['03','Soft tiles, tight gaps',()=>cut(`<path d="M30 8H53V42H8V30A22 22 0 0 1 30 8Z"/><path d="M8 47H53V92H30A22 22 0 0 1 8 70Z"/><path d="M58 8H70A22 22 0 0 1 92 30V60H58Z"/><path d="M58 65H92V70A22 22 0 0 1 70 92H58Z"/>`,c(57,52,20))+dot(57,52,15)],
+ ['04','The answer is a tile',()=>`<g fill="var(--w)">${r(8,8,55,25,6)+r(69,8,23,55,6)+r(37,69,55,23,6)+r(8,39,23,53,6)}</g><rect x="37" y="39" width="26" height="24" rx="6" fill="var(--p)"/>`]]],
+['B. Depth','The fovea is a small pit. Everything curves down toward it.',[
+ ['05','Off-center pit',()=>cut(c(50,50,42),c(61,59,22))+dot(61,59,14)],
+ ['06','Two crescents',()=>cut(c(50,50,43),c(56,55,33))+cut(c(59,57.5,27),c(64,62,17.5))+dot(64,62,12.5)],
+ ['07','Iris in three pieces',()=>cut(c(50,50,43),c(58,56,20)+line(58,56,20,-6,6)+line(58,56,112,34,6)+line(58,56,30,112,6))+dot(58,56,13)],
+ ['08','Lens',()=>cut(c(50,50,43),`<path d="M-2 66Q36 18 104 36Q70 88 -2 66Z"/>`)+dot(55,51,13.5)]]],
+['C. The map bends','A question pulls the matching references together.',[
+ ['09','Field',()=>`<g fill="var(--w)">${c(15,17,5)+c(43,13,6.5)+c(74,16,7)+c(13,47,6.5)+c(34,42,10)+c(17,78,6)+c(41,85,8.5)+c(88,42,8)+c(85,86,7)}</g>`+dot(62,60,16)],
+ ['10','Spiral in',()=>`<g fill="var(--w)">${c(80,20,6)+c(55,13,8)+c(28,23,10.5)+c(16,51,13)+c(31,82,14)}</g>`+dot(68,60,20)],
+ ['11','Shelves make room',()=>cut(r(8,10,72,23,11.5)+r(8,38.5,50,23,11.5)+r(8,67,58,23,11.5),c(66,50,25))+dot(66,50,17.5)],
+ ['12','Hidden F',()=>cut(r(12,8,26,84,6)+r(43,8,47,26,6)+r(43,39,26,24,6),'')+dot(76,78,13)]]],
+]
+const cur=()=>`<g transform="translate(-14 -14) scale(2)"><path d="M18 47V17h29v7H26v6h17v7H26v10h-8Z" fill="var(--w)"/><circle cx="47" cy="47" r="4" fill="var(--p)"/></g>`
+const icon=(f,s)=>`<svg width="${s}" height="${s}" viewBox="0 0 100 100" style="--w:${W};--p:${P}"><rect width="100" height="100" rx="20" fill="${B}"/><g transform="translate(13 13) scale(.74)">${f()}</g></svg>`
+const bare=(f,s,col)=>`<svg width="${s}" height="${s}" viewBox="0 0 100 100" style="--w:${col};--p:${col}">${f()}</svg>`
+let h='';for(const[t,d,l]of M)h+=`<h2>${t}</h2><p>${d}</p><div class="grid">${l.map(([i,k,f])=>`<div>${icon(f,160)}<div class="id">R1-${i}</div><p>${k}</p><div class="sizes">${[64,36,24,18].map(s=>icon(f,s)).join('')}</div></div>`).join('')}</div>`
+board.innerHTML=h
+const all=[...M.flatMap(g=>g[2].map(([i,,f])=>[i,f])),['now',cur]]
+const row=(q)=>all.map(([i,f])=>`<span>${q(f)}${i}</span>`).join('')
+dark.innerHTML=light.innerHTML=''
+dark.innerHTML=row(f=>icon(f,24));light.innerHTML=row(f=>icon(f,24));mono.innerHTML=row(f=>bare(f,48,'#101014'))
+</script></html>
