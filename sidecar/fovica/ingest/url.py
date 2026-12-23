@@ -12,9 +12,11 @@ import hashlib
 import io
 import os
 import re
+import time
 from datetime import datetime, timezone
 from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
+import numpy as np
 from PIL import Image
 
 from ..facts import completeness
@@ -27,6 +29,15 @@ SCREENS = 3
 CAPTURE_TOOL = "fovica.ingest.url"
 CAPTURE_VERSION = "1"
 CAPTURE_QUALITY_VERSION = "1"
+
+# Many sites open on a loader, an intro or a fade. Measured on 28 of them, the
+# page itself appeared 3 to 20 seconds after the network went quiet.
+SETTLE_MIN = 4.0  # a loader can hold still this long
+SETTLE_MOVING = 10.0  # a page that never holds still is taken after this
+SETTLE_MAX = 25.0  # a page this empty for this long is meant to be
+SETTLE_STEP = 1.5
+EMPTY_DETAIL = 0.03  # share of edges in the picture; loaders are below it
+STILL_CHANGE = 1.5  # mean change of 0 to 255 between two looks
 
 # Closed pattern sets for page-level capture quality. They inspect the title,
 # h1 and (for short challenge pages) body text; they never infer from styling
@@ -306,6 +317,37 @@ def capture_completeness(meta: dict) -> dict:
     return completeness("website_screenshot", present)
 
 
+def _look(png: bytes) -> tuple[np.ndarray, float]:
+    """A small gray copy of the picture, and how much detail is in it."""
+    gray = np.asarray(
+        Image.open(io.BytesIO(png)).convert("L").resize((320, 200)), dtype=float
+    )
+    across = (np.abs(np.diff(gray, axis=1)) > 12).mean()
+    down = (np.abs(np.diff(gray, axis=0)) > 12).mean()
+    return gray, float(across + down)
+
+
+def settle(page, clock=time.monotonic) -> bytes:
+    """Wait until the page shows more than a loader, and return its picture."""
+    start = clock()
+    before = shown_at = None
+    while True:
+        png = page.screenshot(type="png")
+        now = clock()
+        gray, detail = _look(png)
+        if detail < EMPTY_DETAIL:
+            shown_at = None
+        else:
+            shown_at = now if shown_at is None else shown_at
+            still = before is not None and np.abs(gray - before).mean() < STILL_CHANGE
+            if now - start >= SETTLE_MIN and (still or now - shown_at >= SETTLE_MOVING):
+                return png
+        if now - start >= SETTLE_MAX:
+            return png
+        before = gray
+        page.wait_for_timeout(SETTLE_STEP * 1000)
+
+
 def capture_url(url: str, library: str, sha: str) -> dict:
     """Capture a public URL with installed Edge. Raises on failure."""
     from .image import raster_meta
@@ -323,11 +365,10 @@ def capture_url(url: str, library: str, sha: str) -> dict:
             # loaded viewport is still a valid capture.
             pass
 
+        viewport_bytes = settle(page)
         final_url = page.url
         check_public(final_url)
         dom = page.evaluate(_DOM_SCRIPT)
-
-        viewport_bytes = page.screenshot(type="png")
         try:
             # Only the part that is kept, so a very tall page stays cheap.
             full_bytes = page.screenshot(
