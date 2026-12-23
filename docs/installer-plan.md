@@ -15,7 +15,7 @@ Measured 2026-12-22 on this machine.
 | ONNX Runtime | 17 MB download | Yes |
 | Playwright | 117 MB | Yes, most of it is its own runtime |
 | Chromium for captures | separate download | No. Installed Edge is used |
-| CLIP model | 358 MB, was 610 MB | Yes, or downloaded on first start |
+| CLIP model | 358 MB, was 610 MB | Yes |
 | Whole Python environment | 361 MB, was 1,179 MB | Only the used parts |
 
 ## Steps
@@ -65,14 +65,36 @@ Each step ends with a check. If a check fails, the step keeps what is there now.
    file its service loaded came from the pack, Windows or Windows Defender.
    This was on the development computer with Python taken off PATH, not on one
    that never had Python; step 4 has to cover that.
-4. **Build the installer.** NSIS, per user, no administrator rights. The
-   release program still contains build paths with the Windows user name; remove
-   them (`--remap-path-prefix`). The model
-   is included (an installer of roughly 420 MB), or downloaded once on first
-   start with its hash checked (roughly 110 MB, then 310 MB).
-   *Check:* install, import, capture, restart, upgrade over an older version and
-   uninstall, on a computer or Windows account that never had Python. The
-   library in `%APPDATA%\com.fovica.app` survives all of them.
+4. **Build the installer: paused 2026-12-22, not finished.** NSIS, per user, no
+   administrator rights, CLIP model included (decided 2026-12-22). `npm run
+   installer` in `app/` packs the service and builds it; `-- --keep-pack` skips
+   the packing. One build takes about 5 minutes and gives a 385 MB file.
+
+   Done:
+   - `app/scripts/installer.mjs` and `app/src-tauri/installer/`: the build, its
+     settings, the install steps and the texts.
+   - An upgrade closes the app, waits until its service has stopped and removes
+     the old service files. Uninstalling does the same. Written, not yet tested.
+   - The uninstaller's checkbox says that it deletes the library and its
+     backups. The library stays unless someone ticks it.
+   - Build paths with the Windows user name are gone from the program.
+   - Fovica's own icon and the name `Fovica.exe`, instead of Tauri's icon and
+     `app.exe`. No finished build has these two yet.
+
+   Seen in Windows Sandbox, which has no Python: an earlier build installed in
+   35 seconds with its shortcuts. The app could not open there, because the
+   sandbox registers WebView2 as installed but lacks its program file. The test
+   now removes that entry, so the installer has to download WebView2.
+
+   Left:
+   1. Build version 0.0.9 (`npm run installer -- --keep-pack --config
+      '{"version":"0.0.9"}'`), then the real 0.1.0. The setup file now in
+      `target/release/bundle/nsis` is outdated; do not use it.
+   2. Run `audit/installer_sandbox.py`: install, import, capture, restart,
+      upgrade while the app runs, uninstall and reinstall, with the library
+      surviving all of them.
+   3. Look at the app, the icon and the uninstaller window in its screenshots.
+   4. Record the results here and in `docs/current-state.md` and the README.
 
 A rewrite of the service in Rust is not planned: with PyTorch gone, Python is a
 small share of the size, and a rewrite would put every import and capture
@@ -80,7 +102,5 @@ behaviour at risk.
 
 ## Decisions for later
 
-- **Model in the installer or downloaded on first start.** Included works
-  offline but makes a large file.
 - **Code signing.** Without a certificate Windows shows a SmartScreen warning.
   That does not matter while only one person installs it.

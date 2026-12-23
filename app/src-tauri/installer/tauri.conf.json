@@ -1,0 +1,24 @@
+{
+  "mainBinaryName": "Fovica",
+  "bundle": {
+    "useLocalToolsDir": true,
+    "targets": [
+      "nsis"
+    ],
+    "resources": {
+      "../../sidecar/dist/service/": "service/"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "installer/hooks.nsh",
+        "languages": [
+          "English"
+        ],
+        "customLanguageFiles": {
+          "English": "installer/English.nsh"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,38 @@
+// Builds the Windows installer: npm run installer
+// Packs the service first; `--keep-pack` reuses sidecar/dist/service.
+// Anything else is passed to `tauri build`.
+import { spawnSync } from 'node:child_process'
+import { homedir } from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const app = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const root = path.resolve(app, '..')
+const args = process.argv.slice(2)
+
+function run(command, commandArgs, env = process.env) {
+  const { status, error } = spawnSync(command, commandArgs, { cwd: app, env, stdio: 'inherit' })
+  if (error) throw error
+  if (status) process.exit(status)
+}
+
+if (!args.includes('--keep-pack')) {
+  run(path.join(root, 'sidecar/.venv/Scripts/python.exe'), [path.join(root, 'sidecar/tools/pack.py')])
+}
+
+// Panic messages carry source paths, which hold the Windows user name.
+// The last matching prefix wins, so the widest comes first.
+const cargo = process.env.CARGO_HOME ?? path.join(homedir(), '.cargo')
+const rustup = process.env.RUSTUP_HOME ?? path.join(homedir(), '.rustup')
+const flags = [[homedir(), 'home'], [rustup, 'rustup'], [cargo, 'cargo'], [root, 'fovica']]
+  .map(([from, to]) => `--remap-path-prefix=${from}=${to}`)
+
+run(
+  process.execPath,
+  [
+    path.join(app, 'node_modules/@tauri-apps/cli/tauri.js'), 'build',
+    '--config', 'src-tauri/installer/tauri.conf.json',
+    ...args.filter((arg) => arg !== '--keep-pack'),
+  ],
+  { ...process.env, CARGO_ENCODED_RUSTFLAGS: flags.join('\x1f') },
+)
