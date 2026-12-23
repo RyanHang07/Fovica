@@ -129,6 +129,47 @@
   scrollbar-color: var(--line-strong) transparent;
 }
 
+/* Where this reference stands: the first thing on the side, always in the same place. */
+.review-state {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  margin-bottom: var(--space-4);
+  padding: 8px 12px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-chip);
+  color: var(--ink-3);
+  font-size: var(--text-12);
+}
+
+.review-state.is-approved,
+.review-state.is-unsure {
+  border-style: solid;
+  border-color: transparent;
+  background: var(--signal-soft);
+}
+
+.review-state svg {
+  flex: 0 0 auto;
+}
+
+.review-state:not(.is-waiting) svg {
+  color: var(--accent);
+}
+
+.review-state p {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 2px;
+}
+
+.review-state strong {
+  color: var(--ink);
+  font-size: var(--text-13);
+  font-weight: 600;
+}
+
 .review-kind {
   display: flex;
   flex-wrap: wrap;
@@ -199,6 +240,17 @@
 
 .review-done:hover {
   background: color-mix(in srgb, var(--ink) 88%, var(--bg));
+}
+
+/* Already approved: moving on is all that is left, so the button steps back. */
+.review-done.is-settled {
+  border-color: var(--line-strong);
+  background: transparent;
+  color: var(--ink);
+}
+
+.review-done.is-settled:hover {
+  border-color: var(--ink-3);
 }
 
 .review-done kbd {

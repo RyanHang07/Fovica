@@ -867,7 +867,7 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
       if (!Object.keys(before).length && !details.checked) return Promise.resolve(null)
       const label =
         details.checked !== undefined
-          ? `${details.checked ? 'Checked' : 'Unchecked'} ${asset.label}`
+          ? `${details.checked ? 'Approved' : 'Unapproved'} ${asset.label}`
           : before.label !== undefined
             ? 'Changed the title'
             : 'Changed the note'

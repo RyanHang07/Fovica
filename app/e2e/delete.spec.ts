@@ -107,14 +107,14 @@ test('delete: from Approve it moves on, and Enter still approves', async ({ page
   await stage.getByRole('button', { name: 'Delete' }).click()
   await page.keyboard.press('Enter')
   await expect(page.getByRole('dialog')).toHaveCount(0)
-  await expect(page.locator('.review-count')).toHaveText('0 of 4 checked')
+  await expect(page.locator('.review-count')).toHaveText('0 of 4 approved')
 
   await stage.getByRole('button', { name: 'Delete' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click()
   await expect(stage).toHaveAttribute('data-asset-id', 'two')
-  await expect(page.locator('.review-count')).toHaveText('0 of 3 checked')
+  await expect(page.locator('.review-count')).toHaveText('0 of 3 approved')
   await page.keyboard.press('Enter')
-  await expect(page.locator('.review-count')).toHaveText('1 of 3 checked')
+  await expect(page.locator('.review-count')).toHaveText('1 of 3 approved')
 
   // The same through Details.
   await expect(stage).toHaveAttribute('data-asset-id', 'three')
@@ -124,7 +124,7 @@ test('delete: from Approve it moves on, and Enter still approves', async ({ page
   await expect(stage).toHaveAttribute('data-asset-id', 'four')
   await expect(stage).toBeFocused()
   await page.keyboard.press('Enter')
-  await expect(page.locator('.review-count')).toHaveText('2 of 2 checked')
+  await expect(page.locator('.review-count')).toHaveText('2 of 2 approved')
 })
 
 test('delete: a selection goes at once, and a refusal puts it back', async ({ page }) => {
@@ -167,9 +167,9 @@ test('only approved references are in the library, search, clusters and map', as
   await expect(page.locator('.review-stage')).toHaveAttribute('data-asset-id', 'one')
   await page.keyboard.press('Enter')
   await expect(page.locator('.review-stage')).toHaveAttribute('data-asset-id', 'two')
-  await expect(page.locator('.review-count')).toHaveText('1 of 4 checked')
+  await expect(page.locator('.review-count')).toHaveText('1 of 4 approved')
   await page.keyboard.press('Enter')
-  await expect(page.locator('.review-count')).toHaveText('2 of 4 checked')
+  await expect(page.locator('.review-count')).toHaveText('2 of 4 approved')
 
   await page.getByRole('tab', { name: 'Library' }).click()
   await expect(page.locator('.fld-grid--wide .fld-tile')).toHaveCount(2)

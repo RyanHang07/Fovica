@@ -1,0 +1,47 @@
+import { expect, test } from '@playwright/test'
+
+test('approve: going back shows what is approved, and it can be edited or put back', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('tab', { name: 'Approve' }).click()
+  const state = page.locator('.review-state')
+  const done = page.locator('.review-done')
+  const title = page.getByRole('textbox', { name: 'Title' })
+  const scope = (name: RegExp) => page.locator('.review-scope').getByRole('button', { name })
+  await expect(state).toContainText('Not approved yet')
+  await expect(done).toContainText('Approve')
+  await expect(scope(/^To approve/)).toHaveText('To approve 120')
+  const name = await title.inputValue()
+
+  await done.click()
+  await expect(title).not.toHaveValue(name)
+  await expect(page.locator('.fv-toast')).toContainText(`Approved ${name}`)
+  await expect(state).toContainText('Not approved yet')
+  await expect(scope(/^To approve/)).toHaveText('To approve 119')
+  await expect(scope(/^Approved/)).toHaveText('Approved 1')
+
+  // Back on it: approved, and Enter only moves on.
+  await page.getByRole('button', { name: 'Previous reference' }).click()
+  await expect(title).toHaveValue(name)
+  await expect(state).toContainText('In the library')
+  await expect(done).toContainText('Next')
+  await title.fill('Edited after approval')
+  await title.press('Enter')
+  await expect(state).toHaveClass(/is-approved/)
+  await page.locator('.review-count').click()
+  await page.keyboard.press('Enter')
+  await expect(state).toContainText('Not approved yet')
+  await expect(page.locator('.review-count')).toHaveText('1 of 120 approved')
+
+  // The approved ones have their own list.
+  await scope(/^Approved/).click()
+  await expect(title).toHaveValue('Edited after approval')
+  await page.getByRole('button', { name: 'Unapprove' }).click()
+  await expect(state).toContainText('Not approved yet')
+  await expect(title).toHaveValue('Edited after approval')
+  await expect(page.locator('.review-count')).toHaveText('0 of 120 approved')
+  await page.keyboard.press('Control+z')
+  await expect(state).toHaveClass(/is-approved/)
+  await page.getByRole('button', { name: 'Unapprove' }).click()
+  await page.keyboard.press('ArrowRight')
+  await expect(page.locator('.review-empty')).toContainText('Nothing approved yet')
+})

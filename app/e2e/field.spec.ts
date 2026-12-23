@@ -395,7 +395,7 @@ test('approve: Enter checks a reference, and every step can be undone', async ({
   const title = await openApprove(page)
   const count = page.locator('.review-count')
   const claims = page.locator('.asset-claim')
-  await expect(count).toHaveText('0 of 120 checked')
+  await expect(count).toHaveText('0 of 120 approved')
   await page.getByRole('button', { name: /^Unsure tags/ }).click()
   await page.locator('.review-count').click()
   const first = await title.inputValue()
@@ -411,7 +411,7 @@ test('approve: Enter checks a reference, and every step can be undone', async ({
   await expect(title).toHaveValue(first)
 
   await page.keyboard.press('Enter')
-  await expect(count).toHaveText('1 of 120 checked')
+  await expect(count).toHaveText('1 of 120 approved')
   await expect(title).not.toHaveValue(first)
   await expect(title).toHaveCount(1)
 
@@ -419,16 +419,16 @@ test('approve: Enter checks a reference, and every step can be undone', async ({
   await expect(claims).toHaveCount(1)
   const second = await title.inputValue()
   await page.keyboard.press('Enter')
-  await expect(count).toHaveText('2 of 120 checked')
+  await expect(count).toHaveText('2 of 120 approved')
 
   await page.keyboard.press('Control+z')
-  await expect(count).toHaveText('1 of 120 checked')
+  await expect(count).toHaveText('1 of 120 approved')
   await expect(title).toHaveValue(second)
   await expect(claims).toHaveCount(1)
   await page.keyboard.press('Control+z')
   await expect(title).toHaveValue(first)
   await page.keyboard.press('Control+z')
-  await expect(count).toHaveText('0 of 120 checked')
+  await expect(count).toHaveText('0 of 120 approved')
   await expect(claims).toHaveCount(1)
   await expect(chip).toHaveCount(0)
 })
@@ -440,22 +440,22 @@ test('approve: Enter checks after a mouse click, and a button reached with Tab k
 
   // Straight after the click on the Approve tab.
   await page.keyboard.press('Enter')
-  await expect(count).toHaveText('1 of 120 checked')
+  await expect(count).toHaveText('1 of 120 approved')
 
   // After the mouse skips one, and after it picks a list.
   await skip.click()
   await page.keyboard.press('Enter')
-  await expect(count).toHaveText('2 of 120 checked')
+  await expect(count).toHaveText('2 of 120 approved')
   await page.getByRole('button', { name: /^Unsure tags/ }).click()
   await page.keyboard.press('Enter')
-  await expect(count).toHaveText('3 of 120 checked')
-  await page.getByRole('button', { name: 'All', exact: true }).click()
+  await expect(count).toHaveText('3 of 120 approved')
+  await page.getByRole('button', { name: /^To approve/ }).click()
 
   // The button's own Enter checks once, not twice.
-  await page.getByRole('button', { name: /Looks right/ }).click()
-  await expect(count).toHaveText('4 of 120 checked')
+  await page.locator('.review-done').click()
+  await expect(count).toHaveText('4 of 120 approved')
   await page.keyboard.press('Enter')
-  await expect(count).toHaveText('5 of 120 checked')
+  await expect(count).toHaveText('5 of 120 approved')
 
   // After a look at the details.
   await page.getByRole('button', { name: 'Details' }).click()
@@ -463,7 +463,7 @@ test('approve: Enter checks after a mouse click, and a button reached with Tab k
   await page.keyboard.press('Escape')
   await expect(page.locator('.review-stage')).toBeFocused()
   await page.keyboard.press('Enter')
-  await expect(count).toHaveText('6 of 120 checked')
+  await expect(count).toHaveText('6 of 120 approved')
 
   // Reached with Tab, Skip skips.
   await page.getByRole('button', { name: 'Previous reference' }).focus()
@@ -472,7 +472,7 @@ test('approve: Enter checks after a mouse click, and a button reached with Tab k
   const name = await title.inputValue()
   await page.keyboard.press('Enter')
   await expect(title).not.toHaveValue(name)
-  await expect(count).toHaveText('6 of 120 checked')
+  await expect(count).toHaveText('6 of 120 approved')
 })
 
 test('approve: references slide past, and quick steps never wait', async ({ page }) => {
@@ -539,7 +539,7 @@ test('approve: the title and note are saved, and the imported title can come bac
   await expect(page.locator('.asset-title-was')).toContainText(imported)
   await page.getByRole('textbox', { name: 'Note' }).fill('Look at the edge')
   // Leaving by the button saves the note and checks the reference.
-  await page.getByRole('button', { name: /Looks right/ }).click()
+  await page.locator('.review-done').click()
   await expect(title).not.toHaveValue('My own title')
 
   await page.getByRole('button', { name: 'Previous reference' }).click()
@@ -550,7 +550,7 @@ test('approve: the title and note are saved, and the imported title can come bac
 
   // Typing never triggers a shortcut.
   await title.fill('a r j')
-  await expect(page.locator('.review-count')).toHaveText('1 of 120 checked')
+  await expect(page.locator('.review-count')).toHaveText('1 of 120 approved')
   await title.press('Escape')
   await expect(title).toHaveValue(imported)
   await expect(page.locator('.review')).toBeVisible()

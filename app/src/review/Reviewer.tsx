@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowCounterClockwise, CaretLeft, CaretRight } from '@phosphor-icons/react'
+import { ArrowCounterClockwise, CaretLeft, CaretRight, CheckCircle, Circle, Question } from '@phosphor-icons/react'
 import { isSuspect, type AssetDetails } from '../data/client'
 import { KIND_LABEL } from '../asset/kinds'
 import { NoteField, TitleField } from '../asset/OwnFields'
@@ -8,22 +8,31 @@ import type { Asset, FacetName, ReviewItem } from '../types'
 import { useSlide } from './useSlide'
 import './Reviewer.css'
 
+/** Which references Approve steps through. */
+export type ReviewScope = 'waiting' | 'unsure' | 'approved'
+
+/** Where one reference stands. */
+export type ReviewState = 'waiting' | 'unsure' | 'approved'
+
 export interface ReviewerProps {
-  /** The reference on screen, or null when every one is checked. */
+  /** The reference on screen, or null when the list has none. */
   asset: Asset | null
+  /** Approved, never approved, or approved before new tags came in. */
+  state: ReviewState
   /** Its tags that wait for a decision. */
   claims: ReviewItem[]
   /** Shown next, so its picture is ready. */
   upcoming: Asset | null
-  checked: number
+  approved: number
   total: number
-  /** Only references with an open tag, instead of every unchecked one. */
-  unsureOnly: boolean
+  scope: ReviewScope
   unsureCount: number
-  onUnsureOnly: (on: boolean) => void
+  onScope: (scope: ReviewScope) => void
   failed: ReviewItem[]
   onRetry: (items: ReviewItem[]) => void
-  onChecked: () => void
+  onApprove: () => void
+  /** Put an approved reference back with the ones that wait. */
+  onUnapprove: () => void
   onStep: (direction: -1 | 1) => void
   onUndo: () => void
   /** What Undo would reverse. */
@@ -53,16 +62,25 @@ function originOf(asset: Asset): string {
   return asset.sources[0]?.host ?? ''
 }
 
+const STATE = {
+  waiting: { label: 'Not approved yet', note: 'Not in the library until you approve it.', Icon: Circle },
+  unsure: { label: 'Approved, with new tags to check', note: 'In the library.', Icon: Question },
+  approved: { label: 'Approved', note: 'In the library. Edits save themselves.', Icon: CheckCircle },
+} as const
+
 /** Reference by reference: look, fix what is wrong, press Enter. */
 export function Reviewer(props: ReviewerProps) {
-  const { asset, claims, upcoming, checked, total, unsureOnly, unsureCount, failed } = props
+  const { asset, state, claims, upcoming, approved, total, scope, unsureCount, failed } = props
   const { onJudge } = props
   const { picture, side, heading } = useSlide(asset?.id, asset?.index ?? 0, props.reducedMotion)
-  const { onChecked: check, onStep: step } = props
-  const onChecked = useCallback(() => {
+  const { onApprove: approve, onStep: step } = props
+  const settled = state === 'approved'
+  /** The main button and Enter: approve, or just move on when it already is. */
+  const onDone = useCallback(() => {
     heading(1)
-    check()
-  }, [heading, check])
+    if (settled) step(1)
+    else approve()
+  }, [heading, settled, step, approve])
   const onStep = useCallback(
     (direction: -1 | 1) => {
       heading(direction)
@@ -78,7 +96,8 @@ export function Reviewer(props: ReviewerProps) {
     setProblem(null)
   }
   const first = claims[0]
-  /** The button last clicked with the mouse. It keeps focus, but Enter still checks. */
+  const StateIcon = STATE[state].Icon
+  /** The button last clicked with the mouse. It keeps focus, but Enter still approves. */
   const clicked = useRef<Element | null>(null)
 
   useEffect(() => {
@@ -102,7 +121,7 @@ export function Reviewer(props: ReviewerProps) {
         // mouse does not, nor does the open page's tab, where Enter does nothing.
         const control = target?.closest(CONTROL)
         if (control && control !== clicked.current && !control.matches('[role="tab"][aria-selected="true"]')) return
-        onChecked()
+        onDone()
       } else if (key === 'a' && first) void onJudge(first, 'accepted').then(setProblem)
       else if (key === 'r' && first) void onJudge(first, 'rejected').then(setProblem)
       else if (key === 'j' || key === 'arrowright') onStep(1)
@@ -113,7 +132,7 @@ export function Reviewer(props: ReviewerProps) {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [asset, first, onChecked, onJudge, onStep])
+  }, [asset, first, onDone, onJudge, onStep])
 
   return (
     <div
@@ -125,16 +144,21 @@ export function Reviewer(props: ReviewerProps) {
     >
       <div className="review-bar">
         <p className="review-count" role="status">
-          <strong>{checked}</strong> of {total} checked
+          <strong>{approved}</strong> of {total} approved
         </p>
-        <progress className="review-progress" value={checked} max={total || 1} aria-label="Checked" />
+        <progress className="review-progress" value={approved} max={total || 1} aria-label="Approved" />
         <div className="review-scope" role="group" aria-label="Which references">
-          <button type="button" aria-pressed={!unsureOnly} onClick={() => props.onUnsureOnly(false)}>
-            All
-          </button>
-          <button type="button" aria-pressed={unsureOnly} onClick={() => props.onUnsureOnly(true)}>
-            Unsure tags <span>{unsureCount}</span>
-          </button>
+          {(
+            [
+              ['waiting', 'To approve', total - approved],
+              ['unsure', 'Unsure tags', unsureCount],
+              ['approved', 'Approved', approved],
+            ] as const
+          ).map(([value, label, count]) => (
+            <button key={value} type="button" aria-pressed={scope === value} onClick={() => props.onScope(value)}>
+              {label} <span>{count}</span>
+            </button>
+          ))}
         </div>
         {failed.length ? (
           <p className="review-failed" title={failed.map((item) => `${item.label}: ${item.error ?? ''}`).join('\n')}>
@@ -147,7 +171,7 @@ export function Reviewer(props: ReviewerProps) {
       </div>
 
       {asset ? (
-        // Closing Details puts focus back here, where Enter checks.
+        // Closing Details puts focus back here, where Enter approves.
         <div className="review-stage" data-asset-id={asset.id} tabIndex={-1}>
           <figure className="review-picture" ref={picture}>
             <img
@@ -164,6 +188,18 @@ export function Reviewer(props: ReviewerProps) {
 
           <section className="review-side" aria-label="Review">
             <div className="review-scroll" ref={side}>
+              <div className={`review-state is-${state}`}>
+                <StateIcon size={18} weight={settled ? 'fill' : 'regular'} aria-hidden="true" />
+                <p>
+                  <strong>{STATE[state].label}</strong>
+                  <span>{STATE[state].note}</span>
+                </p>
+                {state !== 'waiting' ? (
+                  <button type="button" className="asset-inline-action" onClick={props.onUnapprove}>
+                    Unapprove
+                  </button>
+                ) : null}
+              </div>
               <TitleField key={`title-${asset.id}`} asset={asset} onSave={props.onSave} />
               <p className="review-kind">
                 {[KIND_LABEL[asset.kind], originOf(asset)].filter(Boolean).join(' · ')}
@@ -202,7 +238,7 @@ export function Reviewer(props: ReviewerProps) {
                 showKeys
                 onEditTags={props.onEditTags}
                 focusKey={tagFocus}
-                onEnterEmpty={onChecked}
+                onEnterEmpty={onDone}
                 onPrev={() => onStep(-1)}
                 onNext={() => onStep(1)}
               />
@@ -222,8 +258,8 @@ export function Reviewer(props: ReviewerProps) {
               <button
                 type="button"
                 className="review-step"
-                aria-label="Skip to the next reference"
-                title="Skip (→)"
+                aria-label={settled ? 'Next reference' : 'Skip to the next reference'}
+                title={settled ? 'Next (→)' : 'Skip (→)'}
                 onClick={() => onStep(1)}
               >
                 <CaretRight size={14} aria-hidden="true" />
@@ -238,8 +274,8 @@ export function Reviewer(props: ReviewerProps) {
               >
                 <ArrowCounterClockwise size={14} aria-hidden="true" />
               </button>
-              <button type="button" className="review-done" onClick={onChecked}>
-                Looks right <kbd aria-hidden="true">Enter</kbd>
+              <button type="button" className={`review-done${settled ? ' is-settled' : ''}`} onClick={onDone}>
+                {settled ? 'Next' : state === 'unsure' ? 'Approve again' : 'Approve'} <kbd aria-hidden="true">Enter</kbd>
               </button>
             </div>
             <p className="review-hint">{claims.length ? 'Unsure tags you don’t add are left out.' : ''}</p>
@@ -247,10 +283,20 @@ export function Reviewer(props: ReviewerProps) {
         </div>
       ) : (
         <div className="review-empty">
-          <p>{unsureOnly && checked < total ? 'No unsure tags left.' : `All ${total} checked.`}</p>
-          {unsureOnly && checked < total ? (
-            <button type="button" className="asset-inline-action" onClick={() => props.onUnsureOnly(false)}>
+          <p>
+            {scope === 'approved'
+              ? 'Nothing approved yet.'
+              : approved < total
+                ? 'No unsure tags left.'
+                : `All ${total} approved.`}
+          </p>
+          {approved < total ? (
+            <button type="button" className="asset-inline-action" onClick={() => props.onScope('waiting')}>
               Go on with the rest
+            </button>
+          ) : total ? (
+            <button type="button" className="asset-inline-action" onClick={() => props.onScope('approved')}>
+              Look through them
             </button>
           ) : null}
           {props.undoLabel ? (

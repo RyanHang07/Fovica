@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { flushSync } from 'react-dom'
 import { FACET_DEFS, valueLabel } from './data/mock'
 import { useMapState } from './state/MapState'
-import { Reviewer } from './review/Reviewer'
+import { Reviewer, type ReviewScope, type ReviewState } from './review/Reviewer'
 import { openClaims } from './review/claims'
 import { CaptureInbox } from './capture/CaptureInbox'
 import { Settings } from './settings/Settings'
@@ -116,7 +116,7 @@ function Shell() {
   const [panelInset, setPanelInset] = useState(0)
   const [answerOpen, setAnswerOpen] = useState(true)
   const [reviewId, setReviewId] = useState<string | null>(null)
-  const [unsureOnly, setUnsureOnly] = useState(false)
+  const [reviewScope, setReviewScope] = useState<ReviewScope>('waiting')
   const panelSlotRef = useRef<HTMLDivElement>(null)
   // Read by handlers that run outside React's render (Escape, search typing).
   const navPageRef = useRef(navPage)
@@ -321,22 +321,30 @@ function Shell() {
     return () => window.removeEventListener('keydown', onKey)
   }, [menuOpen, detailAssetId, goToPage, selecting])
 
-  // Reviewing walks the library in its own order, over references that are not
-  // checked yet or that a later run has questions about.
+  // Approve walks the library in its own order: what waits (never approved, or
+  // a later run has questions), only the questions, or what is approved.
   const claims = useMemo(() => openClaims(reviewItems, allAssets), [reviewItems, allAssets])
   const failedReview = useMemo(() => reviewItems.filter((item) => item.category === 'failed'), [reviewItems])
-  const checkedCount = useMemo(
-    () => allAssets.filter((asset) => asset.checkedAt && !claims.has(asset.id)).length,
-    [allAssets, claims],
+  const reviewState = useCallback(
+    (asset: Asset): ReviewState =>
+      !asset.checkedAt ? 'waiting' : claims.has(asset.id) ? 'unsure' : 'approved',
+    [claims],
   )
-  const needsReview = useCallback(
-    (asset: Asset) => claims.has(asset.id) || (!unsureOnly && !asset.checkedAt),
-    [claims, unsureOnly],
+  const approvedCount = useMemo(
+    () => allAssets.filter((asset) => reviewState(asset) === 'approved').length,
+    [allAssets, reviewState],
+  )
+  const inScope = useCallback(
+    (asset: Asset) =>
+      reviewScope === 'unsure'
+        ? claims.has(asset.id)
+        : (reviewState(asset) === 'approved') === (reviewScope === 'approved'),
+    [claims, reviewScope, reviewState],
   )
   const reviewAsset = useMemo(() => {
-    const found = allAssets.find((asset) => asset.id === reviewId) ?? allAssets.find(needsReview)
+    const found = allAssets.find((asset) => asset.id === reviewId) ?? allAssets.find(inScope)
     return found ? withTagEdits(found, tagEdits[found.id]) : null
-  }, [allAssets, needsReview, reviewId, tagEdits])
+  }, [allAssets, inScope, reviewId, tagEdits])
   // Stay on this one until the reader moves on, even once its last open tag
   // is settled.
   if (navPage === 'approve' && reviewAsset && reviewAsset.id !== reviewId) setReviewId(reviewAsset.id)
@@ -347,30 +355,43 @@ function Shell() {
       const start = allAssets.findIndex((asset) => asset.id === from)
       for (let offset = 1; offset < count; offset += 1) {
         const asset = allAssets[(start + direction * offset + count * 2) % count]
-        // Going back also shows what was just checked.
-        if (needsReview(asset) || (direction < 0 && !unsureOnly)) return asset
+        // Going back also shows what was just approved.
+        if (inScope(asset) || (direction < 0 && reviewScope === 'waiting')) return asset
       }
       return null
     },
-    [allAssets, needsReview, unsureOnly],
+    [allAssets, inScope, reviewScope],
   )
   const reviewNext = useMemo(() => reviewAfter(reviewAsset?.id ?? null), [reviewAfter, reviewAsset])
   const reviewStep = useCallback(
     (direction: -1 | 1) => {
       const next = reviewAfter(reviewAsset?.id ?? null, direction)
       if (next) setReviewId(next.id)
+      // Nothing left past one that no longer belongs here: say so.
+      else if (reviewAsset && !inScope(reviewAsset)) setReviewId(null)
     },
-    [reviewAfter, reviewAsset],
+    [inScope, reviewAfter, reviewAsset],
   )
-  const reviewChecked = useCallback(() => {
+  const approveReference = useCallback(() => {
     if (!reviewAsset) return
     setReviewId(reviewNext?.id ?? null)
     void saveDetails(reviewAsset.id, { checked: true }).then((problem) => {
-      if (!problem) return
+      if (!problem) {
+        say(`Approved ${reviewAsset.label}`, true)
+        return
+      }
       say(problem)
       setReviewId(reviewAsset.id)
     })
   }, [reviewAsset, reviewNext, saveDetails, say])
+  /** It stays on screen, now shown as waiting. */
+  const unapproveReference = useCallback(() => {
+    if (!reviewAsset) return
+    setReviewId(reviewAsset.id)
+    void saveDetails(reviewAsset.id, { checked: false }).then((problem) =>
+      problem ? say(problem) : say(`Unapproved ${reviewAsset.label}`, true),
+    )
+  }, [reviewAsset, saveDetails, say])
   const inboxCount = captures.filter(
     (item) => item.status === 'needs-review' || item.status === 'failed',
   ).length
@@ -843,21 +864,23 @@ function Shell() {
       firstRunPage ?? (
         <Reviewer
           asset={reviewAsset}
+          state={reviewAsset ? reviewState(reviewAsset) : 'waiting'}
           claims={(reviewAsset && claims.get(reviewAsset.id)) || []}
           upcoming={reviewNext}
-          checked={checkedCount}
+          approved={approvedCount}
           total={allAssets.length}
-          unsureOnly={unsureOnly}
+          scope={reviewScope}
           unsureCount={claims.size}
-          onUnsureOnly={(on) => {
-            setUnsureOnly(on)
+          onScope={(scope) => {
+            setReviewScope(scope)
             setReviewId(null)
           }}
           failed={failedReview}
           onRetry={(items) =>
             void retryReview(items).then((problem) => say(problem ?? 'Queued for the next agent batch'))
           }
-          onChecked={reviewChecked}
+          onApprove={approveReference}
+          onUnapprove={unapproveReference}
           onStep={reviewStep}
           onUndo={undo}
           undoLabel={lastChange?.label ?? null}
