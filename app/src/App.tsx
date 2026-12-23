@@ -27,6 +27,8 @@ import { assetKind, countKinds, shuffleRank, type KindFilter } from './field/kin
 import { buildSearchIndex, searchAssets } from './field/search'
 import { fetchSimilar, writeBackup, type IngestResponse } from './data/client'
 import { stageEntrance, type Entrance } from './lib/entrance'
+import { UpdateToast } from './lib/UpdateToast'
+import { watchForUpdates } from './lib/updates'
 import { ConfirmDelete } from './lib/ConfirmDelete'
 import { useAssetAnalysis } from './data/hooks'
 import { isTauri } from './lib/platform'
@@ -126,6 +128,7 @@ function Shell() {
 
   const expanded = isExpandedPage(navPage)
   const sidecar = useSidecarInfo()
+  useEffect(watchForUpdates, [])
   const serviceDown =
     sidecar.status === 'failed' || (sidecar.status === 'external' && libraryUnreachable)
 
@@ -1051,6 +1054,8 @@ function Shell() {
           onClose={() => setDeleting(null)}
         />
       ) : null}
+
+      <UpdateToast />
 
       {toast ? (
         <div className="fv-toast" role="status" aria-live="polite">

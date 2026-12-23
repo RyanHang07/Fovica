@@ -1,3 +1,5 @@
+mod updates;
+
 use std::{
   env,
   io::{BufRead, BufReader},
@@ -525,7 +527,14 @@ pub fn run() {
       }
     }))
     .manage(SidecarState::default())
-    .invoke_handler(tauri::generate_handler![sidecar_info, sidecar_restart, mcp_command])
+    .invoke_handler(tauri::generate_handler![
+      sidecar_info,
+      sidecar_restart,
+      mcp_command,
+      updates::update_state,
+      updates::choose_update_folder,
+      updates::install_update,
+    ])
     .plugin(tauri_plugin_dialog::init())
     .setup(|app| {
       if cfg!(debug_assertions) {

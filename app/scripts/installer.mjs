@@ -1,7 +1,11 @@
 // Builds the Windows installer: npm run installer
 // Packs the service first; `--keep-pack` reuses sidecar/dist/service.
 // Anything else is passed to `tauri build`.
+// Raise "version" in package.json first: an installed Fovica only offers a
+// newer one. The checksum is written last and marks the installer as finished.
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { createReadStream, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -9,6 +13,10 @@ import { fileURLToPath } from 'node:url'
 const app = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const root = path.resolve(app, '..')
 const args = process.argv.slice(2)
+
+const { version } = JSON.parse(readFileSync(path.join(app, 'package.json'), 'utf8'))
+const installer = path.join(app, `src-tauri/target/release/bundle/nsis/Fovica_${version}_x64-setup.exe`)
+rmSync(`${installer}.sha256`, { force: true })
 
 function run(command, commandArgs, env = process.env) {
   const { status, error } = spawnSync(command, commandArgs, { cwd: app, env, stdio: 'inherit' })
@@ -36,3 +44,7 @@ run(
   ],
   { ...process.env, CARGO_ENCODED_RUSTFLAGS: flags.join('\x1f') },
 )
+
+const hash = createHash('sha256')
+for await (const chunk of createReadStream(installer)) hash.update(chunk)
+writeFileSync(`${installer}.sha256`, `${hash.digest('hex')}  ${path.basename(installer)}\n`)

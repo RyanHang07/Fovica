@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
+  ArrowsClockwise,
   Brain,
   Check,
   CheckCircle,
@@ -18,6 +19,7 @@ import {
 } from '@phosphor-icons/react'
 import type { AppSettings, FacetDef, MotionPreference } from '../types'
 import { isTauri } from '../lib/platform'
+import { checkForUpdate, chooseUpdateFolder, installUpdate, useUpdates } from '../lib/updates'
 import './Settings.css'
 
 export interface SettingsProps {
@@ -39,6 +41,7 @@ type SectionId =
   | 'taxonomy'
   | 'backup'
   | 'local'
+  | 'updates'
 
 const SECTIONS: { id: SectionId; label: string; Icon: typeof SlidersHorizontal }[] = [
   { id: 'model', label: 'Model and provider', Icon: SlidersHorizontal },
@@ -49,6 +52,7 @@ const SECTIONS: { id: SectionId; label: string; Icon: typeof SlidersHorizontal }
   { id: 'taxonomy', label: 'Taxonomy', Icon: TreeStructure },
   { id: 'backup', label: 'Export and backup', Icon: DownloadSimple },
   { id: 'local', label: 'Local-only mode', Icon: LockSimple },
+  { id: 'updates', label: 'Version and updates', Icon: ArrowsClockwise },
 ]
 
 const SECTION_COPY: Record<SectionId, { kicker: string; title: string; lede: string }> = {
@@ -91,6 +95,11 @@ const SECTION_COPY: Record<SectionId, { kicker: string; title: string; lede: str
     kicker: 'Settings / 08',
     title: 'Local-only mode',
     lede: 'The switch that stops every agent call. Enrichment waits until you turn it off.',
+  },
+  updates: {
+    kicker: 'Settings / 09',
+    title: 'Version and updates',
+    lede: 'Fovica looks for new versions in a folder on this computer. Nothing is downloaded.',
   },
 }
 
@@ -169,6 +178,59 @@ function modelOptionsFor(provider: string, currentModel: string) {
 const SIDEBAR_PREVIEW_GAP = 12
 /** Below this the sidebar stops shrinking; a very short window scrolls the page. */
 const SIDEBAR_MIN_HEIGHT = 160
+
+function UpdatesSection() {
+  const { state, installing, error } = useUpdates()
+  const status = !state
+    ? 'Updates work in the installed app.'
+    : !state.folder
+      ? 'Choose the folder where new installers are saved.'
+      : state.missing
+        ? 'This folder can’t be opened. Choose it again.'
+        : state.available
+          ? `Fovica ${state.available} is ready. The app closes, updates and opens again.`
+          : 'You have the newest version in this folder.'
+  return (
+    <>
+      <dl className="settings-privacy-list">
+        <div>
+          <dt>Version</dt>
+          <dd>{state?.version ?? 'Development'}</dd>
+        </div>
+        <div>
+          <dt>Update folder</dt>
+          <dd>{state?.folder ?? 'None'}</dd>
+        </div>
+        <div>
+          <dt>Status</dt>
+          <dd role="status">{installing ? 'Checking the installer, then restarting…' : (error ?? status)}</dd>
+        </div>
+      </dl>
+      {state ? (
+        <div className="settings-update-actions">
+          {state.available ? (
+            <button
+              type="button"
+              className="settings-button"
+              disabled={installing}
+              onClick={() => void installUpdate()}
+            >
+              Update to {state.available}
+            </button>
+          ) : null}
+          {state.folder ? (
+            <button type="button" className="settings-button" onClick={() => void checkForUpdate()}>
+              Check now
+            </button>
+          ) : null}
+          <button type="button" className="settings-button" onClick={() => void chooseUpdateFolder()}>
+            {state.folder ? 'Change folder' : 'Choose folder'}
+          </button>
+        </div>
+      ) : null}
+    </>
+  )
+}
 
 function SwitchRow(props: {
   id: string
@@ -642,6 +704,8 @@ export function Settings({ settings, facets, onChange, onExport, localOnlyError 
         </>
       )
     }
+
+    if (active === 'updates') return <UpdatesSection />
 
     if (active === 'depth') {
       return (

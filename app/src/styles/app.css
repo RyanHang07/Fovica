@@ -108,6 +108,73 @@ img {
   color: var(--bg);
 }
 
+/* A newer installer is ready. Bottom right, clear of the centred messages. */
+.fv-update {
+  position: fixed;
+  right: 36px;
+  bottom: 36px;
+  z-index: 79;
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  max-width: min(420px, calc(100vw - 72px));
+  padding: 12px 12px 12px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: var(--text-13);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 0.35);
+  animation: fv-update-in 320ms var(--ease-out) both;
+}
+
+.fv-update p {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+}
+
+.fv-update strong {
+  font-weight: 600;
+}
+
+.fv-update p span {
+  color: var(--ink-2);
+  font-size: var(--text-12);
+}
+
+.fv-toast-action:disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.fv-update-later {
+  appearance: none;
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-left: calc(var(--space-3) * -1);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.fv-update-later:hover {
+  color: var(--ink);
+}
+
+@keyframes fv-update-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+
 @keyframes fv-toast-in {
   from {
     opacity: 0;
