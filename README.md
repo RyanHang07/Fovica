@@ -44,7 +44,8 @@ docs/       brief, runtime agent spec, build plan
 # Once: the sidecar's own Python environment, with the tested versions
 python -m venv sidecar/.venv
 sidecar/.venv/Scripts/python -m pip install -r sidecar/requirements.lock -e "sidecar[test]"
-sidecar/.venv/Scripts/python -m playwright install chromium
+# Page captures use installed Microsoft Edge. Only without Edge:
+# sidecar/.venv/Scripts/python -m playwright install chromium
 
 # Once: the CLIP files (about 360 MB). This needs PyTorch, so it runs in its own environment
 python -m venv sidecar/.venv-export

@@ -37,10 +37,22 @@ Each step ends with a check. If a check fails, the step keeps what is there now.
    Weights are stored in 16 bits where that is exact, which loses nothing.
    Rounding all of them was tried and rejected: 28 of 250 references got
    different neighbours and 13 map links changed.
-2. **Capture with installed Edge.** All 42 capture-protection tests already
-   pass on Edge 159.
-   *Check:* the six comparison sites look the same as before, and a computer
-   without Edge gets a clear message.
+2. **Capture with installed Edge: done 2026-12-22.** Playwright's own Chromium
+   is only used where there is no Edge. With neither, the capture card says that
+   Edge is needed.
+
+   Edge on its own signed in with the Windows account and called SmartScreen,
+   Office, Bing and shopping services during a capture. `ingest/browser.py`
+   turns that off and refuses those hosts. Edge updates itself, so
+   `audit/capture_traffic.py` lists what a capture contacts; on Edge 159 that is
+   the page and the network's DNS service only. The cost: a page on
+   `www.bing.com` cannot be captured, and SmartScreen does not check pages.
+
+   Six library sites were captured in both browsers: metricdesign.no,
+   themostbeautifulswissbooks.com, eilidhduffy.com, mistral.ai,
+   drams.framer.website and domesiconcepthouse.cz. Size, page height and every
+   measured field match. The pictures match too, apart from videos, animations
+   and one slideshow that also change between two captures in one browser.
 3. **Pack the service.** Build it into one folder with its own Python, only
    the used packages, and the schema files. The app starts that program.
    *Check:* the full test suite against the packed service, on a Windows user

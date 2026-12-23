@@ -2,8 +2,8 @@
 
 Updated 2026-12-22. All stability and security findings from the
 [2026-12-22 audit](audit/2026-12-22-stability-security.md) are fixed except the
-installer, which has a [plan](installer-plan.md); its first step, running CLIP
-without PyTorch, is done. On that code: 217 sidecar
+installer, which has a [plan](installer-plan.md); its first two steps, running CLIP
+without PyTorch and capturing with installed Edge, are done. On that code: 219 sidecar
 tests, 77 browser tests, the eval gate, the scale gates at 250 and 500
 references, and a run of the real desktop app all pass. Older results below are
 kept as history.
@@ -134,7 +134,7 @@ Ingest pipelines:
   Pillow specimen preview.
 - PDFs: `pypdfium2` render at 150 DPI, first 50 pages, text extraction, page
   facts and the rendered page's palette/dHash.
-- URLs: scheme and private-IP checks, Playwright bundled Chromium capture at
+- URLs: scheme and private-IP checks, installed Edge through Playwright capture at
   1440×900 (viewport + page clipped to three screens), title/meta/h1 styles,
   palette and dHash. A private host or capture failure rejects the import.
 
@@ -277,7 +277,7 @@ Each slice ends in something visible or checkable.
   from the file. A font with no name table has no family fact; the display label
   may fall back to the filename, the fact never does.
 - PDF: per-page number/count/DPI/px, text character and word counts, has-text,
-  plus the rendered page's palette and dHash. URL: Playwright bundled Chromium at
+  plus the rendered page's palette and dHash. URL: installed Edge through Playwright at
   1440×900, a viewport PNG, the full page clipped to 2700 px, title/meta/canonical,
   computed h1 styles, palette and dHash. Private/loopback hosts are refused
   before launch and re-checked for redirects and subresources.
@@ -296,7 +296,7 @@ Each slice ends in something visible or checkable.
   succeeded (python.org clipped to 2700 px with h1 styles). The API returned
   facts for all 120 rows. Playwright remains 53/53 Vite-only.
 - **Open:** robots.txt is not consulted; a site that allows the request is
-  captured. Bundled Chromium must be installed once with
+  captured. Only a computer without Edge needs Chromium, installed once with
   `python -m playwright install chromium` (the dependency is declared).
 
 ### N4 — Answer surface (cluster card) — **Done**

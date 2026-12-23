@@ -307,7 +307,7 @@ def capture_completeness(meta: dict) -> dict:
 
 
 def capture_url(url: str, library: str, sha: str) -> dict:
-    """Capture a public URL with bundled Chromium. Raises on failure."""
+    """Capture a public URL with installed Edge. Raises on failure."""
     from .image import raster_meta
 
     base = os.path.join(library, "rendered", "web", sha)

@@ -2,15 +2,20 @@
 from __future__ import annotations
 
 import http.server
+import os
+import re
 import threading
 import time
+from types import SimpleNamespace
 
+import playwright
 import pytest
 
 from enrich_fixture import make_env
 from fovica import net
 from fovica.enrich import service
 from fovica.http import fetch
+from fovica.ingest import browser
 from fovica.ingest.browser import LOCAL_PATTERNS, public_page
 from fovica.ingest.robots import RobotsPolicy, _matches
 from fovica.ingest.url import canonical_url
@@ -110,12 +115,49 @@ def test_a_page_reaches_nothing_private(fake_public, patterns):
                     tab.wait_for_timeout(800)
                     title = tab.title()
             except Exception as exc:
-                if "Executable doesn't exist" in str(exc):
-                    pytest.skip("Chromium is not installed")
+                if str(exc) == browser.NO_BROWSER:
+                    pytest.skip("no browser is installed")
                 raise
         assert title == "ready"
         assert {"/go1", "/go2", "/go4"} <= set(site.hits)
         assert private.hits == []
+
+
+def test_edge_is_used_first_and_its_absence_is_explained():
+    tried = []
+
+    def launcher(missing):
+        def launch(channel, args, chromium_sandbox):
+            assert chromium_sandbox is True
+            tried.append(channel)
+            if channel in missing:
+                raise RuntimeError(missing[channel])
+            return channel or "bundled"
+
+        return SimpleNamespace(chromium=SimpleNamespace(launch=launch))
+
+    no_edge = "Chromium distribution 'msedge' is not found at C:\\\\msedge.exe"
+    no_chromium = "Failed to launch chromium because executable doesn't exist at C:\\\\chrome.exe"
+    assert browser._launch(launcher({}), []) == "msedge"
+    assert browser._launch(launcher({"msedge": no_edge}), []) == "bundled"
+    with pytest.raises(RuntimeError, match="needs Microsoft Edge"):
+        browser._launch(launcher({"msedge": no_edge, None: no_chromium}), [])
+    # Edge is there but broken: say so instead of quietly using another browser.
+    tried.clear()
+    with pytest.raises(RuntimeError, match="crashed"):
+        browser._launch(launcher({"msedge": "crashed"}), [])
+    assert tried == ["msedge"]
+
+
+def test_playwrights_own_switches_are_kept():
+    package = os.path.dirname(playwright.__file__)
+    bundle = os.path.join(package, "driver", "package", "lib", "coreBundle.js")
+    with open(bundle, encoding="utf-8") as handle:
+        block = re.search(r"disabledFeatures = \[(.*?)\n\s*\]", handle.read(), re.S).group(1)
+    code = re.sub(r"//.*", "", block)
+    theirs = set(re.findall(r"[\"'](\w+)[\"']", code))
+    assert len(theirs) > 5
+    assert theirs <= set(browser.DISABLED_FEATURES)
 
 
 def test_real_rules_refuse_this_machine(monkeypatch):

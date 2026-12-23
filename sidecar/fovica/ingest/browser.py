@@ -9,11 +9,17 @@ and workers. Three browser-wide controls cover them, with the sandbox on:
   of connection;
 - a proxy rule sends WebSockets to a closed port. Screenshots do not need them.
 
+Captures use the Microsoft Edge that Windows comes with. Left alone, Edge signs
+in with the Windows account and reports each visited page to SmartScreen, so
+both are off, and its own services are refused by name in case a later Edge
+renames a switch. `audit/capture_traffic.py` shows what it still contacts.
+
 One gap is accepted: a name that changes its address between the check and the
 connection is not caught.
 """
 from __future__ import annotations
 
+import re
 from contextlib import contextmanager
 from urllib.parse import quote, urlparse
 
@@ -37,6 +43,43 @@ LOCAL_PATTERNS = (
     "[fd*",
     "[fe80:*",
 )
+EDGE_SERVICES = (
+    "edge.microsoft.com",
+    "*.smartscreen.microsoft.com",
+    "login.live.com",
+    "login.microsoftonline.com",
+    "mss.office.com",
+    "substrate.office.com",
+    "www.bing.com",
+)
+# A second --disable-features replaces Playwright's own, so its list is
+# repeated here; a test compares the two when Playwright is upgraded.
+DISABLED_FEATURES = (
+    "AvoidUnnecessaryBeforeUnloadCheckSync",
+    "DestroyProfileOnBrowserClose",
+    "HttpsUpgrades",
+    "HttpsFirstBalancedModeAutoEnable",
+    "LensOverlay",
+    "MediaRouter",
+    "PaintHolding",
+    "SuppressFullscreenFromUnfocusedView",
+    "ThirdPartyStoragePartitioning",
+    "AvoidCorsURLLoaderRestartOnRedirect",
+    "TcpPortRandomizationWin",
+    "OptimizationHints",
+    "NetworkTimeServiceQuerying",
+    "AimEnabled",
+    "PreconnectToSearch",
+    "msForceBrowserSignIn",
+    "msEdgeUpdateLaunchServicesPreferredVersion",
+    # Fovica's own.
+    "msImplicitSignin",
+    "msSmartScreenProtection",
+)
+NO_BROWSER = (
+    "Capturing a page needs Microsoft Edge, which is not installed. "
+    "Install Edge, then try again."
+)
 _NO_WEBSOCKETS = (
     "function FindProxyForURL(url, host) {"
     ' return /^wss?:/i.test(url) ? "PROXY 127.0.0.1:9" : "DIRECT"; }'
@@ -44,10 +87,11 @@ _NO_WEBSOCKETS = (
 
 
 def launch_args(local_patterns=LOCAL_PATTERNS) -> list[str]:
-    rules = ",".join(f"MAP {pattern} ~NOTFOUND" for pattern in local_patterns)
+    rules = ",".join(f"MAP {pattern} ~NOTFOUND" for pattern in (*local_patterns, *EDGE_SERVICES))
     return [
         f"--host-resolver-rules={rules}",
         f"--proxy-pac-url=data:application/x-ns-proxy-autoconfig,{quote(_NO_WEBSOCKETS)}",
+        f"--disable-features={','.join(DISABLED_FEATURES)}",
         "--webrtc-ip-handling-policy=disable_non_proxied_udp",
     ]
 
@@ -88,15 +132,24 @@ def _guard(browser) -> None:
     session.send("Fetch.enable", {"patterns": [{"urlPattern": "*"}]})
 
 
+def _launch(playwright, args: list[str]):
+    """Installed Edge, or Playwright's own Chromium where there is no Edge."""
+    for channel in ("msedge", None):
+        try:
+            return playwright.chromium.launch(channel=channel, args=args, chromium_sandbox=True)
+        except Exception as exc:
+            if not re.search(r"is not found at|executable doesn't exist", str(exc), re.I):
+                raise
+    raise RuntimeError(NO_BROWSER)
+
+
 @contextmanager
 def public_page(viewport: dict, user_agent: str, local_patterns=LOCAL_PATTERNS):
     """A page in a fresh browser that can only reach public addresses."""
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(
-            args=launch_args(local_patterns), chromium_sandbox=True
-        )
+        browser = _launch(playwright, launch_args(local_patterns))
         try:
             _guard(browser)
             context = browser.new_context(
