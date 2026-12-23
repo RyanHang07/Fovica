@@ -105,5 +105,12 @@ def run_migrations(conn: sqlite3.Connection, schema_path: str) -> None:
     ):
         conn.execute(statement)
 
+    # 0008_review: what the user wrote or confirmed about a reference. `label`
+    # is always the title to show; `original_label` keeps the imported one once
+    # the user has changed it.
+    _add_column(conn, "assets", "original_label", "TEXT")
+    _add_column(conn, "assets", "note", "TEXT")
+    _add_column(conn, "assets", "checked_at", "TEXT")
+
     conn.execute(f"PRAGMA user_version = {schema_version(schema_path)}")
     conn.commit()

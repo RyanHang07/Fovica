@@ -75,7 +75,7 @@ async function widthOf(page: Page, selector: string) {
   return page.locator(selector).evaluate((el) => el.getBoundingClientRect().width)
 }
 
-for (const tab of ['Library', 'Clusters', 'Upload', 'Approve', 'Audit']) {
+for (const tab of ['Library', 'Clusters', 'Upload', 'Audit']) {
   test(`takeover: ${tab} expands the window and shrinks the map to the corner`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto('/')
@@ -266,15 +266,103 @@ test('clusters: clicking a group answers it, and its title renames it for good',
   await page.evaluate(() => localStorage.removeItem('fovica.cluster-names.v1'))
 })
 
-test('approve: the review queue accepts an item', async ({ page }) => {
+async function openApprove(page: Page) {
   await page.goto('/')
   await waitForMap(page)
-
   await page.getByRole('tab', { name: 'Approve' }).click()
-  const first = page.locator('.review-row').first()
-  await expect(first).toBeVisible()
-  await first.locator('.review-action--accept').click()
-  await expect(page.locator('.review-row[data-state="accepted"]').first()).toBeAttached()
+  const title = page.getByRole('textbox', { name: 'Title' })
+  await expect(title).toBeVisible()
+  // The picture needs the room, so the corner map steps aside.
+  await expect(page.locator('.fld-main')).toBeHidden()
+  return title
+}
+
+test('approve: Enter checks a reference, and every step can be undone', async ({ page }) => {
+  const title = await openApprove(page)
+  const count = page.locator('.review-count')
+  const claims = page.locator('.asset-claim')
+  await expect(count).toHaveText('0 of 120 checked')
+  await page.getByRole('button', { name: /^Unsure tags/ }).click()
+  await page.locator('.review-count').click()
+  const first = await title.inputValue()
+
+  // A adds the unsure tag, and the reference stays until Enter.
+  await expect(claims).toHaveCount(1)
+  const tag = (await page.locator('.asset-claim-label').innerText()).replace('?', '').trim()
+  const chip = page.locator('.asset-tag-chip', { hasText: new RegExp(`^${tag}$`) })
+  await expect(chip).toHaveCount(0)
+  await page.keyboard.press('a')
+  await expect(claims).toHaveCount(0)
+  await expect(chip).toHaveCount(1)
+  await expect(title).toHaveValue(first)
+
+  await page.keyboard.press('Enter')
+  await expect(count).toHaveText('1 of 120 checked')
+  await expect(title).not.toHaveValue(first)
+  await expect(title).toHaveCount(1)
+
+  // Checking settles what was left open on the next one.
+  await expect(claims).toHaveCount(1)
+  const second = await title.inputValue()
+  await page.keyboard.press('Enter')
+  await expect(count).toHaveText('2 of 120 checked')
+
+  await page.keyboard.press('Control+z')
+  await expect(count).toHaveText('1 of 120 checked')
+  await expect(title).toHaveValue(second)
+  await expect(claims).toHaveCount(1)
+  await page.keyboard.press('Control+z')
+  await expect(title).toHaveValue(first)
+  await page.keyboard.press('Control+z')
+  await expect(count).toHaveText('0 of 120 checked')
+  await expect(claims).toHaveCount(1)
+  await expect(chip).toHaveCount(0)
+})
+
+test('approve: a full facet names the tag it swaps, and R leaves a tag out', async ({ page }) => {
+  const title = await openApprove(page)
+  await page.getByRole('button', { name: /^Unsure tags/ }).click()
+  await page.locator('.review-count').click()
+  const swap = page.locator('.asset-claim-note', { hasText: 'replaces' })
+  for (let step = 0; step < 7 && !(await swap.count()); step += 1) await page.keyboard.press('ArrowRight')
+  await expect(swap).toHaveCount(1)
+  const old = (await swap.innerText()).split('replaces ')[1]
+  await expect(page.locator('.asset-tag-chip', { hasText: old })).toHaveCount(1)
+  await page.keyboard.press('a')
+  await expect(page.locator('.asset-tag-chip', { hasText: old })).toHaveCount(0)
+
+  const name = await title.inputValue()
+  await page.keyboard.press('ArrowRight')
+  await expect(title).not.toHaveValue(name)
+  const tags = await page.locator('.asset-tag-chip').allInnerTexts()
+  await page.keyboard.press('r')
+  await expect(page.locator('.asset-claim')).toHaveCount(0)
+  expect(await page.locator('.asset-tag-chip').allInnerTexts()).toEqual(tags)
+})
+
+test('approve: the title and note are saved, and the imported title can come back', async ({ page }) => {
+  const title = await openApprove(page)
+  const imported = await title.inputValue()
+  await title.fill('My own title')
+  await title.press('Enter')
+  await expect(page.locator('.asset-title-was')).toContainText(imported)
+  await page.getByRole('textbox', { name: 'Note' }).fill('Look at the edge')
+  // Leaving by the button saves the note and checks the reference.
+  await page.getByRole('button', { name: /Looks right/ }).click()
+  await expect(title).not.toHaveValue('My own title')
+
+  await page.getByRole('button', { name: 'Previous reference' }).click()
+  await expect(title).toHaveValue('My own title')
+  await expect(page.getByRole('textbox', { name: 'Note' })).toHaveValue('Look at the edge')
+  await page.getByRole('button', { name: 'Put back' }).click()
+  await expect(title).toHaveValue(imported)
+
+  // Typing never triggers a shortcut.
+  await title.fill('a r j')
+  await expect(page.locator('.review-count')).toHaveText('1 of 120 checked')
+  await title.press('Escape')
+  await expect(title).toHaveValue(imported)
+  await expect(page.locator('.review')).toBeVisible()
 })
 
 test('audit: library stats on the expanded page', async ({ page }) => {
@@ -1091,7 +1179,7 @@ test('tags: add from known values, remove, and step to the next reference withou
   await expect(position).toHaveText('1 of 120')
 
   // T puts the cursor in the tag box.
-  await page.locator('.asset-title').click()
+  await page.locator('.asset-source-line').click()
   await page.keyboard.press('t')
   const box = page.getByRole('combobox', { name: 'Add a tag' })
   await expect(box).toBeFocused()
@@ -1134,7 +1222,7 @@ test('tags: add from known values, remove, and step to the next reference withou
   await expect(box).toBeFocused()
 
   // J and K step from anywhere outside a text field.
-  await page.locator('.asset-title').click()
+  await page.locator('.asset-source-line').click()
   await page.keyboard.press('j')
   await expect(position).toHaveText('3 of 120')
   await page.keyboard.press('k')

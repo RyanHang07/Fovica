@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react'
@@ -32,8 +33,11 @@ import {
   ingestPaths,
   ingestUrls,
   isSuspect,
+  restoreReview,
   retryReviewJobs,
+  saveAssetDetails,
   submitReviewVerdict,
+  type AssetDetails,
   type IngestResponse,
 } from '../data/client'
 import { clusterName, originalClusterQuery, saveClusterName } from '../lib/clusterNames'
@@ -111,7 +115,7 @@ interface MapStateValue {
   clearQuery: () => void
   selectNode: (assetId: string | null) => void
   hoverNode: (assetId: string | null) => void
-  /** Let a suspect capture count in answers. Resolves like the review mutations. */
+  /** Let a suspect capture count in answers. Resolves like `judgeClaim`. */
   approveCapture: (assetId: string) => Promise<string | null>
   /** The service answered at least once, but does not any more. */
   libraryUnreachable: boolean
@@ -120,29 +124,16 @@ interface MapStateValue {
   setSettings: (next: Partial<AppSettings>) => void
   /** Why the last local-only change was not saved. */
   localOnlyError: string | null
-  /** Review mutations resolve to null once saved, or to a short reason the
-      UI shows when the change was refused or never reached the library. */
-  acceptReview: (item: ReviewItem) => Promise<string | null>
-  rejectReview: (item: ReviewItem) => Promise<string | null>
-  acceptAll: (items: ReviewItem[]) => Promise<string | null>
-  rejectAll: (items: ReviewItem[]) => Promise<string | null>
-  editReview: (change: {
-    assetId: string
-    facet: FacetName
-    fromValue?: string
-    toValue?: string
-  }) => Promise<string | null>
-  retryReview: (item: ReviewItem) => void
-  reviewVerdict: (claim: {
-    assetId: string
-    facet: FacetName
-    value: string
-    verdict: 'accepted' | 'rejected'
-  }) => Promise<string | null>
+  /** Add an open claim as a tag, or turn it down. Resolves to null once saved,
+      or to a short reason the UI shows when it was not. */
+  judgeClaim: (item: ReviewItem, verdict: 'accepted' | 'rejected') => Promise<string | null>
+  retryReview: (items: ReviewItem[]) => Promise<string | null>
+  /** Save a title, a note or the checked mark. Shown at once, put back if refused. */
+  saveDetails: (assetId: string, details: AssetDetails) => Promise<string | null>
   /** Tag edits made in this session, laid over the library until it refetches. */
   tagEdits: Record<string, TagFacets>
   /** Add, remove or swap one tag on a reference. A full facet swaps its last
-      value for the new one. Resolves like the review mutations. */
+      value for the new one. Resolves like `judgeClaim`. */
   editTags: (
     assetId: string,
     facet: FacetName,
@@ -155,17 +146,56 @@ interface MapStateValue {
     facet: FacetName,
     change: { add?: string; remove?: string },
   ) => Promise<{ problem: string | null; changed: number; full: number }>
-  /** The last tag change, single or batch, that Undo would reverse. */
-  lastTagChange: { label: string } | null
-  /** Reverse the last tag change. Resolves with what was undone, or the reason
-      nothing was. */
-  undoTagChange: () => Promise<{ problem: string | null; label: string | null }>
+  /** The last saved change, which Undo reverses. Earlier ones follow it. */
+  lastChange: { label: string } | null
+  /** Reverse the last change. Resolves with what was undone and on which
+      reference, or the reason nothing was. */
+  undoChange: () => Promise<UndoOutcome>
   retryCapture: (id: string) => void
   addCapture: (capture: CaptureItem) => void
   /** Import any mix of local paths and URLs; refreshes the library on success. */
   importPaths: (paths: string[]) => Promise<IngestResponse>
   /** Capture a URL and keep the Inbox card in sync with the result. */
   captureUrl: (url: string) => Promise<void>
+}
+
+export interface UndoOutcome {
+  problem: string | null
+  label: string | null
+  assetId: string | null
+}
+
+interface Change {
+  label: string
+  /** The one reference it touched; null for a batch. */
+  assetId: string | null
+  /** Resolves to null once put back, or to the reason it was not. */
+  undo: () => Promise<string | null>
+}
+
+const UNREACHABLE = "Couldn't reach the library. Nothing was saved."
+/** Enough to walk back a long sitting without keeping every row forever. */
+const HISTORY_LIMIT = 200
+
+type OwnDetails = Pick<Asset, 'label' | 'originalLabel' | 'note' | 'checkedAt'>
+
+/** What a saved title, note or checked mark makes of a reference. Mirrors the
+    sidecar, so the change shows before it answers. */
+function withDetails(asset: Asset, details: AssetDetails): OwnDetails {
+  const next: OwnDetails = {
+    label: asset.label,
+    originalLabel: asset.originalLabel ?? null,
+    note: asset.note ?? null,
+    checkedAt: asset.checkedAt ?? null,
+  }
+  if (details.label !== undefined) {
+    const imported = asset.originalLabel ?? asset.label
+    next.label = details.label.trim().replace(/\s+/g, ' ') || imported
+    next.originalLabel = next.label === imported ? null : imported
+  }
+  if (details.note !== undefined) next.note = details.note.trim() || null
+  if (details.checked !== undefined) next.checkedAt = details.checked ? new Date().toISOString() : null
+  return next
 }
 
 const MapStateContext = createContext<MapStateValue | null>(null)
@@ -236,7 +266,19 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
   // library is an empty library, and the first-run path explains what to do.
   const fixtureActive = import.meta.env.DEV && !sidecarActive && !forceEmpty
   const fallback = fixtureActive ? loadFallback() : EMPTY_LIBRARY
-  const allAssets: Asset[] = sidecarActive ? (sidecarAssets as Asset[]) : fallback.assets
+  const loadedAssets: Asset[] = sidecarActive ? (sidecarAssets as Asset[]) : fallback.assets
+  // Titles, notes and checked marks saved in this session, laid over the
+  // library so they show before it refetches.
+  const [ownDetails, setOwnDetails] = useState<Record<string, OwnDetails>>({})
+  const allAssets = useMemo(
+    () =>
+      Object.keys(ownDetails).length
+        ? loadedAssets.map((asset) =>
+            ownDetails[asset.id] ? { ...asset, ...ownDetails[asset.id] } : asset,
+          )
+        : loadedAssets,
+    [loadedAssets, ownDetails],
+  )
   // Only a settled, empty result counts as empty. While the first response is in
   // flight the UI shows a loading line instead of a premature first run.
   // A service that cannot be reached says nothing about the library either.
@@ -558,7 +600,7 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
           queryClient.invalidateQueries({ queryKey: ['assets'] })
           return null
         })
-        .catch(() => "Couldn't reach the library. Nothing was saved."),
+        .catch(() => UNREACHABLE),
     [queryClient],
   )
 
@@ -591,189 +633,59 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
       .catch(() => setLocalOnlyError('Not saved. Fovica’s local service did not answer.'))
   }, [])
 
-  /** Apply a review mutation's answer. Resolves to null when everything was
-      saved, or to a short reason the UI can show when something was not. */
-  const settle = useCallback(
-    (request: Promise<ReviewQueueResponse>): Promise<string | null> =>
-      request
-        .then((queue) => {
-          setReviewItems(queue.items)
-          queryClient.invalidateQueries({ queryKey: ['assets'] })
-          const refused = queue.errors?.[0]
-          return refused ? `Not saved: ${refused.error}` : null
-        })
-        .catch(() => "Couldn't reach the library. Nothing was saved."),
+  const [tagEdits, setTagEdits] = useState<Record<string, TagFacets>>({})
+  const [history, setHistory] = useState<Change[]>([])
+  const remember = useCallback(
+    (change: Change) => setHistory((current) => [...current.slice(1 - HISTORY_LIMIT), change]),
+    [],
+  )
+
+  /** Show a review answer: the queue, and the tags the sidecar settled on. */
+  const applyReview = useCallback(
+    (queue: ReviewQueueResponse) => {
+      setReviewItems(queue.items)
+      setTagEdits((current) => ({ ...current, ...queue.facets }))
+      queryClient.invalidateQueries({ queryKey: ['assets'] })
+    },
     [queryClient],
   )
 
-  const acceptReview = useCallback(
-    (item: ReviewItem) => {
-      if (!item.facet) return Promise.resolve(null)
-      if (!sidecarActive) {
-        setReviewItems((items) =>
-          items.map((current) =>
-            current.id === item.id ? { ...current, state: 'accepted' } : current,
-          ),
-        )
-        return Promise.resolve(null)
-      }
-      return settle(submitReviewVerdict([
-        {
-          assetId: item.assetId,
-          facet: item.facet as FacetName,
-          value: item.value,
-          verdict: 'accepted',
-          overrideFact: item.category === 'conflict',
-        },
-      ]))
-    },
-    [settle, sidecarActive],
-  )
-
-  const rejectReview = useCallback(
-    (item: ReviewItem) => {
-      if (!item.facet) return Promise.resolve(null)
-      if (!sidecarActive) {
-        setReviewItems((items) =>
-          items.map((current) =>
-            current.id === item.id ? { ...current, state: 'rejected' } : current,
-          ),
-        )
-        return Promise.resolve(null)
-      }
-      return settle(submitReviewVerdict([
-        {
-          assetId: item.assetId,
-          facet: item.facet as FacetName,
-          value: item.value,
-          verdict: 'rejected',
-        },
-      ]))
-    },
-    [settle, sidecarActive],
-  )
-
-  const reviewMany = useCallback(
-    (items: ReviewItem[], verdict: 'accepted' | 'rejected') => {
-      const claims = items
-        .filter((item) => item.facet && item.state === 'pending')
-        .map((item) => ({
-          assetId: item.assetId,
-          facet: item.facet as FacetName,
-          value: item.value,
-          verdict,
-          overrideFact: verdict === 'accepted' && item.category === 'conflict',
-        }))
-      if (!claims.length) return Promise.resolve(null)
-      if (!sidecarActive) {
-        setReviewItems((current) =>
-          current.map((item) =>
-            claims.some(
-              (claim) =>
-                claim.assetId === item.assetId &&
-                claim.facet === item.facet &&
-                claim.value === item.value,
-            )
-              ? { ...item, state: verdict }
-              : item,
-          ),
-        )
-        return Promise.resolve(null)
-      }
-      return settle(submitReviewVerdict(claims))
-    },
-    [settle, sidecarActive],
-  )
-
-  const acceptAll = useCallback(
-    (items: ReviewItem[]) => reviewMany(items, 'accepted'),
-    [reviewMany],
-  )
-  const rejectAll = useCallback(
-    (items: ReviewItem[]) => reviewMany(items, 'rejected'),
-    [reviewMany],
-  )
-
-  const editReview = useCallback(
-    (change: { assetId: string; facet: FacetName; fromValue?: string; toValue?: string }) => {
-      if (!sidecarActive) {
-        setReviewItems((items) =>
-          items.map((item) => {
-            if (item.assetId !== change.assetId || item.facet !== change.facet) return item
-            if (change.fromValue && item.value !== change.fromValue) return item
-            if (change.toValue) {
-              return {
-                ...item,
-                value: change.toValue,
-                valueLabel: valueLabel(change.facet, change.toValue),
-                state: 'pending',
-              }
-            }
-            return { ...item, state: 'rejected' }
-          }),
-        )
-        return Promise.resolve(null)
-      }
-      return settle(editReviewValue([change]))
-    },
-    [settle, sidecarActive],
+  const restore = useCallback(
+    (undo: unknown[]) =>
+      restoreReview(undo)
+        .then((queue) => {
+          applyReview(queue)
+          return null
+        })
+        .catch(() => UNREACHABLE),
+    [applyReview],
   )
 
   const retryReview = useCallback(
-    (item: ReviewItem) => {
+    (items: ReviewItem[]) => {
+      const jobs = items.map((item) => item.jobId).filter((id): id is string => Boolean(id))
       if (!sidecarActive) {
-        // The fixture has no job queue to lease; drop the row so Retry reads as
-        // a real requeue rather than a no-op.
-        setReviewItems((items) =>
-          items.filter(
-            (current) => !(current.jobId && item.jobId && current.jobId === item.jobId),
-          ),
-        )
+        // The fixture has no job queue; dropping the rows is what a requeue looks like.
+        setReviewItems((current) => current.filter((item) => !item.jobId || !jobs.includes(item.jobId)))
         return Promise.resolve(null)
       }
-      if (!item.jobId) return
-      void retryReviewJobs([item.jobId])
-        .then((queue) => setReviewItems(queue.items))
-        .catch(() => undefined)
+      return retryReviewJobs(jobs)
+        .then((queue) => {
+          setReviewItems(queue.items)
+          return null
+        })
+        .catch(() => UNREACHABLE)
     },
     [sidecarActive],
   )
-
-  const reviewVerdict = useCallback(
-    (claim: {
-      assetId: string
-      facet: FacetName
-      value: string
-      verdict: 'accepted' | 'rejected'
-    }) => {
-      if (!sidecarActive) {
-        setReviewItems((items) =>
-          items.map((item) =>
-            item.assetId === claim.assetId &&
-            item.facet === claim.facet &&
-            item.value === claim.value
-              ? { ...item, state: claim.verdict }
-              : item,
-          ),
-        )
-        return Promise.resolve(null)
-      }
-      return settle(submitReviewVerdict([claim]))
-    },
-    [settle, sidecarActive],
-  )
-
-  const [tagEdits, setTagEdits] = useState<Record<string, TagFacets>>({})
-  const [lastTagChange, setLastTagChange] = useState<{
-    label: string
-    records: TagEditRecord[]
-  } | null>(null)
 
   /** Show the records at once, save them as one request, and put back any
       reference the library refused. Resolves with the first refusal and the
       records that were saved. */
   const applyTagRecords = useCallback(
-    (records: TagEditRecord[]): Promise<{ problem: string | null; saved: TagEditRecord[] }> => {
+    (
+      records: TagEditRecord[],
+    ): Promise<{ problem: string | null; saved: TagEditRecord[]; undo: Change['undo'] }> => {
       const write = (pick: (record: TagEditRecord) => string[], subset: TagEditRecord[]) =>
         setTagEdits((current) => {
           const next = { ...current }
@@ -783,12 +695,12 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
           return next
         })
       write((record) => record.after, records)
-      const changes = records.flatMap(recordToChanges)
-      if (!sidecarActive) {
-        for (const change of changes) void editReview(change)
-        return Promise.resolve({ problem: null, saved: records })
+      const revert = () => {
+        write((record) => record.before, records)
+        return Promise.resolve(null)
       }
-      return editReviewValue(changes)
+      if (!sidecarActive) return Promise.resolve({ problem: null, saved: records, undo: revert })
+      return editReviewValue(records.flatMap(recordToChanges))
         .then((queue) => {
           setReviewItems(queue.items)
           queryClient.invalidateQueries({ queryKey: ['assets'] })
@@ -799,14 +711,15 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
           return {
             problem: first ? `Not saved: ${first.error}` : null,
             saved: records.filter((record) => !refused.has(record.assetId)),
+            undo: () => restore(queue.undo ?? []),
           }
         })
         .catch(() => {
-          write((record) => record.before, records)
-          return { problem: "Couldn't reach the library. Nothing was saved.", saved: [] }
+          void revert()
+          return { problem: UNREACHABLE, saved: [], undo: revert }
         })
     },
-    [editReview, queryClient, sidecarActive],
+    [queryClient, restore, sidecarActive],
   )
 
   const currentAsset = useCallback(
@@ -825,12 +738,117 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
       if (!record) return Promise.resolve(null)
       const value = change.add ?? change.remove ?? ''
       const label = `${change.add ? 'Added' : 'Removed'} ${valueLabel(facet, value)}`
-      return applyTagRecords([record]).then(({ problem, saved }) => {
-        if (saved.length) setLastTagChange({ label, records: saved })
+      return applyTagRecords([record]).then(({ problem, saved, undo }) => {
+        if (saved.length) remember({ label, assetId, undo })
         return problem
       })
     },
-    [applyTagRecords, currentAsset],
+    [applyTagRecords, currentAsset, remember],
+  )
+
+  const judgeClaim = useCallback(
+    (item: ReviewItem, verdict: 'accepted' | 'rejected') => {
+      const asset = currentAsset(item.assetId)
+      if (!item.facet || !asset) return Promise.resolve(null)
+      const { assetId, facet, value } = item
+      const label = `${verdict === 'accepted' ? 'Added' : 'Left out'} ${valueLabel(facet, value)}`
+      if (!sidecarActive) {
+        const record = verdict === 'accepted' ? planTagEdit(asset, facet, { add: value }) : null
+        const show = (values: string[]) =>
+          setTagEdits((current) => ({ ...current, [assetId]: { ...current[assetId], [facet]: values } }))
+        if (record) show(record.after)
+        setReviewItems((items) => items.filter((entry) => entry.id !== item.id))
+        remember({
+          label,
+          assetId,
+          undo: () => {
+            if (record) show(record.before)
+            setReviewItems((items) => [item, ...items])
+            return Promise.resolve(null)
+          },
+        })
+        return Promise.resolve(null)
+      }
+      return submitReviewVerdict([
+        { assetId, facet, value, verdict, overrideFact: item.category === 'conflict' },
+      ])
+        .then((queue) => {
+          applyReview(queue)
+          const refused = queue.errors?.[0]
+          if (refused) return `Not saved: ${refused.error}`
+          remember({ label, assetId, undo: () => restore(queue.undo ?? []) })
+          return null
+        })
+        .catch(() => UNREACHABLE)
+    },
+    [applyReview, currentAsset, remember, restore, sidecarActive],
+  )
+
+  // Read when a save runs, so an Undo built earlier still sees today's library.
+  const assetsRef = useRef(allAssets)
+  useEffect(() => {
+    assetsRef.current = allAssets
+  }, [allAssets])
+
+  /** Checking a reference settles its open claims, so the queue follows it. */
+  const writeDetails = useCallback(
+    (assetId: string, details: AssetDetails): Promise<string | null> => {
+      const asset = assetsRef.current.find((entry) => entry.id === assetId)
+      if (!asset) return Promise.resolve('That reference is no longer in the library.')
+      const show = (own: OwnDetails) => setOwnDetails((current) => ({ ...current, [assetId]: own }))
+      show(withDetails(asset, details))
+      if (!sidecarActive) return Promise.resolve(null)
+      return saveAssetDetails(assetId, details)
+        .then(() => {
+          queryClient.invalidateQueries({ queryKey: ['assets'] })
+          if (details.checked !== undefined) {
+            fetchReviewQueue()
+              .then((queue) => setReviewItems(queue.items))
+              .catch(() => {
+                // The change is saved; the next poll brings the queue.
+              })
+          }
+          return null
+        })
+        .catch(() => {
+          show(withDetails(asset, {}))
+          return UNREACHABLE
+        })
+    },
+    [queryClient, sidecarActive],
+  )
+
+  const saveDetails = useCallback(
+    (assetId: string, details: AssetDetails) => {
+      const asset = assetsRef.current.find((entry) => entry.id === assetId)
+      if (!asset) return Promise.resolve('That reference is no longer in the library.')
+      const next = withDetails(asset, details)
+      const before: AssetDetails = {}
+      if (next.label !== asset.label) before.label = asset.label
+      if (next.note !== (asset.note ?? null)) before.note = asset.note ?? ''
+      if (details.checked !== undefined && details.checked !== Boolean(asset.checkedAt)) {
+        before.checked = Boolean(asset.checkedAt)
+      }
+      // Checking again still settles claims a later run added.
+      if (!Object.keys(before).length && !details.checked) return Promise.resolve(null)
+      const label =
+        details.checked !== undefined
+          ? `${details.checked ? 'Checked' : 'Unchecked'} ${asset.label}`
+          : before.label !== undefined
+            ? 'Changed the title'
+            : 'Changed the note'
+      return writeDetails(assetId, details).then((problem) => {
+        if (!problem && Object.keys(before).length) {
+          remember({
+            label,
+            assetId,
+            undo: () => writeDetails(assetId, before),
+          })
+        }
+        return problem
+      })
+    },
+    [remember, writeDetails],
   )
 
   const editTagsMany = useCallback(
@@ -841,21 +859,26 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
       const value = valueLabel(facet, change.add ?? change.remove ?? '')
       const count = `${records.length} reference${records.length === 1 ? '' : 's'}`
       const label = change.add ? `Added ${value} to ${count}` : `Removed ${value} from ${count}`
-      return applyTagRecords(records).then(({ problem, saved }) => {
-        if (saved.length) setLastTagChange({ label, records: saved })
+      return applyTagRecords(records).then(({ problem, saved, undo }) => {
+        if (saved.length) remember({ label, assetId: null, undo })
         return { problem, changed: saved.length, full }
       })
     },
-    [applyTagRecords, currentAsset],
+    [applyTagRecords, currentAsset, remember],
   )
 
-  const undoTagChange = useCallback(() => {
-    if (!lastTagChange) return Promise.resolve({ problem: null, label: null })
-    const { label, records } = lastTagChange
-    setLastTagChange(null)
-    const inverse = records.map((record) => ({ ...record, before: record.after, after: record.before }))
-    return applyTagRecords(inverse).then(({ problem }) => ({ problem, label }))
-  }, [applyTagRecords, lastTagChange])
+  const lastEntry = history.at(-1) ?? null
+  const undoChange = useCallback((): Promise<UndoOutcome> => {
+    if (!lastEntry) return Promise.resolve({ problem: null, label: null, assetId: null })
+    const { label, assetId, undo } = lastEntry
+    setHistory((current) => current.filter((change) => change !== lastEntry))
+    return undo().then((problem) => {
+      // Not put back, so it can be tried again.
+      if (problem) setHistory((current) => [...current, lastEntry])
+      return { problem, label, assetId }
+    })
+  }, [lastEntry])
+  const lastChange = useMemo(() => (lastEntry ? { label: lastEntry.label } : null), [lastEntry])
 
   const retryCapture = useCallback(
     (id: string) => {
@@ -900,18 +923,14 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
     libraryUnreachable,
     setSettings,
     localOnlyError,
-    acceptReview,
-    rejectReview,
-    acceptAll,
-    rejectAll,
-    editReview,
+    judgeClaim,
     retryReview,
-    reviewVerdict,
+    saveDetails,
     tagEdits,
     editTags,
     editTagsMany,
-    lastTagChange: lastTagChange ? { label: lastTagChange.label } : null,
-    undoTagChange,
+    lastChange,
+    undoChange,
     retryCapture,
     addCapture,
     importPaths,

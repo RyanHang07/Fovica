@@ -1,9 +1,13 @@
 """Assets endpoints."""
+import glob
 import os
 import json
 import mimetypes
+import re
+from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 
 from ..db.connection import write_lock
 
@@ -58,6 +62,30 @@ def get_asset(asset_id: str, request: Request):
         asset["thumbnail"] = f"/api/v1/thumbnails/{asset_id}"
     asset["facts"] = repo.facts_for(asset_id)
     return asset
+
+
+class AssetDetails(BaseModel):
+    label: str | None = Field(default=None, max_length=200)
+    note: str | None = Field(default=None, max_length=5000)
+    checked: bool | None = None
+
+
+@router.patch("/assets/{asset_id}")
+def edit_asset(asset_id: str, request: Request, body: AssetDetails):
+    """Save what the user wrote or confirmed. Only the fields sent change."""
+    from ..db.repo import AssetRepo
+
+    conn = request.app.state.db
+    repo = AssetRepo(conn)
+    with write_lock(conn):
+        found = repo.edit_details(
+            asset_id,
+            body.model_dump(exclude_unset=True),
+            datetime.now(timezone.utc).isoformat(),
+        )
+    if not found:
+        raise HTTPException(status_code=404, detail="not found")
+    return get_asset(asset_id, request)
 
 
 @router.get("/assets/{asset_id}/analysis")
@@ -160,6 +188,47 @@ def thumbnail(asset_id: str, request: Request):
         raise HTTPException(status_code=404, detail="file missing")
     media_type = mimetypes.guess_type(path)[0] or "application/octet-stream"
     return FileResponse(path, media_type=media_type, headers=THUMBNAIL_HEADERS)
+
+
+def _full_picture(library: str, thumbnail_path: str | None) -> str | None:
+    """The full-size picture a thumbnail was made from, when it is kept.
+
+    The thumbnail carries the key of its own capture, so a re-captured page
+    never shows the older picture.
+    """
+    found = re.match(r"([0-9a-f]{64})_", re.split(r"[\\/]", thumbnail_path or "")[-1])
+    if not found:
+        return None
+    sha = found.group(1)
+    candidates = [
+        os.path.join(library, "rendered", "web", sha, "viewport.png"),
+        *sorted(glob.glob(os.path.join(glob.escape(library), "originals", sha[:2], f"{sha}.*"))),
+    ]
+    for path in candidates:
+        media_type = mimetypes.guess_type(path)[0] or ""
+        # Browsers cannot draw a TIFF; its thumbnail serves instead.
+        if media_type.startswith("image/") and media_type != "image/tiff" and os.path.isfile(path):
+            return path
+    return None
+
+
+@router.get("/thumbnails/{asset_id}/full")
+def picture(asset_id: str, request: Request):
+    """The sharpest picture on disk, for looking closely. Falls back to the
+    thumbnail, so every reference that has a tile has this too. It sits under
+    /thumbnails/ because image tags cannot send the token."""
+    row = request.app.state.db.execute(
+        "SELECT thumbnail FROM assets WHERE id=?", (asset_id,)
+    ).fetchone()
+    path = _full_picture(request.app.state.cfg.library_path, row[0]) if row else None
+    if not path:
+        return thumbnail(asset_id, request)
+    return FileResponse(
+        path,
+        media_type=mimetypes.guess_type(path)[0],
+        headers=THUMBNAIL_HEADERS,
+    )
+
 
 @router.get('/similar')
 def similar(

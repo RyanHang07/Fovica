@@ -6,33 +6,28 @@ stops a rejected pair from returning after a later agent run.
 
 Four queues are exposed:
 
-* `uncertain`  — pending claims below 0.5 confidence (the agent's own hedge);
-* `conflict`   — a measured fact beat a `type_style` claim, and the user may
-                 override that fact deliberately;
-* `not_merged` — agent-accepted claims that had no free cardinality slot.
-                 Once the user accepts one, its durable correction makes it
-                 terminal, so it does not return here on a later refresh;
+* `uncertain`  — claims the agent was not sure enough about to add;
+* `conflict`   — a measured fact disagrees with a `type_style` claim, and the
+                 user may override that fact deliberately;
+* `not_merged` — confident claims whose facet was already full;
 * `failed`     — jobs that exhausted their retry budget.
 
-All writes are idempotent: accepting or rejecting the same pair twice changes
-nothing beyond the timestamp.
+Every claim in the first three is a tag the reference does not have. Accepting
+one adds it, in place of `replaces` when the facet is full. Checking a
+reference (`assets.checked_at`) settles whatever was still open on it, without
+recording a rejection; a claim from a later run opens it again.
+
+Accept, reject and edit answer with `undo`, the exact rows they changed, which
+`restore` puts back. All writes are idempotent.
 """
 from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
 
+from .db.connection import write_lock
 from .enrich.dictionary import FACET_NAMES, Dictionary, load_dictionary
-
-UNCERTAIN_CONFIDENCE = 0.5
-
-# Mirrors `enrich.payload`: the OS/2 classes are numbers, the facet is words.
-_WIDTH_WORDS = {"condensed": range(1, 4), "extended": range(6, 10)}
-_WEIGHT_WORDS = {
-    "light": lambda value: value < 350,
-    "bold": lambda value: 550 <= value <= 750,
-    "black": lambda value: value > 750,
-}
+from .enrich.payload import class_word, fact_conflicts
 
 
 def _now() -> str:
@@ -41,22 +36,6 @@ def _now() -> str:
 
 def _thumbnail(asset_id: str) -> str:
     return f"/api/v1/thumbnails/{asset_id}"
-
-
-def _fact_word(fact_name: str, fact_value: str) -> str | None:
-    try:
-        number = int(float(fact_value))
-    except (TypeError, ValueError):
-        return None
-    if fact_name == "width_class":
-        for word, span in _WIDTH_WORDS.items():
-            if number in span:
-                return word
-    if fact_name == "weight_class":
-        for word, matches in _WEIGHT_WORDS.items():
-            if matches(number):
-                return word
-    return None
 
 
 def _read_facets(conn, asset_id: str) -> dict | None:
@@ -101,6 +80,7 @@ def _item(
     evidence: str = "",
     state: str = "pending",
     promoted: bool = False,
+    replaces: list[str] | None = None,
     fact_name: str | None = None,
     fact_value: str | None = None,
     job_id: str | None = None,
@@ -121,11 +101,12 @@ def _item(
         "evidence": evidence,
         "state": state,
         "promoted": bool(promoted),
+        "replaces": replaces or [],
         "fact_name": fact_name,
         "fact_value": fact_value,
         "fact_value_label": (
-            dictionary.label("type_style", _fact_word(fact_name, fact_value))
-            if fact_name and fact_value and _fact_word(fact_name, fact_value)
+            dictionary.label("type_style", word)
+            if (word := class_word(fact_name or "", fact_value))
             else None
         ),
         "job_id": job_id,
@@ -135,127 +116,89 @@ def _item(
     }
 
 
+def _outgoing(
+    values: list[str], value: str, limit: int, fact_word: str | None = None
+) -> list[str]:
+    """The tags that make way when `value` joins a facet."""
+    if value in values:
+        return []
+    out = [fact_word] if fact_word and fact_word != value and fact_word in values else []
+    kept = [item for item in values if item not in out]
+    over = len(kept) - max(1, limit) + 1
+    return out + (kept[-over:] if over > 0 else [])
+
+
+def _facts_by_asset(conn, asset_ids: set[str]) -> dict[str, list[dict]]:
+    facts: dict[str, list[dict]] = {asset_id: [] for asset_id in asset_ids}
+    for asset_id in asset_ids:
+        for name, value in conn.execute(
+            "SELECT name, value FROM fact WHERE asset_id=? ORDER BY ordinal", (asset_id,)
+        ).fetchall():
+            facts[asset_id].append({"name": name, "value": value})
+    return facts
+
+
+def _open_conflicts(conn, asset_id: str, facet: str, value: str, facts: list[dict]) -> list[dict]:
+    """The recorded disagreement, checked again against what is measured now."""
+    recorded = conn.execute(
+        "SELECT 1 FROM conflict WHERE asset_id=? AND facet=? AND hypothesis_value=? "
+        "AND resolved='fact' LIMIT 1",
+        (asset_id, facet, value),
+    ).fetchone()
+    return fact_conflicts(asset_id, facts, {facet: [{"value": value}]}) if recorded else []
+
+
 def queue(conn, dictionary: Dictionary | None = None) -> dict:
     """Return every review row plus per-section counts."""
     dictionary = dictionary or load_dictionary()
     items: list[dict] = []
     seen: set[tuple[str, str, str]] = set()
 
-    # Uncertain: the agent said it was not sure. Newest run wins when a pair
-    # appears more than once.
-    for row in conn.execute(
+    # Claims that never became a tag. Newest run wins when a pair appears more
+    # than once, and a pair the user has already judged stays judged.
+    rows = conn.execute(
         """SELECT h.id, h.asset_id, a.label, h.facet, h.value, h.confidence,
-                  h.evidence, h.status, h.promoted, h.created_at
+                  h.evidence, h.status, h.created_at, a.facets_json, a.checked_at
            FROM hypothesis h
            JOIN assets a ON a.id = h.asset_id
-           WHERE h.status='pending' AND h.confidence < ?
-           ORDER BY h.created_at DESC, h.id""",
-        (UNCERTAIN_CONFIDENCE,),
-    ).fetchall():
-        key = (row[1], row[3], row[4])
-        if key in seen:
-            continue
-        seen.add(key)
-        items.append(
-            _item(
-                item_id=f"hyp:{row[0]}",
-                category="uncertain",
-                asset_id=row[1],
-                label=row[2],
-                facet=row[3],
-                value=row[4],
-                confidence=row[5],
-                evidence=row[6],
-                state=row[7],
-                promoted=row[8],
-                created_at=row[9],
-                dictionary=dictionary,
-            )
-        )
-
-    # Accepted by the agent but the facet was already full. A user-accepted
-    # claim leaves this list for good: its accepted correction is terminal even
-    # though accepting does not promote the value into the facet.
-    for row in conn.execute(
-        """SELECT h.id, h.asset_id, a.label, h.facet, h.value, h.confidence,
-                  h.evidence, h.status, h.promoted, h.created_at
-           FROM hypothesis h
-           JOIN assets a ON a.id = h.asset_id
-           WHERE h.status='accepted' AND h.promoted=0
+           WHERE h.status IN ('pending', 'accepted', 'conflicted') AND h.promoted=0
+             AND a.superseded_by IS NULL AND a.retired_at IS NULL
              AND NOT EXISTS (
                SELECT 1 FROM correction c
-               WHERE c.asset_id=h.asset_id AND c.facet=h.facet
-                 AND c.value=h.value AND c.verdict='accepted'
+               WHERE c.asset_id=h.asset_id AND c.facet=h.facet AND c.value=h.value
              )
            ORDER BY h.created_at DESC, h.id"""
-    ).fetchall():
+    ).fetchall()
+    facts = _facts_by_asset(conn, {row[1] for row in rows if row[7] == "conflicted"})
+    for row in rows:
         key = (row[1], row[3], row[4])
         if key in seen:
             continue
         seen.add(key)
+        values = (json.loads(row[9]) if row[9] else {}).get(row[3], [])
+        if row[4] in values or (row[10] and row[8] <= row[10]):
+            continue
+        fact = None
+        category = "not_merged" if row[7] == "accepted" else "uncertain"
+        if row[7] == "conflicted":
+            found = _open_conflicts(conn, row[1], row[3], row[4], facts[row[1]])
+            if found:
+                category, fact = "conflict", found[0]
+        word = class_word(fact["fact_name"], fact["fact_value"]) if fact else None
         items.append(
             _item(
                 item_id=f"hyp:{row[0]}",
-                category="not_merged",
+                category=category,
                 asset_id=row[1],
                 label=row[2],
                 facet=row[3],
                 value=row[4],
                 confidence=row[5],
                 evidence=row[6],
-                state=row[7],
-                promoted=row[8],
-                created_at=row[9],
-                dictionary=dictionary,
-            )
-        )
-
-    # Fact conflicts that have not been overridden yet. A conflict whose
-    # hypothesis the user has already rejected is no longer actionable.
-    conflicts_seen: set[tuple[str, str, str]] = set()
-    for row in conn.execute(
-        """SELECT c.id, c.asset_id, a.label, c.facet, c.hypothesis_value,
-                  c.fact_name, c.fact_value, c.created_at,
-                  (SELECT h.confidence FROM hypothesis h
-                    WHERE h.asset_id=c.asset_id AND h.facet=c.facet
-                      AND h.value=c.hypothesis_value
-                    ORDER BY h.created_at DESC LIMIT 1),
-                  (SELECT h.evidence FROM hypothesis h
-                    WHERE h.asset_id=c.asset_id AND h.facet=c.facet
-                      AND h.value=c.hypothesis_value
-                    ORDER BY h.created_at DESC LIMIT 1),
-                  (SELECT h.id FROM hypothesis h
-                    WHERE h.asset_id=c.asset_id AND h.facet=c.facet
-                      AND h.value=c.hypothesis_value
-                    ORDER BY h.created_at DESC LIMIT 1),
-                  (SELECT h.status FROM hypothesis h
-                    WHERE h.asset_id=c.asset_id AND h.facet=c.facet
-                      AND h.value=c.hypothesis_value
-                    ORDER BY h.created_at DESC LIMIT 1)
-           FROM conflict c
-           JOIN assets a ON a.id = c.asset_id
-           WHERE c.resolved='fact'
-           ORDER BY c.created_at DESC, c.id"""
-    ).fetchall():
-        key = (row[1], row[3], row[4])
-        if key in conflicts_seen or row[11] == "rejected":
-            continue
-        conflicts_seen.add(key)
-        items.append(
-            _item(
-                item_id=f"cnf:{row[0]}",
-                category="conflict",
-                asset_id=row[1],
-                label=row[2],
-                facet=row[3],
-                value=row[4],
-                confidence=row[8] or 0.0,
-                evidence=row[9] or "",
-                state="pending",
-                promoted=False,
-                fact_name=row[5],
-                fact_value=row[6],
-                created_at=row[7],
+                replaces=_outgoing(values, row[4], dictionary.limit(row[3]), word),
+                fact_name=fact["fact_name"] if fact else None,
+                fact_value=fact["fact_value"] if fact else None,
+                created_at=row[8],
                 dictionary=dictionary,
             )
         )
@@ -266,6 +209,7 @@ def queue(conn, dictionary: Dictionary | None = None) -> dict:
            FROM job j
            JOIN assets a ON a.id = j.asset_id
            WHERE j.status='failed_permanent'
+             AND a.superseded_by IS NULL AND a.retired_at IS NULL
            ORDER BY j.updated_at DESC, j.id"""
     ).fetchall():
         items.append(
@@ -293,9 +237,94 @@ def queue(conn, dictionary: Dictionary | None = None) -> dict:
         "not_merged": sum(1 for item in items if item["category"] == "not_merged"),
         "failed": sum(1 for item in items if item["category"] == "failed"),
     }
-    counts["actionable"] = counts["uncertain"] + counts["conflict"] + counts["failed"]
     counts["total"] = len(items)
     return {"items": items, "counts": counts}
+
+
+def _snapshot(conn, pairs: list[tuple[str, str]]) -> list[dict]:
+    """Everything a change to these facets can touch, as it is now."""
+    entries = []
+    for asset_id, facet in dict.fromkeys(pairs):
+        facets = _read_facets(conn, asset_id)
+        if facets is None or facet not in FACET_NAMES:
+            continue
+        where = (asset_id, facet)
+        entries.append(
+            {
+                "asset_id": asset_id,
+                "facet": facet,
+                "values": facets[facet],
+                "hypotheses": [
+                    {"id": row[0], "status": row[1], "promoted": row[2]}
+                    for row in conn.execute(
+                        "SELECT id, status, promoted FROM hypothesis WHERE asset_id=? AND facet=?",
+                        where,
+                    ).fetchall()
+                ],
+                "conflicts": [
+                    {"id": row[0], "resolved": row[1]}
+                    for row in conn.execute(
+                        "SELECT id, resolved FROM conflict WHERE asset_id=? AND facet=?", where
+                    ).fetchall()
+                ],
+                "corrections": [
+                    {"value": row[0], "verdict": row[1], "created_at": row[2]}
+                    for row in conn.execute(
+                        "SELECT value, verdict, created_at FROM correction "
+                        "WHERE asset_id=? AND facet=?",
+                        where,
+                    ).fetchall()
+                ],
+            }
+        )
+    return entries
+
+
+def _facets_after(conn, entries: list[dict]) -> dict[str, dict]:
+    """The tags each touched reference has now, so the app need not guess."""
+    return {
+        asset_id: facets
+        for asset_id in dict.fromkeys(entry["asset_id"] for entry in entries)
+        if (facets := _read_facets(conn, asset_id)) is not None
+    }
+
+
+def restore(conn, entries: list[dict], dictionary: Dictionary | None = None) -> dict:
+    """Put back the rows an earlier accept, reject or edit answered with."""
+    dictionary = dictionary or load_dictionary()
+    restored: list[dict] = []
+    errors: list[dict] = []
+    with write_lock(conn):
+        for entry in entries:
+            asset_id, facet = entry["asset_id"], entry["facet"]
+            facets = _read_facets(conn, asset_id)
+            if facets is None or facet not in FACET_NAMES:
+                errors.append({"asset_id": asset_id, "facet": facet, "error": "unknown asset"})
+                continue
+            facets[facet] = list(entry["values"])
+            _write_facets(conn, asset_id, facets)
+            for row in entry["hypotheses"]:
+                conn.execute(
+                    "UPDATE hypothesis SET status=?, promoted=? WHERE id=? AND asset_id=?",
+                    (row["status"], int(row["promoted"]), row["id"], asset_id),
+                )
+            for row in entry["conflicts"]:
+                conn.execute(
+                    "UPDATE conflict SET resolved=? WHERE id=? AND asset_id=?",
+                    (row["resolved"], row["id"], asset_id),
+                )
+            conn.execute(
+                "DELETE FROM correction WHERE asset_id=? AND facet=?", (asset_id, facet)
+            )
+            for row in entry["corrections"]:
+                _correction(conn, asset_id, facet, row["value"], row["verdict"], row["created_at"])
+            restored.append({"asset_id": asset_id, "facet": facet})
+    return {
+        "restored": restored,
+        "errors": errors,
+        "facets": _facets_after(conn, entries),
+        "queue": queue(conn, dictionary),
+    }
 
 
 def verdict(
@@ -305,6 +334,18 @@ def verdict(
 ) -> dict:
     """Accept or reject claims. `override_fact` lets Accept beat a measured fact."""
     dictionary = dictionary or load_dictionary()
+    with write_lock(conn):
+        undo = _snapshot(conn, [(c.get("asset_id"), c.get("facet")) for c in claims])
+        outcome = _verdict(conn, claims, dictionary)
+    return {
+        **outcome,
+        "undo": undo,
+        "facets": _facets_after(conn, undo),
+        "queue": queue(conn, dictionary),
+    }
+
+
+def _verdict(conn, claims: list[dict], dictionary: Dictionary) -> dict:
     moment = _now()
     accepted: list[dict] = []
     rejected: list[dict] = []
@@ -336,7 +377,7 @@ def verdict(
             _reject(conn, asset_id, facet, value, moment)
             rejected.append({"asset_id": asset_id, "facet": facet, "value": value})
         else:
-            _accept(
+            problem = _accept(
                 conn,
                 asset_id,
                 facet,
@@ -345,15 +386,12 @@ def verdict(
                 dictionary,
                 override_fact=bool(claim.get("override_fact")),
             )
+            if problem:
+                errors.append({"asset_id": asset_id, "facet": facet, "error": problem})
+                continue
             accepted.append({"asset_id": asset_id, "facet": facet, "value": value})
 
-    conn.commit()
-    return {
-        "accepted": accepted,
-        "rejected": rejected,
-        "errors": errors,
-        "queue": queue(conn, dictionary),
-    }
+    return {"accepted": accepted, "rejected": rejected, "errors": errors}
 
 
 def _reject(conn, asset_id: str, facet: str, value: str, moment: str) -> None:
@@ -383,40 +421,34 @@ def _accept(
     dictionary: Dictionary,
     *,
     override_fact: bool,
-) -> None:
+) -> str | None:
+    """Add the tag. Returns why not when a measurement disagrees."""
+    facts = _facts_by_asset(conn, {asset_id})[asset_id]
+    found = _open_conflicts(conn, asset_id, facet, value, facts)
+    word = class_word(found[0]["fact_name"], found[0]["fact_value"]) if found else None
+    if found and not override_fact:
+        return f"the file measures as {dictionary.label(facet, word)}"
+    facets = _read_facets(conn, asset_id) or {}
+    values = list(facets.get(facet, []))
+    for outgoing in _outgoing(values, value, dictionary.limit(facet), word):
+        _reject(conn, asset_id, facet, outgoing, moment)
+        values.remove(outgoing)
+    if value not in values:
+        values.append(value)
+    facets[facet] = values
+    _write_facets(conn, asset_id, facets)
     conn.execute(
-        "UPDATE hypothesis SET status='accepted' WHERE asset_id=? AND facet=? AND value=?",
+        """UPDATE conflict SET resolved='hypothesis'
+           WHERE asset_id=? AND facet=? AND hypothesis_value=?""",
         (asset_id, facet, value),
     )
-    if override_fact:
-        facets = _read_facets(conn, asset_id) or {}
-        values = list(facets.get(facet, []))
-        rows = conn.execute(
-            """SELECT fact_name, fact_value FROM conflict
-               WHERE asset_id=? AND facet=? AND hypothesis_value=?""",
-            (asset_id, facet, value),
-        ).fetchall()
-        for fact_name, fact_value in rows:
-            word = _fact_word(fact_name, fact_value)
-            if word and word != value:
-                values = [item for item in values if item != word]
-        if value not in values:
-            limit = max(1, dictionary.limit(facet))
-            while len(values) >= limit:
-                values.pop()
-            values.append(value)
-        facets[facet] = values
-        _write_facets(conn, asset_id, facets)
-        conn.execute(
-            """UPDATE conflict SET resolved='hypothesis'
-               WHERE asset_id=? AND facet=? AND hypothesis_value=?""",
-            (asset_id, facet, value),
-        )
-        conn.execute(
-            "UPDATE hypothesis SET promoted=1 WHERE asset_id=? AND facet=? AND value=?",
-            (asset_id, facet, value),
-        )
+    conn.execute(
+        """UPDATE hypothesis SET status='accepted', promoted=1
+           WHERE asset_id=? AND facet=? AND value=?""",
+        (asset_id, facet, value),
+    )
     _correction(conn, asset_id, facet, value, "accepted", moment)
+    return None
 
 
 def edit(
@@ -426,6 +458,18 @@ def edit(
 ) -> dict:
     """Remove, add or replace a value. Free text is allowed; cardinality is not."""
     dictionary = dictionary or load_dictionary()
+    with write_lock(conn):
+        undo = _snapshot(conn, [(c.get("asset_id"), c.get("facet")) for c in changes])
+        outcome = _edit(conn, changes, dictionary)
+    return {
+        **outcome,
+        "undo": undo,
+        "facets": _facets_after(conn, undo),
+        "queue": queue(conn, dictionary),
+    }
+
+
+def _edit(conn, changes: list[dict], dictionary: Dictionary) -> dict:
     moment = _now()
     updated: list[dict] = []
     errors: list[dict] = []
@@ -490,8 +534,7 @@ def edit(
             {"asset_id": asset_id, "facet": facet, "from": from_value or None, "to": to_value or None}
         )
 
-    conn.commit()
-    return {"updated": updated, "errors": errors, "queue": queue(conn, dictionary)}
+    return {"updated": updated, "errors": errors}
 
 
 def retry(conn, job_ids: list[str], dictionary: Dictionary | None = None) -> dict:

@@ -8,6 +8,7 @@ import type {
   ReviewItem,
   Trait,
 } from '../types'
+import { FACET_LIMITS } from './limits'
 import { makeThumbnail, FACET_HUES } from '../lib/thumbnails'
 import { removeOverlaps } from '../lib/overlap'
 import {
@@ -267,59 +268,58 @@ export const MOCK_LAYOUT: LayoutRow[] = (() => {
 
 export const MOCK_REVIEW_ITEMS: ReviewItem[] = (() => {
   const items: ReviewItem[] = []
-  const uncertainFacets: FacetName[] = ['technique', 'composition', 'type_style']
-  MOCK_ASSETS.slice(0, 3).forEach((asset, index) => {
-    const facet = uncertainFacets[index]
-    const value = asset.facets[facet][0] ?? 'none'
+  const claim = (
+    id: string,
+    category: ReviewItem['category'],
+    asset: Asset,
+    facet: FacetName,
+    value: string,
+    extra: Partial<ReviewItem>,
+  ) => {
+    const current = asset.facets[facet]
     items.push({
-      id: `review-uncertain-${index}`,
-      category: 'uncertain',
+      id,
+      category,
       assetId: asset.id,
       label: asset.label,
       thumbnail: asset.thumbnail,
       facet,
       value,
       valueLabel: valueLabel(facet, value),
+      confidence: 0.5,
+      evidence: '',
+      state: 'pending',
+      replaces: current.length >= FACET_LIMITS[facet] ? current.slice(-1) : [],
+      ...extra,
+    })
+  }
+  /** A tag the reference does not have, as the queue only holds those. */
+  const missing = (asset: Asset, facet: FacetName) =>
+    FACET_DEFS.find((entry) => entry.name === facet)?.values.find(
+      (entry) =>
+        !asset.facets[facet].includes(entry.value) && !['none', 'other'].includes(entry.value),
+    )?.value ?? 'none'
+  const uncertainFacets: FacetName[] = ['technique', 'composition', 'hue']
+  MOCK_ASSETS.slice(0, 3).forEach((asset, index) => {
+    const facet = uncertainFacets[index]
+    claim(`review-uncertain-${index}`, 'uncertain', asset, facet, missing(asset, facet), {
       confidence: Math.round((0.32 + index * 0.06) * 100) / 100,
       evidence: 'Read from the fixture record; the agent was not sure.',
-      state: 'pending',
-      promoted: false,
     })
   })
   MOCK_ASSETS.slice(3, 5).forEach((asset, index) => {
-    const value = index === 0 ? 'extended' : 'bold'
-    items.push({
-      id: `review-conflict-${index}`,
-      category: 'conflict',
-      assetId: asset.id,
-      label: asset.label,
-      thumbnail: asset.thumbnail,
-      facet: 'type_style',
-      value,
-      valueLabel: valueLabel('type_style', value),
+    claim(`review-conflict-${index}`, 'conflict', asset, 'type_style', index === 0 ? 'extended' : 'bold', {
       confidence: 0.88,
-      evidence: 'Measured proportions disagree with this reading.',
-      state: 'pending',
-      promoted: false,
+      evidence: 'Wide proportions across the line.',
       factName: 'width_class',
       factValue: '2',
       factValueLabel: valueLabel('type_style', 'condensed'),
     })
   })
   MOCK_ASSETS.slice(5, 7).forEach((asset, index) => {
-    items.push({
-      id: `review-merged-${index}`,
-      category: 'not_merged',
-      assetId: asset.id,
-      label: asset.label,
-      thumbnail: asset.thumbnail,
-      facet: 'format',
-      value: 'editorial_page',
-      valueLabel: valueLabel('format', 'editorial_page'),
+    claim(`review-merged-${index}`, 'not_merged', asset, 'format', missing(asset, 'format'), {
       confidence: 0.81,
-      evidence: 'Accepted, but the format slot already held a curated value.',
-      state: 'accepted',
-      promoted: false,
+      evidence: 'Reads as a page, not a poster.',
     })
   })
   MOCK_ASSETS.slice(7, 9).forEach((asset, index) => {
@@ -335,7 +335,7 @@ export const MOCK_REVIEW_ITEMS: ReviewItem[] = (() => {
       confidence: 0,
       evidence: '',
       state: 'failed',
-      promoted: false,
+      replaces: [],
       jobId: `job-fixture-${index}`,
       attempts: 3,
       error: 'unreadable: the fixture preview could not be decoded',

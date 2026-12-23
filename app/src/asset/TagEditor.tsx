@@ -1,13 +1,21 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { Plus, X } from '@phosphor-icons/react'
+import { Check, Plus, X } from '@phosphor-icons/react'
 import { FACET_DEFS, valueLabel } from '../data/mock'
-import type { Asset, FacetName } from '../types'
+import type { Asset, FacetName, ReviewItem } from '../types'
 import { FACET_LIMITS, suggestTags, type TagSuggestion } from './tags'
 
 export type TagChange = { add?: string; remove?: string }
 
 export interface TagEditorProps {
   asset: Asset
+  /** Tags the agent was not sure of, listed before the ones it has. */
+  claims?: ReviewItem[]
+  /** Add or leave out one of `claims`. Resolves like `onEditTags`. */
+  onJudge?: (item: ReviewItem, verdict: 'accepted' | 'rejected') => Promise<string | null>
+  /** Show which keys act on the first claim. */
+  showKeys?: boolean
+  /** Enter in the empty box. */
+  onEnterEmpty?: () => void
   /** Resolves with null once saved, or with the reason nothing was saved. */
   onEditTags: (facet: FacetName, change: TagChange) => Promise<string | null>
   /** Bump to move focus into the add box (the T shortcut). */
@@ -24,7 +32,33 @@ type SaveState = { kind: 'idle' | 'saving' | 'saved' | 'undone' } | { kind: 'err
 // even when the panel remounts for the new reference.
 let keepFocusOnNextMount = false
 
-export function TagEditor({ asset, onEditTags, focusKey, onPrev, onNext, onUndo }: TagEditorProps) {
+const NO_CLAIMS: ReviewItem[] = []
+
+function claimNote(claim: ReviewItem): string {
+  const facet = FACET_DEFS.find((entry) => entry.name === claim.facet)?.label ?? claim.facet
+  const replaced = claim.replaces.map((value) => valueLabel(claim.facet as FacetName, value))
+  return [
+    facet,
+    `${Math.round(claim.confidence * 100)}%`,
+    claim.factValueLabel ? `file measures ${claim.factValueLabel}` : '',
+    replaced.length ? `replaces ${replaced.join(', ')}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+
+export function TagEditor({
+  asset,
+  claims = NO_CLAIMS,
+  onJudge,
+  showKeys = false,
+  onEnterEmpty,
+  onEditTags,
+  focusKey,
+  onPrev,
+  onNext,
+  onUndo,
+}: TagEditorProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const listId = useId()
   const [text, setText] = useState('')
@@ -58,15 +92,17 @@ export function TagEditor({ asset, onEditTags, focusKey, onPrev, onNext, onUndo 
     if (focusKey) inputRef.current?.focus()
   }, [focusKey])
 
-  const run = (facet: FacetName, change: TagChange) => {
+  const track = (saving: Promise<string | null>) => {
     pending.current += 1
     setSave({ kind: 'saving' })
-    void onEditTags(facet, change).then((problem) => {
+    void saving.then((problem) => {
       pending.current -= 1
       if (problem) setSave({ kind: 'error', message: problem })
       else if (pending.current === 0) setSave({ kind: 'saved' })
     })
   }
+
+  const run = (facet: FacetName, change: TagChange) => track(onEditTags(facet, change))
 
   const undo = () => {
     if (!onUndo) return
@@ -106,6 +142,7 @@ export function TagEditor({ asset, onEditTags, focusKey, onPrev, onNext, onUndo 
       event.preventDefault()
       const choice = suggestions[active]
       if (choice) pick(choice)
+      else if (!text.trim()) onEnterEmpty?.()
       return
     }
     if (event.key === 'Escape') {
@@ -207,6 +244,43 @@ export function TagEditor({ asset, onEditTags, focusKey, onPrev, onNext, onUndo 
         ) : null}
       </p>
 
+      {claims.length && onJudge ? (
+        <ul className="asset-claims" aria-label="Unsure tags">
+          {claims.map((claim, index) => (
+            <li className="asset-claim" key={claim.id}>
+              <div className="asset-claim-text">
+                <p className="asset-claim-label">
+                  {claim.valueLabel}
+                  <span>?</span>
+                </p>
+                <p className="asset-claim-note">{claimNote(claim)}</p>
+                {claim.evidence ? <p className="asset-claim-evidence">{claim.evidence}</p> : null}
+              </div>
+              <button
+                type="button"
+                className="asset-claim-action"
+                aria-label={`Add ${claim.valueLabel}`}
+                title={showKeys && index === 0 ? 'Add (A)' : 'Add'}
+                onClick={() => track(onJudge(claim, 'accepted'))}
+              >
+                <Check size={13} weight="bold" aria-hidden="true" />
+                {showKeys && index === 0 ? <kbd aria-hidden="true">A</kbd> : null}
+              </button>
+              <button
+                type="button"
+                className="asset-claim-action"
+                aria-label={`Leave out ${claim.valueLabel}`}
+                title={showKeys && index === 0 ? 'Leave out (R)' : 'Leave out'}
+                onClick={() => track(onJudge(claim, 'rejected'))}
+              >
+                <X size={13} aria-hidden="true" />
+                {showKeys && index === 0 ? <kbd aria-hidden="true">R</kbd> : null}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
       {groups.length ? (
         <dl className="asset-tag-rows">
           {groups.map((facet) => {
@@ -215,7 +289,6 @@ export function TagEditor({ asset, onEditTags, focusKey, onPrev, onNext, onUndo 
             return (
               <div className="asset-tag-row" key={facet.name}>
                 <dt>
-                  <span className="asset-attribute-dot" style={{ background: facet.hue }} aria-hidden="true" />
                   {facet.label}
                   {limit > 1 ? <span className="asset-tag-limit">{`${values.length}/${limit}`}</span> : null}
                 </dt>

@@ -3,29 +3,23 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import {
-  ArrowClockwise,
   ArrowsOutSimple,
   CaretLeft,
   CaretRight,
-  Check,
   CopySimple,
-  Graph,
   Info,
   MagnifyingGlass,
   Minus,
-  PencilSimple,
   Plus,
-  Stack,
-  X,
 } from '@phosphor-icons/react'
-import { isSuspect } from '../data/client'
-import { FACET_DEFS, valueLabel } from '../data/mock'
-import type { Asset, AssetAnalysis, AssetFact, FacetName } from '../types'
+import { isSuspect, type AssetDetails } from '../data/client'
+import type { Asset, AssetAnalysis, AssetFact, FacetName, ReviewItem } from '../types'
+import { KIND_LABEL } from './kinds'
+import { NoteField, TitleField } from './OwnFields'
 import { TagEditor, type TagChange } from './TagEditor'
 import './AssetDetail.css'
 
@@ -35,15 +29,11 @@ export interface AssetDetailProps {
   onFindSimilar: (assetId: string) => void
   /** Let a capture that looks broken count in answers. */
   onApproveCapture: () => void
-  onReanalyze: (assetId: string) => void
-  onAcceptConcept: (assetId: string, facet: FacetName, value: string) => void
-  onRejectConcept: (assetId: string, facet: FacetName, value: string) => void
-  onEditConcept: (
-    assetId: string,
-    facet: FacetName,
-    fromValue: string,
-    toValue: string,
-  ) => void
+  /** Its tags that wait for a decision. */
+  claims: ReviewItem[]
+  onJudge: (item: ReviewItem, verdict: 'accepted' | 'rejected') => Promise<string | null>
+  /** Save the title or note. */
+  onSave: (assetId: string, details: AssetDetails) => Promise<string | null>
   /** Adds or removes one tag. Resolves with null once saved, or the reason it wasn't. */
   onEditTags: (assetId: string, facet: FacetName, change: TagChange) => Promise<string | null>
   /** Step through the list the reference was opened from. */
@@ -53,7 +43,7 @@ export interface AssetDetailProps {
   position?: string
   /** Bump to put the cursor in the tag box. */
   focusTagsKey?: number
-  /** Reverse the last tag change; resolves with the reason it couldn't. */
+  /** Reverse the last change; resolves with the reason it couldn't. */
   onUndoTags?: () => Promise<string | null>
   /** True only for the dev fixture. Real records never show fixture copy. */
   isFixture?: boolean
@@ -61,114 +51,11 @@ export interface AssetDetailProps {
   analysis?: AssetAnalysis | null
 }
 
-const KIND_LABEL: Record<Asset['kind'], string> = {
-  image: 'Image',
-  font: 'Font',
-  pdf: 'PDF',
-  web: 'Web',
-  font_specimen: 'Font',
-  pdf_page: 'PDF page',
-  website_screenshot: 'Website',
-}
-
 const STATUS_LABEL: Record<NonNullable<Asset['status']>, string> = {
   new: 'New',
   enriched: 'Enriched',
   review: 'Review',
   failed: 'Failed',
-}
-
-const FACET_LABELS = new Map(FACET_DEFS.map((facet) => [facet.name, facet.label]))
-
-const CONCEPT_FACETS: FacetName[] = [
-  'technique',
-  'composition',
-  'type_style',
-  'style',
-  'hue',
-  'color_treatment',
-  'format',
-  'type_class',
-  'image_kind',
-]
-
-const EVIDENCE: Record<FacetName, (label: string) => string> = {
-  technique: (label) => `Surface and edge detail carry ${label} as the print method.`,
-  composition: (label) => `The frame is organised as ${label}, not as a neutral container.`,
-  type_style: (label) => `The letterforms read as ${label} at display size.`,
-  type_class: (label) => `Stroke contrast and terminals point to ${label}.`,
-  hue: (label) => `The dominant ink is ${label}.`,
-  color_treatment: (label) => `The paper and ink sit in a ${label} treatment.`,
-  image_kind: (label) => `The image content reads as ${label}.`,
-  style: (label) => `The overall handling sits closest to ${label}.`,
-  format: (label) => `The object is a ${label}.`,
-}
-
-const GLYPHS = 'AaRg&SsQqMmEeGgKk'
-
-type Association = {
-  id: string
-  facet: FacetName
-  facetLabel: string
-  value: string
-  concept: string
-  /** Null when no agent proposal backs the tag. */
-  confidence: number | null
-  evidence: string
-}
-
-type AssocState = 'accepted' | 'rejected'
-
-const FROM_RECORD = 'Set on the record, not proposed by the agent.'
-
-function buildAssociations(
-  asset: Asset,
-  isFixture: boolean,
-  analysis: AssetAnalysis | null | undefined,
-): Association[] {
-  const seen = new Set<string>()
-  const list: Association[] = []
-  let rank = 0
-
-  CONCEPT_FACETS.forEach((facet) => {
-    const value = asset.facets[facet][0]
-    if (!value || value === 'none' || value === 'other') return
-    const concept = valueLabel(facet, value)
-    const key = concept.toLowerCase()
-    if (seen.has(key)) return
-    seen.add(key)
-    // The fixture invents a confidence from the seed. Real records only show
-    // what the agent recorded for this exact tag.
-    const hypothesis = isFixture
-      ? undefined
-      : analysis?.hypotheses.find((entry) => entry.facet === facet && entry.value === value)
-    const confidence = isFixture
-      ? Math.round((0.64 + (((asset.seed >>> ((rank * 5) % 28)) % 30) / 100)) * 100) / 100
-      : (hypothesis?.confidence ?? null)
-    list.push({
-      id: `${facet}:${value}`,
-      facet,
-      facetLabel: FACET_LABELS.get(facet) ?? facet,
-      value,
-      concept,
-      confidence,
-      evidence: isFixture ? EVIDENCE[facet](concept) : (hypothesis?.evidence ?? FROM_RECORD),
-    })
-    rank += 1
-  })
-
-  return list.sort((a, b) => (b.confidence ?? -1) - (a.confidence ?? -1)).slice(0, 5)
-}
-
-// Only known values: free text here used to save typos as new concepts.
-function resolveValue(facet: FacetName, draft: string): string | null {
-  const trimmed = draft.trim()
-  if (!trimmed) return ''
-  const definition = FACET_DEFS.find((entry) => entry.name === facet)
-  const match = definition?.values.find(
-    (value) => value.value === trimmed || value.label.toLowerCase() === trimmed.toLowerCase(),
-  )
-  return match?.value ?? null
 }
 
 function sentenceList(summary: string): string[] {
@@ -256,13 +143,6 @@ function formatRunDate(iso: string): string {
   return date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 }
 
-function fontStackFor(asset: Asset): string {
-  const classes = asset.facets.type_class.join(' ')
-  if (classes.includes('mono')) return 'var(--font-mono)'
-  if (classes.includes('sans')) return 'var(--font-ui)'
-  return 'var(--font-display)'
-}
-
 function fixtureWebUrl(asset: Asset): string | undefined {
   if (asset.kind !== 'web') return undefined
   const source = asset.sources[0]
@@ -337,10 +217,9 @@ export function AssetDetail({
   onClose,
   onFindSimilar,
   onApproveCapture,
-  onReanalyze,
-  onAcceptConcept,
-  onRejectConcept,
-  onEditConcept,
+  claims,
+  onJudge,
+  onSave,
   onEditTags,
   onPrev,
   onNext,
@@ -350,10 +229,6 @@ export function AssetDetail({
   isFixture = false,
   analysis,
 }: AssetDetailProps) {
-  const associations = useMemo(
-    () => buildAssociations(asset, isFixture, analysis),
-    [asset, isFixture, analysis],
-  )
   const description = useMemo(() => buildDescription(asset), [asset])
   const factMap = useMemo(() => factsByName(asset), [asset])
   const firstFact = (name: string) => factMap.get(name)?.[0]?.value
@@ -385,19 +260,9 @@ export function AssetDetail({
     return asset.sources[0]?.host ?? 'web'
   }, [asset.sources, webUrl])
 
-  const [notes, setNotes] = useState('')
-  const [noteKept, setNoteKept] = useState(false)
-  const [assocStates, setAssocStates] = useState<Record<string, AssocState>>({})
-  const [editedValues, setEditedValues] = useState<Record<string, string>>({})
-  const [editingId, setEditingId] = useState<string | null>(null)
-  const [editDraft, setEditDraft] = useState('')
-  const [editError, setEditError] = useState<string | null>(null)
   const [zoom, setZoom] = useState(1)
   const [pan, setPan] = useState({ x: 0, y: 0 })
   const [panning, setPanning] = useState(false)
-  const [placed, setPlaced] = useState(false)
-  const [inCluster, setInCluster] = useState(false)
-  const [actionNote, setActionNote] = useState('')
   const [announcement, setAnnouncement] = useState('')
 
   const closeRef = useRef<HTMLButtonElement>(null)
@@ -418,28 +283,7 @@ export function AssetDetail({
   const license = licenseSource?.license ?? null
   const licenseUrl = firstFact('license_url')
   const rights = asset.rights ?? (capture?.rights as Asset['rights'] | undefined) ?? null
-  const rightsNote =
-    rights === 'third-party-site'
-      ? 'Third-party site; local personal study only.'
-      : rights === 'open-licence'
-        ? 'Open licence; see the recorded terms.'
-        : 'No rights statement on record.'
   const plate = String(asset.index + 1).padStart(3, '0')
-  const glyph = GLYPHS[(asset.seed >>> 0) % GLYPHS.length] ?? 'A'
-  const typeClassLabel =
-    asset.facets.type_class.map((value) => valueLabel('type_class', value)).join(', ') || 'Type'
-  const typeStyleLabel =
-    asset.facets.type_style.map((value) => valueLabel('type_style', value)).join(', ') || 'Regular'
-  const styleTokens = asset.facets.type_style.join(' ')
-  const specimenStyle: CSSProperties = {
-    fontFamily: fontStackFor(asset),
-    fontWeight: styleTokens.includes('bold') || styleTokens.includes('high_contrast') ? 600 : 400,
-    letterSpacing: styleTokens.includes('condensed')
-      ? '-0.045em'
-      : styleTokens.includes('extended')
-        ? '0.03em'
-        : '0',
-  }
   const latency = `${(1.2 + ((asset.seed >>> 5) % 19) / 10).toFixed(1)} s`
   const run = analysis?.run
   const sourceLine = primarySource
@@ -453,18 +297,8 @@ export function AssetDetail({
   const sourceEntries = asset.sources.map((source, index) => ({ source, key: `${source.host}:${source.collection}:${index}` }))
 
   useEffect(() => {
-    setNotes('')
-    setNoteKept(false)
-    setAssocStates({})
-    setEditedValues({})
-    setEditingId(null)
-    setEditDraft('')
-    setEditError(null)
     setZoom(1)
     setPan({ x: 0, y: 0 })
-    setPlaced(false)
-    setInCluster(false)
-    setActionNote('')
     setAnnouncement('')
   }, [asset.id])
 
@@ -502,17 +336,12 @@ export function AssetDetail({
 
   useEffect(() => {
     const handleEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      if (editingId) {
-        setEditingId(null)
-        setEditError(null)
-        return
-      }
+      if (event.key !== 'Escape' || event.defaultPrevented) return
       onClose()
     }
     window.addEventListener('keydown', handleEscape)
     return () => window.removeEventListener('keydown', handleEscape)
-  }, [editingId, onClose])
+  }, [onClose])
 
   // J and K step through the list, T jumps to the tag box. Never while typing.
   const [tagFocus, setTagFocus] = useState(0)
@@ -543,52 +372,6 @@ export function AssetDetail({
     setAnnouncement('')
     if (announceTimer.current) window.clearTimeout(announceTimer.current)
     announceTimer.current = window.setTimeout(() => setAnnouncement(message), 40)
-  }
-
-  const currentValue = (association: Association) =>
-    editedValues[association.id] ?? association.value
-
-  const conceptFor = (association: Association) =>
-    valueLabel(association.facet, currentValue(association))
-
-  const acceptAssociation = (association: Association) => {
-    const value = currentValue(association)
-    setAssocStates((current) => ({ ...current, [association.id]: 'accepted' }))
-    onAcceptConcept(asset.id, association.facet, value)
-    announce(`Accepted ${conceptFor(association)}.`)
-  }
-
-  const rejectAssociation = (association: Association) => {
-    const value = currentValue(association)
-    setAssocStates((current) => ({ ...current, [association.id]: 'rejected' }))
-    onRejectConcept(asset.id, association.facet, value)
-    announce(`Rejected ${conceptFor(association)}.`)
-  }
-
-  const startEdit = (association: Association) => {
-    setEditingId(association.id)
-    setEditDraft(valueLabel(association.facet, currentValue(association)))
-    setEditError(null)
-  }
-
-  const saveEdit = (association: Association) => {
-    const next = resolveValue(association.facet, editDraft)
-    if (next === '') {
-      setEditError('A concept needs a name.')
-      return
-    }
-    if (next === null) {
-      setEditError('Pick a known value from the list.')
-      return
-    }
-    const previous = currentValue(association)
-    if (next !== previous) {
-      setEditedValues((current) => ({ ...current, [association.id]: next }))
-      onEditConcept(asset.id, association.facet, previous, next)
-      announce('Concept label updated.')
-    }
-    setEditingId(null)
-    setEditError(null)
   }
 
   const clampPan = (x: number, y: number, scale: number) => {
@@ -695,90 +478,11 @@ export function AssetDetail({
     }
   }
 
-  const togglePlaced = () => {
-    const next = !placed
-    setPlaced(next)
-    setActionNote(
-      next
-        ? 'Marked on the field in this view. No file was written.'
-        : 'Removed from the field in this view.',
-    )
-    announce(next ? 'Marked on the field.' : 'Removed from the field.')
-  }
-
-  const toggleCluster = () => {
-    const next = !inCluster
-    setInCluster(next)
-    setActionNote(
-      next
-        ? `Added to ${asset.regionName} in this view. No file was written.`
-        : `Removed from ${asset.regionName} in this view.`,
-    )
-    announce(next ? `Added to ${asset.regionName}.` : `Removed from ${asset.regionName}.`)
-  }
-
-  const handleReanalyze = () => {
-    onReanalyze(asset.id)
-    setActionNote('Re-analysis queued for this asset.')
-    announce('Re-analysis queued for this asset.')
-  }
-
-  const handleNoteBlur = () => {
-    if (!notes.trim()) {
-      setNoteKept(false)
-      return
-    }
-    setNoteKept(true)
-    announce('Note kept for this session.')
-  }
-
   const renderPreview = () => {
-    if (asset.kind === 'font') {
-      return (
-        <div
-          className="asset-specimen"
-          role="img"
-          aria-label={`Font specimen for ${asset.label}. ${description}`}
-        >
-          <div className="asset-specimen-top">
-            <span>Type specimen</span>
-            <span>{typeClassLabel}</span>
-          </div>
-          <div className="asset-specimen-glyph" style={specimenStyle} aria-hidden="true">
-            {glyph}
-          </div>
-          <div className="asset-specimen-alphabet" style={specimenStyle} aria-hidden="true">
-            Aa Bb Cc Dd Ee Ff Gg Hh 0123
-          </div>
-          <div className="asset-specimen-foot">
-            <img src={asset.thumbnail} alt="" />
-            <div>
-              {isFixture ? (
-                <>
-                  <span>Synthetic specimen</span>
-                  <p>
-                    The fixture draws this glyph locally. The source font file is not bundled.
-                  </p>
-                </>
-              ) : (
-                <>
-                  <span>Stand-in specimen</span>
-                  <p>
-                    Drawn in an app typeface of the same class. The thumbnail comes from the font
-                    file.
-                  </p>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-      )
-    }
-
     if (asset.kind === 'pdf') {
       return (
         <div className="asset-page-frame" role="img" aria-label={`PDF page for ${asset.label}. ${description}`}>
-          <img src={asset.thumbnail} alt="" />
+          <img src={asset.picture ?? asset.thumbnail} alt="" />
           <span className="asset-page-number">1</span>
         </div>
       )
@@ -811,7 +515,7 @@ export function AssetDetail({
             </button>
           </div>
           <div className="asset-web-shot">
-            <img src={asset.thumbnail} alt={shotAlt} />
+            <img src={asset.picture ?? asset.thumbnail} alt={shotAlt} />
           </div>
         </div>
       )
@@ -835,7 +539,7 @@ export function AssetDetail({
       >
         <img
           className="asset-zoom-image"
-          src={asset.thumbnail}
+          src={asset.picture ?? asset.thumbnail}
           alt={`Preview of ${asset.label}. ${description}`}
           draggable={false}
           style={{
@@ -849,7 +553,7 @@ export function AssetDetail({
   }
 
   const renderPreviewFooter = () => {
-    if (asset.kind === 'image') {
+    if (!['pdf', 'web', 'website_screenshot'].includes(asset.kind)) {
       return (
         <>
           <span className="asset-preview-hint">
@@ -922,26 +626,15 @@ export function AssetDetail({
       )
     }
 
-    if (asset.kind === 'website_screenshot') {
-      const pages = capture?.pages_captured
-      return (
-        <>
-          <span className="asset-preview-hint">
-            {isFixture ? 'Fixture screenshot' : 'Captured page'} · {webHost}
-          </span>
-          <span className="asset-preview-meta">
-            {pages ? `Web capture · ${pages} ${pages === 1 ? 'page' : 'pages'}` : 'Web capture'}
-          </span>
-        </>
-      )
-    }
-
+    const pages = capture?.pages_captured
     return (
       <>
         <span className="asset-preview-hint">
-          {isFixture ? 'Synthetic specimen sheet' : 'Specimen sheet'}
+          {isFixture ? 'Fixture screenshot' : 'Captured page'} · {webHost}
         </span>
-        <span className="asset-preview-meta">{typeStyleLabel}</span>
+        <span className="asset-preview-meta">
+          {pages ? `Web capture · ${pages} ${pages === 1 ? 'page' : 'pages'}` : 'Web capture'}
+        </span>
       </>
     )
   }
@@ -1014,12 +707,26 @@ export function AssetDetail({
             <p className="asset-kicker">
               Reference {plate} · {asset.regionName}
             </p>
-            <h2 className="asset-title">{asset.label}</h2>
+            <TitleField key={`title-${asset.id}`} asset={asset} onSave={onSave} />
             <p className="asset-source-line">{sourceLine}</p>
+            {isSuspect(asset) ? (
+              <p className="asset-suspect">
+                This capture looks broken, so answers skip it.{' '}
+                <button type="button" className="asset-inline-action" onClick={onApproveCapture}>
+                  Use it anyway
+                </button>
+              </p>
+            ) : null}
+            <button type="button" className="asset-action" onClick={() => onFindSimilar(asset.id)}>
+              <MagnifyingGlass size={14} aria-hidden="true" />
+              Find similar
+            </button>
           </div>
 
           <TagEditor
             asset={asset}
+            claims={claims}
+            onJudge={onJudge}
             onEditTags={(facet, change) => onEditTags(asset.id, facet, change)}
             onUndo={onUndoTags}
             focusKey={(focusTagsKey ?? 0) + tagFocus}
@@ -1027,21 +734,33 @@ export function AssetDetail({
             onNext={onNext}
           />
 
+          <NoteField key={`note-${asset.id}`} asset={asset} onSave={onSave} />
+
+          <section className="asset-section" aria-labelledby="asset-reading-title">
+            <div className="asset-section-head">
+              <h3 className="asset-section-title" id="asset-reading-title">
+                Agent reading
+              </h3>
+              {isFixture ? <span className="asset-mini-chip">Synthetic</span> : null}
+            </div>
+            <p className="asset-reading">{description}</p>
+          </section>
+
           <div className="asset-facts">
             <div className="asset-fact">
               <dt>License</dt>
               <dd>
                 {license ? (
                   <>
-                    {license}
+                    {license}{' '}
                     {licenseUrl ? (
                       <WebLink url={licenseUrl} />
                     ) : null}
                   </>
                 ) : rights === 'third-party-site' ? (
                   <>
-                    No reuse license recorded
-                    <span>Third-party site · local personal study only.</span>
+                    None recorded
+                    <span>Third-party site; local personal study only.</span>
                   </>
                 ) : (
                   <>
@@ -1049,22 +768,6 @@ export function AssetDetail({
                     <span>{isFixture ? 'No license in the fixture record.' : 'No license on record.'}</span>
                   </>
                 )}
-              </dd>
-            </div>
-            <div className="asset-fact">
-              <dt>Rights</dt>
-              <dd>
-                {rights ?? 'Not recorded'}
-                <span>{rightsNote}</span>
-              </dd>
-            </div>
-            <div className="asset-fact">
-              <dt>Sources</dt>
-              <dd>
-                {asset.sourceCount} {asset.sourceCount === 1 ? 'source' : 'sources'}
-                <span>
-                  {asset.sources.map((source) => source.name).join(', ') || 'None on record'}
-                </span>
               </dd>
             </div>
             {factRows.length || palette.length ? (
@@ -1098,20 +801,14 @@ export function AssetDetail({
           </div>
 
           {capture ? (
-            <section className="asset-section asset-capture" aria-labelledby="asset-capture-title">
-              <div className="asset-section-head">
-                <h3 className="asset-section-title" id="asset-capture-title">
+            <details className="asset-section asset-capture">
+              <summary className="asset-section-head">
+                <h3 className="asset-section-title">
                   Capture
                 </h3>
                 <span className="asset-section-count">{capture.tool ?? 'URL capture'}</span>
-              </div>
+              </summary>
               <dl className="asset-provenance asset-capture-list">
-                {capture.rights || rights ? (
-                  <div>
-                    <dt>Rights</dt>
-                    <dd>{capture.rights ?? rights}</dd>
-                  </div>
-                ) : null}
                 {capture.terms_basis ? (
                   <div>
                     <dt>Terms basis</dt>
@@ -1152,7 +849,7 @@ export function AssetDetail({
                     </dd>
                   </div>
                 ) : null}
-                {sourceUrl ? (
+                {sourceUrl && sourceUrl !== canonicalUrl ? (
                   <div>
                     <dt>Source URL</dt>
                     <dd>
@@ -1171,17 +868,7 @@ export function AssetDetail({
                     <dt>Capture quality</dt>
                     <dd>
                       {captureQuality}
-                      {isSuspect(asset) ? (
-                        <>
-                          <br />
-                          Not used in answers.{' '}
-                          <button type="button" className="asset-inline-action" onClick={onApproveCapture}>
-                            Use it anyway
-                          </button>
-                        </>
-                      ) : capture.quality?.approved ? (
-                        ' · approved by you'
-                      ) : null}
+                      {capture.quality?.approved ? ' · approved by you' : null}
                     </dd>
                   </div>
                 ) : null}
@@ -1192,19 +879,19 @@ export function AssetDetail({
                   </div>
                 ) : null}
               </dl>
-            </section>
+            </details>
           ) : null}
 
           {sourceEntries.length ? (
-            <section className="asset-section asset-sources" aria-labelledby="asset-sources-title">
-              <div className="asset-section-head">
-                <h3 className="asset-section-title" id="asset-sources-title">
+            <details className="asset-section asset-sources">
+              <summary className="asset-section-head">
+                <h3 className="asset-section-title">
                   Sources
                 </h3>
                 <span className="asset-section-count">
                   {sourceEntries.length} on record
                 </span>
-              </div>
+              </summary>
               <ul className="asset-source-list" role="list">
                 {sourceEntries.map(({ source, key }) => (
                   <li className="asset-source-row" key={key}>
@@ -1248,219 +935,20 @@ export function AssetDetail({
                           </dd>
                         </div>
                       ) : null}
-                      {source.license ? (
-                        <div>
-                          <dt>License</dt>
-                          <dd>
-                            {source.license}
-                            {licenseUrl ? (
-                              <>
-                                {' '}
-                                <WebLink url={licenseUrl} />
-                              </>
-                            ) : null}
-                          </dd>
-                        </div>
-                      ) : null}
                     </dl>
                   </li>
                 ))}
               </ul>
-            </section>
+            </details>
           ) : null}
 
-          <div className="asset-note-field">
-            <div className="asset-note-head">
-              <label className="asset-label" htmlFor="asset-note">
-                Notes
-              </label>
-              {noteKept ? (
-                <span className="asset-note-kept">
-                  <Check size={11} weight="bold" aria-hidden="true" />
-                  Kept
-                </span>
-              ) : null}
-            </div>
-            <textarea
-              id="asset-note"
-              className="asset-note-input"
-              value={notes}
-              rows={3}
-              placeholder="What is worth keeping here?"
-              onChange={(event) => {
-                setNotes(event.target.value)
-                setNoteKept(false)
-              }}
-              onBlur={handleNoteBlur}
-            />
-            <p className="asset-helper">Held for this session only.</p>
-          </div>
-
-          <section className="asset-section" aria-labelledby="asset-reading-title">
-            <div className="asset-section-head">
-              <h3 className="asset-section-title" id="asset-reading-title">
-                Agent reading
-              </h3>
-              {isFixture ? <span className="asset-mini-chip">Synthetic</span> : null}
-            </div>
-            <p className="asset-reading">{description}</p>
-          </section>
-
-          <section className="asset-section" aria-labelledby="asset-concepts-title">
-            <div className="asset-section-head">
-              <h3 className="asset-section-title" id="asset-concepts-title">
-                Concept associations
-              </h3>
-              <span className="asset-section-count">
-                {associations.length} {isFixture ? 'proposed' : 'on record'}
-              </span>
-            </div>
-
-            <ul className="asset-assoc-list" role="list">
-              {associations.map((association) => {
-                const state = assocStates[association.id]
-                const concept = conceptFor(association)
-                const confidence =
-                  association.confidence === null ? null : Math.round(association.confidence * 100)
-                const isEditing = editingId === association.id
-                return (
-                  <li
-                    key={association.id}
-                    className="asset-assoc"
-                    data-state={state}
-                    style={{ '--assoc-hue': `var(--facet-${association.facet})` } as CSSProperties}
-                  >
-                    <div className="asset-assoc-top">
-                      <div className="asset-assoc-heading">
-                        <p className="asset-assoc-label">{concept}</p>
-                        <p className="asset-assoc-facet">
-                          <span className="asset-assoc-dot" aria-hidden="true" />
-                          {association.facetLabel}
-                        </p>
-                      </div>
-                      {confidence === null ? null : (
-                        <span className="asset-assoc-confidence">{confidence}% confidence</span>
-                      )}
-                    </div>
-
-                    {confidence === null ? null : (
-                      <span className="asset-assoc-meter" aria-hidden="true">
-                        <span style={{ width: `${confidence}%` }} />
-                      </span>
-                    )}
-                    <p className="asset-assoc-evidence">{association.evidence}</p>
-
-                    {isEditing ? (
-                      <div className="asset-assoc-edit">
-                        <label className="fv-sr-only" htmlFor={`assoc-edit-${association.id}`}>
-                          Concept label
-                        </label>
-                        <input
-                          id={`assoc-edit-${association.id}`}
-                          className="asset-assoc-input"
-                          value={editDraft}
-                          list={`assoc-values-${association.id}`}
-                          autoFocus
-                          onChange={(event) => {
-                            setEditDraft(event.target.value)
-                            if (editError) setEditError(null)
-                          }}
-                          onKeyDown={(event) => {
-                            if (event.key === 'Enter') {
-                              event.preventDefault()
-                              saveEdit(association)
-                            }
-                          }}
-                        />
-                        <datalist id={`assoc-values-${association.id}`}>
-                          {FACET_DEFS.find((entry) => entry.name === association.facet)?.values.map(
-                            (entry) => <option key={entry.value} value={entry.label} />,
-                          )}
-                        </datalist>
-                        <button
-                          type="button"
-                          className="asset-assoc-action asset-assoc-action--accept"
-                          aria-label="Save concept label"
-                          onClick={() => saveEdit(association)}
-                        >
-                          <Check size={13} weight="bold" aria-hidden="true" />
-                        </button>
-                        <button
-                          type="button"
-                          className="asset-assoc-action"
-                          aria-label="Cancel concept edit"
-                          onClick={() => {
-                            setEditingId(null)
-                            setEditError(null)
-                          }}
-                        >
-                          <X size={13} aria-hidden="true" />
-                        </button>
-                      </div>
-                    ) : state ? (
-                      <div className="asset-assoc-decision" data-state={state}>
-                        {state === 'accepted' ? (
-                          <Check size={12} weight="bold" aria-hidden="true" />
-                        ) : (
-                          <X size={12} weight="bold" aria-hidden="true" />
-                        )}
-                        {state === 'accepted' ? 'Accepted' : 'Rejected'}
-                      </div>
-                    ) : (
-                      <div className="asset-assoc-actions">
-                        <button
-                          type="button"
-                          className="asset-assoc-action asset-assoc-action--accept"
-                          aria-label={`Accept the ${concept} concept`}
-                          title="Accept"
-                          onClick={() => acceptAssociation(association)}
-                        >
-                          <Check size={13} weight="bold" aria-hidden="true" />
-                        </button>
-                        <button
-                          type="button"
-                          className="asset-assoc-action asset-assoc-action--reject"
-                          aria-label={`Reject the ${concept} concept`}
-                          title="Reject"
-                          onClick={() => rejectAssociation(association)}
-                        >
-                          <X size={13} aria-hidden="true" />
-                        </button>
-                        <button
-                          type="button"
-                          className="asset-assoc-action"
-                          aria-label={`Edit the ${concept} concept`}
-                          title="Edit"
-                          onClick={() => startEdit(association)}
-                        >
-                          <PencilSimple size={13} aria-hidden="true" />
-                        </button>
-                      </div>
-                    )}
-
-                    {isEditing && editError ? (
-                      <p className="asset-assoc-edit-error" role="alert">
-                        {editError}
-                      </p>
-                    ) : null}
-                  </li>
-                )
-              })}
-            </ul>
-
-            {!associations.length ? (
-              <p className="asset-helper">No concepts proposed for this record.</p>
-            ) : null}
-          </section>
-
-
-          <section className="asset-section" aria-labelledby="asset-provenance-title">
-            <div className="asset-section-head">
-              <h3 className="asset-section-title" id="asset-provenance-title">
+          <details className="asset-section">
+            <summary className="asset-section-head">
+              <h3 className="asset-section-title">
                 Provenance
               </h3>
               {isFixture ? <span className="asset-mini-chip">Synthetic fixture</span> : null}
-            </div>
+            </summary>
             {isFixture ? (
               <>
                 <dl className="asset-provenance">
@@ -1524,55 +1012,11 @@ export function AssetDetail({
                   ? 'Loading the analysis record.'
                   : analysis === null
                     ? 'The analysis record could not be loaded.'
-                    : 'Not analyzed yet. Concepts above come from the record’s tags.'}
+                    : 'Not analyzed yet.'}
               </p>
             )}
-          </section>
+          </details>
 
-          <section className="asset-section" aria-labelledby="asset-actions-title">
-            <div className="asset-section-head">
-              <h3 className="asset-section-title" id="asset-actions-title">
-                Actions
-              </h3>
-            </div>
-            <div className="asset-actions">
-              <button
-                type="button"
-                className="asset-action asset-action--primary"
-                onClick={() => onFindSimilar(asset.id)}
-              >
-                <MagnifyingGlass size={14} aria-hidden="true" />
-                Find similar
-              </button>
-              <button
-                type="button"
-                className="asset-action"
-                data-active={placed ? 'true' : undefined}
-                aria-pressed={placed}
-                onClick={togglePlaced}
-              >
-                <Graph size={14} aria-hidden="true" />
-                {placed ? 'On the field' : 'Place in graph'}
-              </button>
-              <button
-                type="button"
-                className="asset-action"
-                data-active={inCluster ? 'true' : undefined}
-                aria-pressed={inCluster}
-                onClick={toggleCluster}
-              >
-                <Stack size={14} aria-hidden="true" />
-                {inCluster ? 'In cluster' : 'Add to cluster'}
-              </button>
-              <button type="button" className="asset-action" onClick={handleReanalyze}>
-                <ArrowClockwise size={14} aria-hidden="true" />
-                Re-analyze
-              </button>
-            </div>
-            <p className="asset-action-note">
-              {actionNote || 'Local actions only. No upload leaves this screen.'}
-            </p>
-          </section>
         </aside>
       </div>
     </article>

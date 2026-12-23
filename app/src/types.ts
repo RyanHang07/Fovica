@@ -74,7 +74,13 @@ export interface Asset {
   region: string
   regionName: string
   regionIndex: number
+  /** The title to show: the reader's own once they changed it. */
   label: string
+  /** The imported title, kept once the reader has changed it. */
+  originalLabel?: string | null
+  note?: string | null
+  /** When the reader last confirmed this reference. */
+  checkedAt?: string | null
   kind: AssetKind
   facets: FacetValues
   summary: string
@@ -83,6 +89,8 @@ export interface Asset {
   seed: number
   /** Local preview. Production resolves this to a sidecar file URL. */
   thumbnail: string
+  /** The full-size picture, for looking closely. */
+  picture?: string
   width?: number
   height?: number
   status?: 'new' | 'enriched' | 'review' | 'failed'
@@ -285,8 +293,9 @@ export interface ReviewItem {
   valueLabel: string
   confidence: number
   evidence: string
-  state: 'pending' | 'accepted' | 'rejected' | 'failed'
-  promoted: boolean
+  state: 'pending' | 'failed'
+  /** Tags that make way if this one is added to a full facet. */
+  replaces: string[]
   factName?: string
   factValue?: string
   factValueLabel?: string
@@ -301,7 +310,6 @@ export interface ReviewCounts {
   conflict: number
   not_merged: number
   failed: number
-  actionable: number
   total: number
 }
 
@@ -310,6 +318,10 @@ export interface ReviewQueueResponse {
   counts: ReviewCounts
   /** Changes the sidecar refused, with its reason. Only mutations carry these. */
   errors?: ReviewChangeError[]
+  /** Rows to hand back to `restoreReview` to undo this change exactly. */
+  undo?: unknown[]
+  /** Every tag the touched references have now. */
+  facets?: Record<string, FacetValues>
 }
 
 export interface ReviewChangeError {

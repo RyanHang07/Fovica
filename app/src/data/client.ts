@@ -35,6 +35,8 @@ type ApiAsset = Asset & {
   superseded_by?: string | null
   retired_at?: string | null
   capture_meta?: string | null
+  original_label?: string | null
+  checked_at?: string | null
   sources?: ApiSource[]
 }
 
@@ -76,10 +78,13 @@ export function isSuspect(asset: Asset): boolean {
 }
 
 function normaliseAsset(raw: ApiAsset): Asset {
-  const thumbnail = raw.thumbnail
+  const local = raw.thumbnail?.startsWith('/')
+  const thumbnail = local ? `${sidecarBase()}${raw.thumbnail}` : raw.thumbnail
   return {
     ...raw,
     label: raw.label || 'Untitled',
+    originalLabel: raw.originalLabel ?? raw.original_label ?? null,
+    checkedAt: raw.checkedAt ?? raw.checked_at ?? null,
     region: raw.region || 'ungrouped',
     facets: normaliseFacets(raw.facets),
     index: raw.index ?? raw.asset_index ?? 0,
@@ -108,7 +113,8 @@ function normaliseAsset(raw: ApiAsset): Asset {
     facts: raw.facts ?? [],
     // The sidecar returns a path so the renderer can prefix the port Tauri
     // chose for this launch.
-    thumbnail: thumbnail && thumbnail.startsWith('/') ? `${sidecarBase()}${thumbnail}` : thumbnail,
+    thumbnail,
+    picture: local ? `${thumbnail}/full` : thumbnail,
   }
 }
 
@@ -337,7 +343,7 @@ interface ApiReviewItem {
   confidence: number
   evidence: string
   state: string
-  promoted: boolean
+  replaces?: string[]
   fact_name: string | null
   fact_value: string | null
   fact_value_label: string | null
@@ -357,13 +363,20 @@ interface ApiReviewQueue {
 interface ApiReviewMutation {
   queue: ApiReviewQueue
   errors?: Array<{ asset_id?: string; facet?: string; error: string }>
+  undo?: unknown[]
+  facets?: Record<string, Partial<Asset['facets']>>
 }
 
 function normaliseReviewMutation(raw: ApiReviewMutation | ApiReviewQueue): ReviewQueueResponse {
   const queue = 'queue' in raw && raw.queue ? raw.queue : (raw as ApiReviewQueue)
-  const errors = 'errors' in raw && Array.isArray(raw.errors) ? raw.errors : []
+  const mutation = raw as Partial<ApiReviewMutation>
+  const errors = Array.isArray(mutation.errors) ? mutation.errors : []
   return {
     ...normaliseReviewQueue(queue),
+    undo: mutation.undo ?? [],
+    facets: Object.fromEntries(
+      Object.entries(mutation.facets ?? {}).map(([id, facets]) => [id, normaliseFacets(facets)]),
+    ),
     errors: errors.map((entry) => ({
       assetId: entry.asset_id ?? '',
       facet: entry.facet,
@@ -387,7 +400,7 @@ function normaliseReviewItem(raw: ApiReviewItem): ReviewItem {
     confidence: raw.confidence ?? 0,
     evidence: raw.evidence ?? '',
     state: raw.state as ReviewItem['state'],
-    promoted: raw.promoted,
+    replaces: raw.replaces ?? [],
     factName: raw.fact_name ?? undefined,
     factValue: raw.fact_value ?? undefined,
     factValueLabel: raw.fact_value_label ?? undefined,
@@ -458,6 +471,31 @@ export async function editReviewValue(
     }),
   })
   return normaliseReviewMutation(raw)
+}
+
+/** Undo: puts back the rows an earlier verdict or edit answered with. */
+export async function restoreReview(undo: unknown[]): Promise<ReviewQueueResponse> {
+  const raw = await apiFetch<ApiReviewMutation>('/api/v1/review/restore', {
+    method: 'POST',
+    body: JSON.stringify({ items: undo }),
+  })
+  return normaliseReviewMutation(raw)
+}
+
+export interface AssetDetails {
+  /** An empty title brings the imported one back. */
+  label?: string
+  note?: string
+  checked?: boolean
+}
+
+export async function saveAssetDetails(assetId: string, details: AssetDetails): Promise<Asset> {
+  return normaliseAsset(
+    await apiFetch<ApiAsset>(`/api/v1/assets/${encodeURIComponent(assetId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(details),
+    }),
+  )
 }
 
 export async function retryReviewJobs(

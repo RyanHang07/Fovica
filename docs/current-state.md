@@ -91,7 +91,8 @@ be removed or ignored.
 - Clusters page: one strip per group, click to light the group on the map,
   double-click to rename. Names persist in local storage.
 - Audit page: asset/edge/weak-link/source counts and a weak-edge list.
-- Approve page: review queue with keyboard-first accept/reject and batch actions.
+- Approve page: one reference at a time with a large picture, editable title and
+  note, unsure tags first, saved progress and undo for every step.
 - Upload page: drag/drop, URL field and file picker shell.
 - Settings page: local-only framing, provider/budget/depth/taxonomy/backup
   sections. Settings persist in local storage.
@@ -362,6 +363,13 @@ Each slice ends in something visible or checkable.
 
 
 ### N6 — Review corrections — **Done**
+
+> **Changed 2026-12-23**, see `docs/audit/2026-12-23-tags-and-review.md`. The queue
+> now lists every open claim (no 0.5 cut), and accepting adds the tag, naming the tag
+> it swaps out of a full facet. Checking a reference (`assets.checked_at`) settles its
+> older claims. `PATCH /assets/{id}` saves title, note and checked state, and
+> `POST /review/restore` undoes a verdict exactly. The page is `Reviewer.tsx`.
+> The notes below describe the first version.
 
 - `fovica/review.py` derives four queues from existing rows: `uncertain`
   (pending claims under 0.5), `conflict` (a fact beat a `type_style` claim),

@@ -155,6 +155,23 @@ for (const size of VIEWPORTS) {
         const panel = await rect(page, '.fld-panel')
         expect(panel.width, `${name}: window takes the screen`).toBeGreaterThan(size.width - 60)
 
+        if (name === 'Approve') {
+          // The picture has the room the corner preview takes elsewhere.
+          await expect(page.locator('.fld-main')).toBeHidden()
+          const picture = await rect(page, '.review-picture')
+          const side = await rect(page, '.review-side')
+          const done = await rect(page, '.review-done')
+          expect(overlaps(picture, side), 'picture and side stay apart').toBe(false)
+          expect(inside(done, panel), 'the main button is always in view').toBe(true)
+          expect(picture.width * picture.height, 'the picture stays large').toBeGreaterThan(90_000)
+          expect(side.bottom - side.top, 'the side has room for tags').toBeGreaterThan(260)
+          await testInfo.attach(`${size.name}-approve`, {
+            body: await page.screenshot(),
+            contentType: 'image/png',
+          })
+          continue
+        }
+
         const preview = await rect(page, '.fld-main')
         const viewport: Rect = {
           left: 0,

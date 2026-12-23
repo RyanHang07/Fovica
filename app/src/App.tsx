@@ -2,7 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { flushSync } from 'react-dom'
 import { FACET_DEFS, valueLabel } from './data/mock'
 import { useMapState } from './state/MapState'
-import { ReviewQueue } from './review/ReviewQueue'
+import { Reviewer } from './review/Reviewer'
+import { openClaims } from './review/claims'
 import { CaptureInbox } from './capture/CaptureInbox'
 import { Settings } from './settings/Settings'
 import { AssetDetail } from './asset/AssetDetail'
@@ -29,7 +30,7 @@ import { useAssetAnalysis } from './data/hooks'
 import { isTauri } from './lib/platform'
 import { restartSidecar, useSidecarInfo } from './lib/sidecar'
 import { loadClusterNames } from './lib/clusterNames'
-import type { FacetName } from './types'
+import type { Asset, FacetName } from './types'
 import './field/field.css'
 
 function describeImport(result: IngestResponse): string {
@@ -74,17 +75,14 @@ function Shell() {
     askedQuery,
     setSettings,
     localOnlyError,
-    acceptReview,
-    rejectReview,
-    acceptAll,
-    rejectAll,
+    judgeClaim,
     retryReview,
-    reviewVerdict,
+    saveDetails,
     tagEdits,
     editTags,
     editTagsMany,
-    lastTagChange,
-    undoTagChange,
+    lastChange,
+    undoChange,
     retryCapture,
     importPaths,
     captureUrl,
@@ -92,7 +90,7 @@ function Shell() {
 
   const [draft, setDraft] = useState(query)
   const [toast, setToast] = useState<string | null>(null)
-  // A toast that reports a tag change offers Undo, and stays long enough to use it.
+  // A toast that reports a saved change offers Undo, and stays long enough to use it.
   const [toastUndo, setToastUndo] = useState(false)
   const [selecting, setSelecting] = useState(false)
   const [selection, setSelection] = useState<ReadonlySet<string>>(() => new Set())
@@ -107,6 +105,8 @@ function Shell() {
   const [librarySort, setLibrarySort] = useState<LibrarySort>('relevant')
   const [panelInset, setPanelInset] = useState(0)
   const [answerOpen, setAnswerOpen] = useState(true)
+  const [reviewId, setReviewId] = useState<string | null>(null)
+  const [unsureOnly, setUnsureOnly] = useState(false)
   const panelSlotRef = useRef<HTMLDivElement>(null)
   // Read by handlers that run outside React's render (Escape, search typing).
   const navPageRef = useRef(navPage)
@@ -155,19 +155,21 @@ function Shell() {
   }, [])
 
   const undo = useCallback(() => {
-    void undoTagChange().then(({ problem, label }) => {
+    void undoChange().then(({ problem, label, assetId }) => {
+      // Reviewing goes back to the reference, so what was undone is in view.
+      if (assetId && !problem) setReviewId(assetId)
       if (problem) say(problem)
       else if (label) say(`Undone: ${label.charAt(0).toLowerCase()}${label.slice(1)}`)
     })
-  }, [undoTagChange, say])
+  }, [undoChange, say])
 
-  // Ctrl+Z (Cmd+Z) undoes the last tag change, unless a text box has its own
+  // Ctrl+Z (Cmd+Z) undoes the last saved change, unless a text box has its own
   // text to undo.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.altKey || event.shiftKey) return
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'z') return
-      if (!lastTagChange) return
+      if (!lastChange) return
       const target = event.target as HTMLElement | null
       const field = target?.closest('input, textarea, select, [contenteditable="true"]')
       if (field && !(field instanceof HTMLInputElement && field.role === 'combobox' && !field.value)) return
@@ -176,7 +178,7 @@ function Shell() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [lastTagChange, undo])
+  }, [lastChange, undo])
 
   // The scene centres the cloud in the space the window leaves free, so it
   // needs the window's real width rather than a copy of the CSS clamp.
@@ -295,12 +297,56 @@ function Shell() {
     return () => window.removeEventListener('keydown', onKey)
   }, [menuOpen, detailAssetId, goToPage, selecting])
 
-  // The nav badge counts everything still actionable: open claims plus jobs
-  // that ran out of retries. Not-merged rows are informational, so they are
-  // excluded.
-  const pendingReview = reviewItems.filter(
-    (item) => item.state === 'pending' || item.category === 'failed',
-  ).length
+  // Reviewing walks the library in its own order, over references that are not
+  // checked yet or that a later run has questions about.
+  const claims = useMemo(() => openClaims(reviewItems, allAssets), [reviewItems, allAssets])
+  const failedReview = useMemo(() => reviewItems.filter((item) => item.category === 'failed'), [reviewItems])
+  const checkedCount = useMemo(
+    () => allAssets.filter((asset) => asset.checkedAt && !claims.has(asset.id)).length,
+    [allAssets, claims],
+  )
+  const needsReview = useCallback(
+    (asset: Asset) => claims.has(asset.id) || (!unsureOnly && !asset.checkedAt),
+    [claims, unsureOnly],
+  )
+  const reviewAsset = useMemo(() => {
+    const found = allAssets.find((asset) => asset.id === reviewId) ?? allAssets.find(needsReview)
+    return found ? withTagEdits(found, tagEdits[found.id]) : null
+  }, [allAssets, needsReview, reviewId, tagEdits])
+  // Stay on this one until the reader moves on, even once its last open tag
+  // is settled.
+  if (navPage === 'approve' && reviewAsset && reviewAsset.id !== reviewId) setReviewId(reviewAsset.id)
+  /** The next reference to look at after this one, going round at the end. */
+  const reviewAfter = useCallback(
+    (from: string | null, direction: -1 | 1 = 1): Asset | null => {
+      const count = allAssets.length
+      const start = allAssets.findIndex((asset) => asset.id === from)
+      for (let offset = 1; offset < count; offset += 1) {
+        const asset = allAssets[(start + direction * offset + count * 2) % count]
+        // Going back also shows what was just checked.
+        if (needsReview(asset) || (direction < 0 && !unsureOnly)) return asset
+      }
+      return null
+    },
+    [allAssets, needsReview, unsureOnly],
+  )
+  const reviewNext = useMemo(() => reviewAfter(reviewAsset?.id ?? null), [reviewAfter, reviewAsset])
+  const reviewStep = useCallback(
+    (direction: -1 | 1) => {
+      const next = reviewAfter(reviewAsset?.id ?? null, direction)
+      if (next) setReviewId(next.id)
+    },
+    [reviewAfter, reviewAsset],
+  )
+  const reviewChecked = useCallback(() => {
+    if (!reviewAsset) return
+    setReviewId(reviewNext?.id ?? null)
+    void saveDetails(reviewAsset.id, { checked: true }).then((problem) => {
+      if (!problem) return
+      say(problem)
+      setReviewId(reviewAsset.id)
+    })
+  }, [reviewAsset, reviewNext, saveDetails, say])
   const inboxCount = captures.filter(
     (item) => item.status === 'needs-review' || item.status === 'failed',
   ).length
@@ -368,16 +414,17 @@ function Shell() {
   // The open reference steps through the list it was opened from, so tagging
   // a batch never means going back to the grid between items.
   const stepIds = useMemo(() => {
-    if (navPage === 'approve') return [...new Set(reviewItems.map((item) => item.assetId))]
+    if (navPage === 'approve') return allAssets.map((asset) => asset.id)
     if (navPage === 'library') return libraryAssets.map((asset) => asset.id)
     return panelAssets.map((asset) => asset.id)
-  }, [navPage, reviewItems, libraryAssets, panelAssets])
+  }, [navPage, allAssets, libraryAssets, panelAssets])
   const stepIndex = detailAssetId ? stepIds.indexOf(detailAssetId) : -1
   const stepTo = (offset: number) => {
     const id = stepIds[stepIndex + offset]
     if (!id) return
     setDetailAssetId(id)
     selectNode(id)
+    if (navPage === 'approve') setReviewId(id)
   }
 
   // Picking references for a batch change. Shift-click picks the run from the
@@ -721,25 +768,38 @@ function Shell() {
         onBrowse={browseFiles}
       />
     ) : navPage === 'approve' ? (
-      <ReviewQueue
-        items={reviewItems}
-        onAccept={(item) => void acceptReview(item).then((problem) => problem && setToast(problem))}
-        onReject={(item) => void rejectReview(item).then((problem) => problem && setToast(problem))}
-        onAcceptAll={(items) => void acceptAll(items).then((problem) => problem && setToast(problem))}
-        onRejectAll={(items) => void rejectAll(items).then((problem) => problem && setToast(problem))}
-        onEdit={(item, nextValue) => {
-          if (!item.facet) return
-          void editTags(item.assetId, item.facet, {
-            remove: item.value || undefined,
-            add: nextValue || undefined,
-          }).then((problem) =>
-            say(problem ?? (nextValue ? `${item.label} updated` : `${item.valueLabel} removed`), !problem),
-          )
-        }}
-        onRetry={retryReview}
-        onRetryAll={(items) => items.forEach(retryReview)}
-        onOpen={(assetId) => setDetailAssetId(assetId)}
-      />
+      firstRunPage ?? (
+        <Reviewer
+          asset={reviewAsset}
+          claims={(reviewAsset && claims.get(reviewAsset.id)) || []}
+          upcoming={reviewNext}
+          checked={checkedCount}
+          total={allAssets.length}
+          unsureOnly={unsureOnly}
+          unsureCount={claims.size}
+          onUnsureOnly={(on) => {
+            setUnsureOnly(on)
+            setReviewId(null)
+          }}
+          failed={failedReview}
+          onRetry={(items) =>
+            void retryReview(items).then((problem) => say(problem ?? 'Queued for the next agent batch'))
+          }
+          onChecked={reviewChecked}
+          onStep={reviewStep}
+          onUndo={undo}
+          undoLabel={lastChange?.label ?? null}
+          onSave={saveDetails}
+          onEditTags={(facet, change) =>
+            reviewAsset ? editTags(reviewAsset.id, facet, change) : Promise.resolve(null)
+          }
+          onJudge={judgeClaim}
+          onApproveCapture={() => {
+            if (reviewAsset) void approveCapture(reviewAsset.id).then((problem) => say(problem ?? 'Now used in answers'))
+          }}
+          onOpen={() => reviewAsset && setDetailAssetId(reviewAsset.id)}
+        />
+      )
     ) : navPage === 'audit' ? (
       firstRunPage ?? (
         <AuditPage assets={allAssets} edges={edges} enrichment={enrichment} onSelect={selectItem} />
@@ -756,7 +816,7 @@ function Shell() {
 
   return (
     <div
-      className={`fv-app fv-app--field${expanded ? ' is-expanded' : ''}${expanded && detailAsset ? ' is-reading' : ''}${libraryEmpty ? ' is-empty' : ''}`}
+      className={`fv-app fv-app--field${expanded ? ' is-expanded' : ''}${expanded && (detailAsset || (navPage === 'approve' && reviewAsset)) ? ' is-reading' : ''}${libraryEmpty ? ' is-empty' : ''}`}
     >
       <a className="fv-skip-link" href="#fovica-main">
         Skip to the field
@@ -810,7 +870,7 @@ function Shell() {
               navPage={navPage}
               onNavPage={goToPage}
               inboxCount={inboxCount}
-              reviewCount={pendingReview}
+              reviewCount={claims.size + failedReview.length}
               onImport={browseFiles}
               darkMode={settings.darkMode}
               onTheme={() => setSettings({ darkMode: !settings.darkMode })}
@@ -843,28 +903,15 @@ function Shell() {
                     setToast(problem ?? 'Now used in answers'),
                   )
                 }
-                onReanalyze={() => setToast('Queued for the next agent batch')}
-                onAcceptConcept={(assetId, facet, value) => {
-                  void reviewVerdict({ assetId, facet, value, verdict: 'accepted' }).then((problem) =>
-                    setToast(problem ?? 'Concept accepted'),
-                  )
-                }}
-                onRejectConcept={(assetId, facet, value) => {
-                  void reviewVerdict({ assetId, facet, value, verdict: 'rejected' }).then((problem) =>
-                    setToast(problem ?? 'Concept rejected. It will not return.'),
-                  )
-                }}
-                onEditConcept={(assetId, facet, fromValue, toValue) => {
-                  void editTags(assetId, facet, { remove: fromValue, add: toValue }).then((problem) =>
-                    say(problem ?? 'Concept updated', !problem),
-                  )
-                }}
+                claims={claims.get(detailAsset.id) ?? []}
+                onJudge={judgeClaim}
+                onSave={saveDetails}
                 onEditTags={editTags}
                 onPrev={stepIndex > 0 ? () => stepTo(-1) : undefined}
                 onNext={stepIndex >= 0 && stepIndex < stepIds.length - 1 ? () => stepTo(1) : undefined}
                 position={stepIndex >= 0 ? `${stepIndex + 1} of ${stepIds.length}` : undefined}
                 focusTagsKey={focusTagsKey}
-                onUndoTags={() => undoTagChange().then(({ problem }) => problem)}
+                onUndoTags={() => undoChange().then(({ problem }) => problem)}
                 isFixture={isFixture}
                 analysis={detailAnalysis}
               />
@@ -914,7 +961,7 @@ function Shell() {
       {toast ? (
         <div className="fv-toast" role="status" aria-live="polite">
           <span>{toast}</span>
-          {toastUndo && lastTagChange ? (
+          {toastUndo && lastChange ? (
             <button type="button" className="fv-toast-action" onClick={undo} title="Ctrl+Z">
               Undo
             </button>

@@ -867,13 +867,14 @@ test('P4 read surfaces: clarity, keyboard, scroll and real-data honesty', async 
   // ---- Approve ------------------------------------------------------------
   const approveFrame = await transition(page, async () => {
     await page.getByRole('tab', { name: 'Approve' }).click()
-    await page.locator('.review-queue').waitFor({ state: 'visible', timeout: 8000 })
+    await page.locator('.review').waitFor({ state: 'visible', timeout: 8000 })
   }, 500)
-  await record('page-approve-dark', '.review-queue', '.fld-panel-page', approveFrame)
+  await record('page-approve-dark', '.review', '.fld-panel-page', approveFrame)
   interactions.approve = await page.evaluate(() => ({
-    rows: document.querySelectorAll('.review-item').length,
-    batch: Boolean(document.querySelector('.review-batch')),
-    filters: Array.from(document.querySelectorAll('.review-filter')).map((element) =>
+    progress: (document.querySelector('.review-count')?.textContent ?? '').trim(),
+    title: document.querySelector<HTMLTextAreaElement>('.review .asset-title')?.value ?? '',
+    claims: document.querySelectorAll('.asset-claim').length,
+    scopes: Array.from(document.querySelectorAll('.review-scope button')).map((element) =>
       (element.textContent ?? '').replace(/\s+/g, ' ').trim(),
     ),
   }))

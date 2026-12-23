@@ -115,7 +115,7 @@ Canvas 2.5D. Depth is deterministic per asset; no three.js.
 ## 7. Other routes
 
 - **Inbox:** hairline dropzone, URL row, capture rows with thumbnail + status dot + word + progress bar. Real ingest progress, no page reload.
-- **Review:** hairline rows, Sora score, keyboard hint line. No cards.
+- **Review:** one reference at a time. Large picture, editable title, one tag list with unsure tags first (dashed), Enter for "looks right, next". Every step can be undone.
 - **Settings:** two-column plain rows. Every control, no section prose.
 - **Asset detail:** full-bleed preview, facts as hairline rows, facets as words, `Find similar` as a purple pill.
 - **Filters:** plain text tokens, purple selected state, no chips with borders.

@@ -134,7 +134,7 @@ def backfill_capture_quality(conn) -> int:
 
     repo = AssetRepo(conn)
     rows = conn.execute(
-        "SELECT id, label, capture_meta, created_at FROM assets "
+        "SELECT id, COALESCE(original_label, label), capture_meta, created_at FROM assets "
         "WHERE kind='website_screenshot' AND superseded_by IS NULL AND retired_at IS NULL"
     ).fetchall()
     updated = 0

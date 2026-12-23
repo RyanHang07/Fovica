@@ -61,7 +61,7 @@ One screen: a full-bleed PixiJS field with one library window on the right. Sear
 | Field (3D map) | `src/field/scene.ts`, `src/field/FieldCanvas.tsx` |
 | Library window | `src/field/FieldPanel.tsx`, `src/field/Controller.tsx`, `src/field/Mosaic.tsx`, `src/field/Pages.tsx` |
 | Search + types | `src/field/search.ts`, `src/field/kind.ts` |
-| Takeover pages | `src/review/ReviewQueue.tsx` (Approve), `src/capture/CaptureInbox.tsx` (Upload), `src/settings/Settings.tsx`, `src/asset/AssetDetail.tsx` (detail on any page) |
+| Takeover pages | `src/review/Reviewer.tsx` (Approve), `src/capture/CaptureInbox.tsx` (Upload), `src/settings/Settings.tsx`, `src/asset/AssetDetail.tsx` (detail on any page) |
 
 Shared files: `src/App.tsx`, `src/types.ts`, `src/state/MapState.tsx`, `src/data/*`, `src/lib/query.ts`, `src/styles/tokens.css`, `src/styles/app.css`, `src/field/field.css`.
 

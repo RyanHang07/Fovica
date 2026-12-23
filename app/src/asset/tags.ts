@@ -1,19 +1,8 @@
+import { FACET_LIMITS } from '../data/limits'
 import { FACET_DEFS, valueLabel } from '../data/mock'
 import type { Asset, FacetName } from '../types'
 
-/** How many values each facet may hold. Mirrors the cardinality in
-    schema/facet-dictionary.json, which the sidecar enforces on every edit. */
-export const FACET_LIMITS: Record<FacetName, number> = {
-  format: 1,
-  composition: 2,
-  type_class: 1,
-  type_style: 3,
-  hue: 3,
-  color_treatment: 2,
-  image_kind: 1,
-  technique: 2,
-  style: 1,
-}
+export { FACET_LIMITS }
 
 export type TagFacets = Partial<Record<FacetName, string[]>>
 

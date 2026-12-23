@@ -1,7 +1,10 @@
 # Tags and review friction, 2026-12-23
 
 Checked on a copy of the live database (250 references: 210 websites, 40 fonts).
-Nothing in the real library was changed. Nothing below is fixed yet.
+Nothing in the real library was changed.
+
+**Status:** steps 1 and 2 (findings 1 to 12) are done, checked on a library copy.
+Step 3 is not started and needs a go-ahead. Part 2 describes the state before the fixes.
 
 ## Part 1: the tags
 

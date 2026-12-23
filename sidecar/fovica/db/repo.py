@@ -7,7 +7,7 @@ ASSET_COLS = [
     "facets_json", "summary", "seed", "thumbnail", "width", "height", "status",
     "confidence", "document_sha", "parent_id", "page_index", "page_count",
     "created_at", "rights", "version_hash", "supersedes", "superseded_by",
-    "retired_at", "capture_meta",
+    "retired_at", "capture_meta", "original_label", "note", "checked_at",
 ]
 
 LIVE = "superseded_by IS NULL AND retired_at IS NULL"
@@ -140,8 +140,47 @@ class AssetRepo:
         ]
         return [dict(zip(cols, row)) for row in rows]
 
+    def edit_details(self, asset_id: str, changes: dict, when: str) -> bool:
+        """Save the user's title, note or checked mark. An empty title brings
+        the imported one back."""
+        row = self.conn.execute(
+            "SELECT label, original_label FROM assets WHERE id=?", (asset_id,)
+        ).fetchone()
+        if not row:
+            return False
+        if "label" in changes:
+            imported = row[1] if row[1] is not None else row[0]
+            label = " ".join((changes["label"] or "").split()) or imported
+            self.conn.execute(
+                "UPDATE assets SET label=?, original_label=? WHERE id=?",
+                (label, None if label == imported else imported, asset_id),
+            )
+        if "note" in changes:
+            self.conn.execute(
+                "UPDATE assets SET note=? WHERE id=?",
+                ((changes["note"] or "").strip() or None, asset_id),
+            )
+        if "checked" in changes:
+            self.conn.execute(
+                "UPDATE assets SET checked_at=? WHERE id=?",
+                (when if changes["checked"] else None, asset_id),
+            )
+        return True
+
     def mark_superseded(self, asset_id: str, by_id: str) -> bool:
-        """Hide the older capture. The row stays for provenance and history."""
+        """Hide the older capture. The row stays for provenance and history.
+
+        The user's own title and note move to the capture that replaces it.
+        """
+        own = self.conn.execute(
+            "SELECT label, original_label, note FROM assets WHERE id=?", (asset_id,)
+        ).fetchone()
+        if own and own[1] is not None:
+            self.conn.execute(
+                "UPDATE assets SET original_label=label, label=? WHERE id=?", (own[0], by_id)
+            )
+        if own and own[2]:
+            self.conn.execute("UPDATE assets SET note=? WHERE id=?", (own[2], by_id))
         cursor = self.conn.execute(
             "UPDATE assets SET superseded_by=? "
             f"WHERE id=? AND {LIVE}",

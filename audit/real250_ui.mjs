@@ -448,7 +448,7 @@ try {
         h1_text: /Quynh Cao \(Zizi\) - Folio/i.test(inner),
       }
       return {
-        title: text('.asset-title'),
+        title: document.querySelector('.asset-title')?.value || null,
         barKind: text('.asset-bar-kind'),
         kicker: text('.asset-kicker'),
         sourceLine: text('.asset-source-line'),
@@ -466,19 +466,18 @@ try {
         factLines,
         paletteCount: document.querySelectorAll('.asset-palette-swatch').length,
         reading: text('.asset-reading'),
-        associations: Array.from(document.querySelectorAll('.asset-assoc')).map((el) => ({
-          label: (el.querySelector('.asset-assoc-label')?.textContent || '').trim(),
-          facet: (el.querySelector('.asset-assoc-facet')?.textContent || '').replace(/\s+/g, ' ').trim(),
-          evidence: (el.querySelector('.asset-assoc-evidence')?.textContent || '').trim(),
-          confidence: (el.querySelector('.asset-assoc-confidence')?.textContent || '').trim() || null,
+        claims: Array.from(document.querySelectorAll('.asset-claim')).map((el) => ({
+          label: (el.querySelector('.asset-claim-label')?.textContent || '').trim(),
+          note: (el.querySelector('.asset-claim-note')?.textContent || '').trim(),
+          evidence: (el.querySelector('.asset-claim-evidence')?.textContent || '').trim(),
         })),
-        associationsCountText: text('.asset-section-count'),
+        sectionCountText: text('.asset-section-count'),
         helper: text('.asset-helper'),
         provenance: Array.from(document.querySelectorAll('.asset-provenance dd')).map((el) =>
           (el.textContent || '').replace(/\s+/g, ' ').trim(),
         ),
         provenanceNote: text('.asset-provenance-note'),
-        actions: Array.from(document.querySelectorAll('.asset-actions .asset-action')).map((el) =>
+        actions: Array.from(document.querySelectorAll('.asset-meta-head > .asset-action')).map((el) =>
           (el.textContent || '').replace(/\s+/g, ' ').trim(),
         ),
         links: Array.from(document.querySelectorAll('.asset-detail a')).map((el) => ({
@@ -562,7 +561,7 @@ try {
       // Find similar action on captured record.
       let similarToast = null
       try {
-        await page.locator('.asset-action--primary').click()
+        await page.locator('.asset-meta-head > .asset-action').click()
         await page.locator('.fv-toast').waitFor({ state: 'visible', timeout: 5000 }).catch(() => {})
         await wait(900)
         similarToast = await page.evaluate(() => {
@@ -695,14 +694,15 @@ try {
   }
 
   try {
-    await goTab(page, 'Approve', '.review-queue')
+    await goTab(page, 'Approve', '.review')
     await wait(300)
     result.pages.approve = await page.evaluate(() => ({
-      rows: document.querySelectorAll('.review-item').length,
-      filters: Array.from(document.querySelectorAll('.review-filter')).map((el) =>
+      progress: (document.querySelector('.review-count')?.textContent || '').trim(),
+      claims: document.querySelectorAll('.asset-claim').length,
+      filters: Array.from(document.querySelectorAll('.review-scope button')).map((el) =>
         (el.textContent || '').replace(/\s+/g, ' ').trim(),
       ),
-      bodyText: (document.querySelector('.review-queue')?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 300),
+      bodyText: (document.querySelector('.review')?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 300),
     }))
     result.screenshots.push(await shot(page, 'approve-1440x900.png'))
   } catch (error) {

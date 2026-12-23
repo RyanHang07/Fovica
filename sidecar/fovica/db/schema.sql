@@ -45,7 +45,10 @@ CREATE TABLE IF NOT EXISTS assets (
   supersedes TEXT,
   superseded_by TEXT,
   retired_at TEXT,
-  capture_meta TEXT
+  capture_meta TEXT,
+  original_label TEXT,
+  note TEXT,
+  checked_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS asset_sources (
