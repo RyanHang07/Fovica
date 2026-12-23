@@ -5,6 +5,16 @@ every start. Columns added after a database already exists need an explicit
 ALTER, because `CREATE TABLE IF NOT EXISTS` will not touch an old table.
 """
 import sqlite3
+import zlib
+
+# Raise this when run_migrations changes without schema.sql changing.
+REVISION = 1
+
+
+def schema_version(schema_path: str) -> int:
+    """A number that changes with the database structure this build expects."""
+    with open(schema_path, encoding="utf-8") as f:
+        return zlib.crc32(f"{REVISION}\n{f.read()}".encode()) & 0x7FFFFFFF
 
 
 def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
@@ -18,7 +28,7 @@ def _add_column(conn: sqlite3.Connection, table: str, column: str, decl: str) ->
 
 
 def run_migrations(conn: sqlite3.Connection, schema_path: str) -> None:
-    with open(schema_path) as f:
+    with open(schema_path, encoding="utf-8") as f:
         sql = f.read()
     conn.executescript(sql)
 
@@ -95,4 +105,5 @@ def run_migrations(conn: sqlite3.Connection, schema_path: str) -> None:
     ):
         conn.execute(statement)
 
+    conn.execute(f"PRAGMA user_version = {schema_version(schema_path)}")
     conn.commit()

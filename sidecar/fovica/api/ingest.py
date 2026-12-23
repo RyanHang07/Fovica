@@ -14,7 +14,7 @@ router = APIRouter()
 
 
 class IngestRequest(BaseModel):
-    paths: list[str]
+    paths: list[str] = Field(max_length=5000)
     kind: str = "auto"
 
 
@@ -41,8 +41,8 @@ class UrlTarget(BaseModel):
 class UrlIngestRequest(BaseModel):
     """Rich targets, plus the legacy `{paths}` form the desktop app still posts."""
 
-    targets: list[UrlTarget] = Field(default_factory=list)
-    paths: list[str] = Field(default_factory=list)
+    targets: list[UrlTarget] = Field(default_factory=list, max_length=500)
+    paths: list[str] = Field(default_factory=list, max_length=500)
 
 
 def _respond(request: Request, result: dict) -> dict:

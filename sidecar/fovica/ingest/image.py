@@ -243,5 +243,5 @@ def ingest_image(path: str, library: str) -> dict:
         "original_rel": preview["original_rel"],
         "seed": preview["seed"],
         "summary": f"{preview['width']}x{preview['height']} {preview['mime']}, dominant {preview['dominant_color']}",
-        "embedding": embed_image(path),
+        "embedding": embed_image(path) or embed_image(path),
     }

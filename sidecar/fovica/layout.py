@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import math
 import threading
+import time
 
 import numpy as np
 
@@ -780,23 +781,43 @@ def compute_layout(conn, force: bool = False) -> dict:
     return _read(conn)
 
 
+_SCHEDULE_LOCK = threading.Lock()
+_SCHEDULED: dict[str, bool] = {}  # db path -> another run was asked for
+_SETTLE_SECONDS = 0.4
+
+
 def schedule_recompute(db_path: str) -> None:
     """Recompute off the request path so ingest never waits on layout.
 
-    The worker opens its own connection: SQLite connections are not safe to share
-    across threads even with `check_same_thread=False`, and a background write
-    should not race the request thread's transaction.
+    One worker per database. Requests that arrive while it runs are merged into
+    one more run, so a burst of imports costs two layouts rather than one each.
+    The worker opens its own connection: a background write should not race the
+    request thread's transaction.
     """
+    with _SCHEDULE_LOCK:
+        if db_path in _SCHEDULED:
+            _SCHEDULED[db_path] = True
+            return
+        _SCHEDULED[db_path] = False
 
     def work():
         from .db.connection import open_db
 
-        conn = open_db(db_path)
-        try:
-            compute_layout(conn, force=True)
-        except Exception as exc:  # pragma: no cover - logged by caller
-            print(f"[fovica] layout recompute failed: {exc}", flush=True)
-        finally:
-            conn.close()
+        while True:
+            time.sleep(_SETTLE_SECONDS)
+            with _SCHEDULE_LOCK:
+                _SCHEDULED[db_path] = False
+            try:
+                conn = open_db(db_path)
+                try:
+                    compute_layout(conn, force=True)
+                finally:
+                    conn.close()
+            except Exception as exc:  # pragma: no cover - logged by caller
+                print(f"[fovica] layout recompute failed: {exc}", flush=True)
+            with _SCHEDULE_LOCK:
+                if not _SCHEDULED[db_path]:
+                    del _SCHEDULED[db_path]
+                    return
 
     threading.Thread(target=work, name="fovica-layout", daemon=True).start()

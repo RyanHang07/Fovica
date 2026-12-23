@@ -130,7 +130,7 @@ def backfill_capture_quality(conn) -> int:
         completeness_summary,
         quality_summary,
     )
-    from .ingest.url import classify_capture
+    from .ingest.url import CAPTURE_QUALITY_VERSION, classify_capture
 
     repo = AssetRepo(conn)
     rows = conn.execute(
@@ -164,7 +164,12 @@ def backfill_capture_quality(conn) -> int:
                 "body_text": "",
             },
         }
-        quality = classify_capture(pseudo)
+        stored = capture.get("quality")
+        if isinstance(stored, dict) and stored.get("version") == CAPTURE_QUALITY_VERSION:
+            # Judged on the full page at capture time, and perhaps approved since.
+            quality = stored
+        else:
+            quality = classify_capture(pseudo)
         present = {
             field: bool(fact_map.get(field))
             for field in COMPLETENESS_FIELDS["website_screenshot"]

@@ -1,17 +1,24 @@
 """Cluster & edges endpoints."""
 import os
 import json
-from fastapi import APIRouter, Request
-from pydantic import BaseModel
+from fastapi import APIRouter, Query, Request
+from pydantic import BaseModel, Field
 
 from ..cluster.engine import ClusterEngine
 
 router = APIRouter()
 
 
+def answers_with(capture_meta: str | None) -> bool:
+    """A capture that looks broken stays out of answers until it is approved."""
+    if not capture_meta:
+        return True
+    quality = json.loads(capture_meta).get("quality") or {}
+    return quality.get("state") != "suspect" or bool(quality.get("approved"))
+
+
 class QueryRequest(BaseModel):
-    query: str
-    assets: list[dict] | None = None
+    query: str = Field(max_length=500)
     use_embeddings: bool = True
 
 
@@ -19,28 +26,27 @@ class QueryRequest(BaseModel):
 def query(req: QueryRequest, request: Request):
     conn = request.app.state.db
     cfg = request.app.state.cfg
-    # load assets from DB if not provided
-    assets = req.assets
-    if assets is None:
-        rows = conn.execute(
-            "SELECT id, asset_index, region, region_name, region_index, label, kind, facets_json, "
-            "summary, seed, thumbnail, width, height, status, confidence, embedding FROM assets "
-            "WHERE superseded_by IS NULL AND retired_at IS NULL"
-        ).fetchall()
-        cols = ["id", "asset_index", "region", "region_name", "region_index", "label", "kind",
-                "facets_json", "summary", "seed", "thumbnail", "width", "height", "status", "confidence", "embedding"]
-        from ..db.repo import AssetRepo
+    rows = conn.execute(
+        "SELECT id, asset_index, region, region_name, region_index, label, kind, facets_json, "
+        "summary, seed, thumbnail, width, height, status, confidence, embedding, capture_meta FROM assets "
+        "WHERE superseded_by IS NULL AND retired_at IS NULL"
+    ).fetchall()
+    cols = ["id", "asset_index", "region", "region_name", "region_index", "label", "kind",
+            "facets_json", "summary", "seed", "thumbnail", "width", "height", "status", "confidence", "embedding", "capture_meta"]
+    from ..db.repo import AssetRepo
 
-        repo = AssetRepo(conn)
-        assets = []
-        for r in rows:
-            d = dict(zip(cols, r))
-            d["index"] = d.pop("asset_index")
-            d["facets"] = json.loads(d.pop("facets_json"))
-            d["regionName"] = d.get("region_name") or d.get("region")
-            d["sources"] = repo.sources_for(d["id"])
-            d["sourceCount"] = len(d["sources"])
-            assets.append(d)
+    repo = AssetRepo(conn)
+    assets = []
+    for r in rows:
+        d = dict(zip(cols, r))
+        if not answers_with(d.pop("capture_meta")):
+            continue
+        d["index"] = d.pop("asset_index")
+        d["facets"] = json.loads(d.pop("facets_json"))
+        d["regionName"] = d.get("region_name") or d.get("region")
+        d["sources"] = repo.sources_for(d["id"])
+        d["sourceCount"] = len(d["sources"])
+        assets.append(d)
     # Regions always mirror the live assets. `region_defs` supplies names and
     # order; a stale table can never make query counts disagree with the map.
     name_rows = conn.execute("SELECT id, name FROM region_defs").fetchall()
@@ -114,7 +120,11 @@ def query(req: QueryRequest, request: Request):
 
 
 @router.get("/edges")
-def edges(request: Request, neighbours: int = 3, minimum: float = 0.6):
+def edges(
+    request: Request,
+    neighbours: int = Query(3, ge=1, le=20),
+    minimum: float = Query(0.6, ge=0, le=1),
+):
     """Likeness edges from the CLIP embeddings.
 
     Only references that were actually embedded can claim likeness. Anything

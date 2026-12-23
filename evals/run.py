@@ -29,6 +29,12 @@ PASS_STATE = 10
 STAT_KEYS = ("references", "origins", "partial", "nearest")
 
 
+def sidecar_python() -> str:
+    """The sidecar's own environment, or this Python where it isn't set up."""
+    local = ROOT / "sidecar" / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    return str(local) if local.is_file() else sys.executable
+
+
 def default_db() -> Path:
     appdata = os.environ.get("APPDATA")
     if not appdata:
@@ -65,7 +71,7 @@ class Sidecar:
 
     def __enter__(self) -> "Sidecar":
         cmd = [
-            sys.executable,
+            sidecar_python(),
             "-m",
             "fovica",
             "--host",
@@ -384,10 +390,21 @@ def main() -> int:
             {"id": row[0], "name": row[1], "count": row[2]}
             for row in local.execute("SELECT id, name, count FROM region_defs").fetchall()
         ]
+        # The app leaves captures that look broken out of answers until the
+        # reader approves them, so its engine never sees these rows.
+        suspect = {
+            row[0]
+            for row in local.execute(
+                "SELECT id FROM assets WHERE json_extract(capture_meta, '$.quality.state')"
+                " = 'suspect' AND coalesce("
+                "json_extract(capture_meta, '$.quality.approved'), 0) = 0"
+            )
+        }
     finally:
         local.close()
 
-    client = run_client(assets, queries, regions, args.workspace)
+    answerable = [asset for asset in assets if asset["id"] not in suspect]
+    client = run_client(answerable, queries, regions, args.workspace)
     rows: list[dict] = []
     for index, (label, result, again) in enumerate(zip(labels, first, second), start=1):
         canonical = canon(result)

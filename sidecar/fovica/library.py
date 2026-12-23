@@ -16,6 +16,7 @@ import os
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
+from .db.connection import begin_write
 from .db.repo import AssetRepo
 from .facts import combine_facts as _combine, font_facts, image_facts, pdf_page_facts, url_facts
 from .ingest.common import sha256_file
@@ -166,7 +167,17 @@ def _ingest_file(conn, cfg, paths: list[str], kind: str, extract) -> dict:
 
             meta = extract(path, cfg.library_path)
             sha = meta.get("sha256") or sha
+            if kind == "image" and not meta.get("embedding"):
+                raise ValueError("CLIP embedding failed; the image was not added")
             now = _now()
+            begin_write(conn)
+            # Another request may have added the same file in the meantime.
+            existing = repo.assets_for_document(sha)
+            if existing:
+                _merge_source(repo, existing, _file_source(path))
+                conn.commit()
+                duplicates.append(_duplicate(path, sha, kind, existing))
+                continue
             repo.insert_document(
                 sha,
                 kind,
@@ -230,6 +241,13 @@ def ingest_pdfs(conn, cfg, paths: list[str]) -> dict:
                 raise ValueError("PDF has no pages")
             title = (meta or {}).get("title") or os.path.splitext(os.path.basename(path))[0]
             now = _now()
+            begin_write(conn)
+            existing = repo.assets_for_document(sha)
+            if existing:
+                _merge_source(repo, existing, _file_source(path))
+                conn.commit()
+                duplicates.append(_duplicate(path, sha, "pdf", existing))
+                continue
             repo.insert_document(
                 sha,
                 "pdf",
@@ -445,6 +463,19 @@ def ingest_urls(
                 str(meta.get("viewportSha256") or ""),
                 asset_id,
             )
+            begin_write(conn)
+            existing = repo.live_assets_for_document(
+                document_sha
+            ) or repo.assets_for_canonical(canonical)
+            if existing and not recapture:
+                for item in provenance or [None]:
+                    repo.add_source(
+                        existing[0],
+                        _capture_source(canonical, meta.get("host"), now, item),
+                    )
+                conn.commit()
+                duplicates.append(_duplicate(url, document_sha, "web", existing))
+                continue
             previous_id = existing[0] if existing else None
 
             robots = (

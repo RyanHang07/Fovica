@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import sys
 import threading
 import time
 
@@ -9,6 +10,18 @@ import uvicorn
 
 from .config import load_config
 from .api.app import create_app
+
+
+def _stop_with_parent(server, thread) -> None:
+    """The app holds our stdin open. It closes when the app exits, even by a crash."""
+    try:
+        while sys.stdin.buffer.read(1):
+            pass
+    except (OSError, ValueError):
+        pass
+    server.should_exit = True
+    thread.join(3)
+    os._exit(0)  # A request still running must not keep the database open.
 
 
 def main() -> None:
@@ -57,6 +70,11 @@ def main() -> None:
         raise SystemExit("sidecar failed to start")
 
     print(json.dumps({"status": "ready", "host": args.host, "port": args.port}), flush=True)
+
+    if os.environ.get("FOVICA_PARENT_PIPE") == "1":
+        threading.Thread(
+            target=_stop_with_parent, args=(server, thread), name="fovica-parent", daemon=True
+        ).start()
 
     try:
         while thread.is_alive():

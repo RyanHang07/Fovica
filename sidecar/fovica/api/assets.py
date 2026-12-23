@@ -2,8 +2,10 @@
 import os
 import json
 import mimetypes
-from fastapi import APIRouter, Request, HTTPException
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
+
+from ..db.connection import write_lock
 
 router = APIRouter()
 
@@ -21,7 +23,10 @@ THUMBNAIL_HEADERS = {"Vary": "Origin", "Cache-Control": "private, max-age=3600"}
 
 @router.get("/assets")
 def list_assets(
-    request: Request, limit: int = 1000, offset: int = 0, include_hidden: bool = False
+    request: Request,
+    limit: int = Query(1000, ge=1, le=10_000),
+    offset: int = Query(0, ge=0, le=10_000_000),
+    include_hidden: bool = False,
 ):
     conn = request.app.state.db
     from ..db.repo import AssetRepo
@@ -94,6 +99,23 @@ def asset_analysis(asset_id: str, request: Request):
     }
 
 
+@router.post("/assets/{asset_id}/approve-capture")
+def approve_capture(asset_id: str, request: Request):
+    """The user looked at a suspect capture and wants it in answers."""
+    conn = request.app.state.db
+    with write_lock(conn):
+        row = conn.execute("SELECT capture_meta FROM assets WHERE id=?", (asset_id,)).fetchone()
+        meta = json.loads(row[0]) if row and row[0] else None
+        if not meta or not isinstance(meta.get("quality"), dict):
+            raise HTTPException(status_code=404, detail="no such capture")
+        meta["quality"]["approved"] = True
+        conn.execute(
+            "UPDATE assets SET capture_meta=? WHERE id=?",
+            (json.dumps(meta, sort_keys=True), asset_id),
+        )
+    return {"id": asset_id, "approved": True}
+
+
 @router.get("/layout")
 def layout(request: Request):
     """Persisted positions. Computed once per library change, never per request."""
@@ -140,7 +162,11 @@ def thumbnail(asset_id: str, request: Request):
     return FileResponse(path, media_type=media_type, headers=THUMBNAIL_HEADERS)
 
 @router.get('/similar')
-def similar(request: Request, q: str = '', limit: int = 20):
+def similar(
+    request: Request,
+    q: str = Query('', max_length=500),
+    limit: int = Query(20, ge=1, le=1000),
+):
     from ..embeddings import (
         cosine_similarity,
         embed_text,

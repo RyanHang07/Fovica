@@ -48,7 +48,7 @@ def make_env(tmp_path: Path):
 @pytest.fixture(autouse=True)
 def no_clip(monkeypatch):
     # Fact tests do not need the CLIP model; the embedding path is separate.
-    monkeypatch.setattr("fovica.ingest.image.embed_image", lambda _path: None)
+    monkeypatch.setattr("fovica.ingest.image.embed_image", lambda _path: b"\x01" * 512)
 
 
 @needs_corpus_files

@@ -43,6 +43,7 @@ def create_app(cfg):
     @app.on_event("startup")
     def startup():
         import os
+        from ..backup import before_upgrade
         from ..db.connection import ThreadLocalDB
         from ..db.migrations import run_migrations
         from ..seed import (
@@ -56,6 +57,7 @@ def create_app(cfg):
 
         schema_path = os.path.join(os.path.dirname(__file__), "..", "db", "schema.sql")
         schema_path = os.path.abspath(schema_path)
+        before_upgrade(cfg.db_path, schema_path)
         db = ThreadLocalDB(cfg.db_path)
         app.state.db = db
         run_migrations(db, schema_path)

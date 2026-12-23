@@ -63,6 +63,13 @@ class ThreadLocalDB:
             self._local.conn = None
 
 
+def begin_write(conn) -> None:
+    """Take the one write lock now. The caller commits or rolls back."""
+    if conn.in_transaction:
+        conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+
+
 @contextmanager
 def write_lock(conn):
     """Hold the database's one write lock for a read-then-write step.
@@ -70,9 +77,7 @@ def write_lock(conn):
     A plain transaction only takes the lock at its first write, so two callers
     can read the same rows and then both act on them. The body must not commit.
     """
-    if conn.in_transaction:
-        conn.commit()
-    conn.execute("BEGIN IMMEDIATE")
+    begin_write(conn)
     try:
         yield conn
     except BaseException:
