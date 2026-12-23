@@ -72,22 +72,22 @@
 .fld-ambient i:nth-child(1) {
   --size: 130vmax;
   --tint: var(--haze);
-  --glow: 0.1;
+  --glow: 0.06;
   animation-duration: 74s;
 }
 
 .fld-ambient i:nth-child(2) {
   --size: 80vmax;
   --tint: var(--haze);
-  --glow: 0.07;
+  --glow: 0.035;
   animation-duration: 62s;
   animation-direction: alternate-reverse;
 }
 
 .fld-ambient i:nth-child(3) {
-  --size: 52vmax;
+  --size: 70vmax;
   --tint: 255 255 255;
-  --glow: 0.055;
+  --glow: 0.014;
 }
 
 /* A little grain keeps the dark gradients from showing bands. */
