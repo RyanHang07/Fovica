@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { ArrowCounterClockwise, CaretLeft, CaretRight } from '@phosphor-icons/react'
 import { isSuspect, type AssetDetails } from '../data/client'
 import { KIND_LABEL } from '../asset/kinds'
 import { NoteField, TitleField } from '../asset/OwnFields'
 import { TagEditor, type TagChange } from '../asset/TagEditor'
 import type { Asset, FacetName, ReviewItem } from '../types'
+import { useSlide } from './useSlide'
 import './Reviewer.css'
 
 export interface ReviewerProps {
@@ -32,6 +33,7 @@ export interface ReviewerProps {
   onJudge: (item: ReviewItem, verdict: 'accepted' | 'rejected') => Promise<string | null>
   onApproveCapture: () => void
   onOpen: () => void
+  reducedMotion: boolean
 }
 
 const TYPING = 'input, textarea, select, [contenteditable="true"]'
@@ -51,7 +53,20 @@ function originOf(asset: Asset): string {
 /** Reference by reference: look, fix what is wrong, press Enter. */
 export function Reviewer(props: ReviewerProps) {
   const { asset, claims, upcoming, checked, total, unsureOnly, unsureCount, failed } = props
-  const { onChecked, onStep, onJudge } = props
+  const { onJudge } = props
+  const { picture, side, heading } = useSlide(asset?.id, asset?.index ?? 0, props.reducedMotion)
+  const { onChecked: check, onStep: step } = props
+  const onChecked = useCallback(() => {
+    heading(1)
+    check()
+  }, [heading, check])
+  const onStep = useCallback(
+    (direction: -1 | 1) => {
+      heading(direction)
+      step(direction)
+    },
+    [heading, step],
+  )
   const [tagFocus, setTagFocus] = useState(0)
   const [problem, setProblem] = useState<string | null>(null)
   const [shownId, setShownId] = useState(asset?.id)
@@ -116,7 +131,7 @@ export function Reviewer(props: ReviewerProps) {
 
       {asset ? (
         <div className="review-stage">
-          <figure className="review-picture">
+          <figure className="review-picture" ref={picture}>
             <img
               key={asset.id}
               src={asset.picture ?? asset.thumbnail}
@@ -130,7 +145,7 @@ export function Reviewer(props: ReviewerProps) {
           </figure>
 
           <section className="review-side" aria-label="Review">
-            <div className="review-scroll">
+            <div className="review-scroll" ref={side}>
               <TitleField key={`title-${asset.id}`} asset={asset} onSave={props.onSave} />
               <p className="review-kind">
                 {[KIND_LABEL[asset.kind], originOf(asset)].filter(Boolean).join(' · ')}

@@ -83,9 +83,18 @@
 }
 
 .review-picture {
+  position: relative;
   min-width: 0;
   min-height: 0;
   margin: 0;
+  overflow: clip;
+}
+
+/* The previous picture on its way out. */
+.review-picture .review-leaving {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
 }
 
 /* The thumbnail sits behind until the full picture has loaded. */

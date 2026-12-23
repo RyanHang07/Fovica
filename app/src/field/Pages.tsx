@@ -1,3 +1,4 @@
+import type { LibrarySort } from '../lib/librarySort'
 import type { ReactNode } from 'react'
 import type { Asset, Edge, EnrichmentStatus } from '../types'
 import { KIND_FILTERS, type KindFilter } from './kind'
@@ -38,14 +39,12 @@ export const PAGE_TITLE: Record<NavPage, string> = {
   settings: 'Settings',
 }
 
-export type LibrarySort = 'relevant' | 'shuffled' | 'recent'
-
 export type LibraryStatus = 'all' | 'new' | 'enriched' | 'review' | 'failed'
 
 const SORTS: Array<{ id: LibrarySort; label: string }> = [
+  { id: 'recent', label: 'Latest' },
   { id: 'relevant', label: 'Relevant' },
   { id: 'shuffled', label: 'Shuffled' },
-  { id: 'recent', label: 'Recent' },
 ]
 
 const STATUS_FILTERS: Array<{ id: LibraryStatus; label: string }> = [

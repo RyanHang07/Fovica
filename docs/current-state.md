@@ -86,7 +86,7 @@ be removed or ignored.
 
 ### Window and pages
 
-- Reference mosaic with kind filters, stable shuffle, Library sort options and
+- Reference mosaic with kind filters, stable shuffle, Library sort options (latest first, last choice remembered) and
   detail-in-window.
 - Clusters page: one strip per group, click to light the group on the map,
   double-click to rename. Names persist in local storage.

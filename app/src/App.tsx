@@ -19,10 +19,10 @@ import {
   ClustersPage,
   LibraryPage,
   isExpandedPage,
-  type LibrarySort,
   type LibraryStatus,
   type NavPage,
 } from './field/Pages'
+import { readLibrarySort, storeLibrarySort } from './lib/librarySort'
 import { assetKind, countKinds, shuffleRank, type KindFilter } from './field/kind'
 import { buildSearchIndex, searchAssets } from './field/search'
 import { fetchSimilar, writeBackup, type IngestResponse } from './data/client'
@@ -102,7 +102,7 @@ function Shell() {
   const [shuffleSeed, setShuffleSeed] = useState(0)
   const [resetKey, setResetKey] = useState(0)
   const [navPage, setNavPage] = useState<NavPage>('search')
-  const [librarySort, setLibrarySort] = useState<LibrarySort>('relevant')
+  const [librarySort, setLibrarySort] = useState(readLibrarySort)
   const [panelInset, setPanelInset] = useState(0)
   const [answerOpen, setAnswerOpen] = useState(true)
   const [reviewId, setReviewId] = useState<string | null>(null)
@@ -715,7 +715,10 @@ function Shell() {
           statusCounts={statusCounts}
           onStatus={setLibraryStatus}
           sort={librarySort}
-          onSort={setLibrarySort}
+          onSort={(sort) => {
+            setLibrarySort(sort)
+            storeLibrarySort(sort)
+          }}
           searchText={query}
           onClearSearch={clearSearch}
           selecting={selecting}
@@ -798,6 +801,7 @@ function Shell() {
             if (reviewAsset) void approveCapture(reviewAsset.id).then((problem) => say(problem ?? 'Now used in answers'))
           }}
           onOpen={() => reviewAsset && setDetailAssetId(reviewAsset.id)}
+          reducedMotion={settings.reducedMotion}
         />
       )
     ) : navPage === 'audit' ? (

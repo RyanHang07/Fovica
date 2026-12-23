@@ -190,11 +190,19 @@ test('library: sort and type filters re-order and narrow the wide mosaic', async
   await page.getByRole('tab', { name: 'Library' }).click()
   const tiles = page.locator('.fld-grid--wide .fld-tile')
   await expect(tiles).toHaveCount(120)
-  await page.locator('.fld-sort').getByRole('button', { name: 'Recent' }).click()
-  await expect(page.locator('.fld-sort').getByRole('button', { name: 'Recent' })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  )
+  // Latest first until another order is picked, which then survives a restart.
+  const sort = (name: string) => page.locator('.fld-sort').getByRole('button', { name })
+  await expect(sort('Latest')).toHaveAttribute('aria-pressed', 'true')
+  const latest = await tiles.first().getAttribute('aria-label')
+  await sort('Relevant').click()
+  await expect(sort('Relevant')).toHaveAttribute('aria-pressed', 'true')
+  expect(await tiles.first().getAttribute('aria-label')).not.toBe(latest)
+  await page.reload()
+  await waitForMap(page)
+  await page.getByRole('tab', { name: 'Library' }).click()
+  await expect(sort('Relevant')).toHaveAttribute('aria-pressed', 'true')
+  await sort('Latest').click()
+  await expect(tiles.first()).toHaveAttribute('aria-label', latest ?? '')
   await page.locator('.fld-page-bar').getByRole('button', { name: 'Fonts' }).click()
   const fonts = await tiles.count()
   expect(fonts).toBeGreaterThan(0)
@@ -317,6 +325,41 @@ test('approve: Enter checks a reference, and every step can be undone', async ({
   await expect(count).toHaveText('0 of 120 checked')
   await expect(claims).toHaveCount(1)
   await expect(chip).toHaveCount(0)
+})
+
+test('approve: references slide past, and quick steps never wait', async ({ page }) => {
+  const title = await openApprove(page)
+  await page.locator('.review-count').click()
+  const first = await title.inputValue()
+  /** Press a key and read the start of the new picture's slide in the same task. */
+  const slide = (key: string) =>
+    page.evaluate(async (pressed) => {
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: pressed, bubbles: true, cancelable: true }))
+      await new Promise((done) => setTimeout(done))
+      const [animation] = document.querySelector('.review-picture img')!.getAnimations()
+      const frames = (animation?.effect as KeyframeEffect | undefined)?.getKeyframes()
+      return { from: frames?.[0].transform, leaving: document.querySelectorAll('.review-leaving').length }
+    }, key)
+
+  expect(await slide('ArrowRight')).toEqual({ from: 'translateX(40px)', leaving: 1 })
+  expect(await slide('ArrowLeft')).toEqual({ from: 'translateX(-40px)', leaving: 1 })
+  await expect(title).toHaveValue(first)
+  await expect(page.locator('.review-leaving')).toHaveCount(0)
+
+  // Five quick steps land on the fifth, with one picture left.
+  for (let step = 0; step < 5; step += 1) await page.keyboard.press('ArrowRight')
+  await expect(title).not.toHaveValue(first)
+  for (let step = 0; step < 5; step += 1) await page.keyboard.press('ArrowLeft')
+  await expect(title).toHaveValue(first)
+  await expect(page.locator('.review-picture img')).toHaveCount(1)
+
+  // Reduced motion keeps the fade and drops the movement.
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.reload()
+  await waitForMap(page)
+  await page.getByRole('tab', { name: 'Approve' }).click()
+  await expect(title).toBeVisible()
+  expect((await slide('ArrowRight')).from).toBe('none')
 })
 
 test('approve: a full facet names the tag it swaps, and R leaves a tag out', async ({ page }) => {
@@ -1264,6 +1307,9 @@ test('batch tags: pick references, add a tag to all, remove it, and undo', async
   await page.goto('/')
   await waitForMap(page)
   await page.getByRole('tab', { name: 'Library' }).click()
+
+  // The counts below belong to the first three in this order.
+  await page.locator('.fld-sort').getByRole('button', { name: 'Relevant' }).click()
 
   // Ctrl-click picks a reference without opening it and starts picking.
   const tiles = page.locator('.fld-grid--wide .fld-tile')

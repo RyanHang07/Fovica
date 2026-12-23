@@ -204,7 +204,8 @@ for (const size of VIEWPORTS) {
 
       await page.keyboard.press('Escape')
       await page.getByRole('tab', { name: 'Library' }).click()
-      await page.locator('.fld-panel-page .fld-tile').first().click()
+      // The corner map can cover the middle of a tall tile on a short window.
+      await page.locator('.fld-panel-page .fld-tile').first().click({ position: { x: 40, y: 40 } })
       await expect(page.locator('.fld-panel-detail .asset-detail')).toBeVisible()
       await checkChrome(page, size.width, size.height)
     })

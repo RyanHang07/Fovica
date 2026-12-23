@@ -83,6 +83,7 @@ Canvas 2.5D. Depth is deterministic per asset; no three.js.
 
 - **Projection:** one `project(point, camera, size, depth)` used by nodes, edges, hulls, labels, minimap, and hit-testing. Applied once, before routing.
 - **Depth:** per-asset from seed + group band. Scale `0.84 + depth * 0.16`. Draw back to front.
+- **Approve motion:** the picture slides 40px in the direction of travel with a cross-fade (300ms in, 200ms out); the tag side follows by 12px and the buttons stay put. Input never waits. Reduced motion keeps only the fade.
 - **Motion:** pointer parallax ±18px, ambient sine drift ±2.5px, camera ease on query, staggered edge draw-in, selected-node pulse. Ambient RAF stops on interaction, when hidden, and under reduced motion.
 - **Unlit:** greyscale dots, 1px hairlines at 10–18% white.
 - **Lit:** purple dots with glow, purple edges, everything else desaturated.
