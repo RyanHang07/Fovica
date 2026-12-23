@@ -310,8 +310,7 @@
 .asset-web-frame {
   display: flex;
   flex-direction: column;
-  width: min(100%, 560px);
-  height: 100%;
+  width: min(100%, 960px);
   max-height: 100%;
   overflow: hidden;
   border: 1px solid var(--line-strong);
@@ -380,8 +379,10 @@
   color: var(--ink);
 }
 
+/* The whole capture, never cropped: the frame takes its height from it. */
 .asset-web-shot {
-  flex: 1;
+  display: flex;
+  flex: 0 1 auto;
   min-height: 0;
   overflow: hidden;
   background: var(--surface);
@@ -389,8 +390,9 @@
 
 .asset-web-shot img {
   width: 100%;
-  height: 100%;
-  object-fit: cover;
+  height: auto;
+  min-height: 0;
+  object-fit: contain;
   object-position: top center;
 }
 
