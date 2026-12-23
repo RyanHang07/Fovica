@@ -3,6 +3,11 @@
 Source of truth for icon rounds, using the method from the Bridge project
 (rounds 1 to 20 there). Every round's verdicts update this file.
 
+## Final: R4-09
+Drawn by `node design/icon/build.mjs <empty folder>`, which writes
+`app/public/favicon.svg` and the PNG sizes for `icon.ico`. Up to 32 px it uses a
+sturdier drawing of the same mark, so the triangle stays open.
+
 ## How a round works
 - A board in `design/icon/round-N.html` with stable IDs (R1-07). `node
   design/icon/shot.mjs round-N` makes the picture.
@@ -53,4 +58,4 @@ references and answers with one group: many things, one point of focus.
 | R1 | Three parents, four marks each: A mosaic with a focus, B depth, C the map bends | KEEP 05 to 10. No reasons given |
 | R2 | One change per kept mark (01 to 12), then four mixes (13 to 16) | KEEP R2-12, explore close to it. No reasons given |
 | R3 | One change each to R2-12: weight and length, direction and focus, curve, company | KEEP R3-15, and link its dots to the answer |
-| R4 | R3-15 with links: line weight and color, dots, what connects, small-size versions | Waiting for verdicts |
+| R4 | R3-15 with links: line weight and color, dots, what connects, small-size versions | FINAL: R4-09, the dots linked to each other too |
