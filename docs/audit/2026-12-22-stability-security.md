@@ -1,7 +1,7 @@
 # Stability and security audit — 2026-12-22
 
 Read-only pass over the working tree at `15cde05` plus its uncommitted changes.
-No code was changed. Live probes ran against a throwaway sidecar on a random
+No code was changed during the audit; the fixes came after it. Live probes ran against a throwaway sidecar on a random
 port with a copy of the library, never the live database.
 
 **How sure each finding is:** *Proven* means reproduced in this pass. *By
@@ -64,6 +64,35 @@ Related open issues settled at the same time:
 - **Node spacing:** fix the sample map to meet 12 px; the test stays unchanged.
 - **Commits:** local commits on a branch, existing work first as a checkpoint.
   Nothing is pushed.
+
+## Status after the fixes (2026-12-22)
+
+Everything above is fixed on the branch `audit-2026-12-22-fixes`, except the
+installer (SEC-03), which is planned in
+[`installer-plan.md`](../installer-plan.md). The sections below describe the
+code as it was audited.
+
+| Finding | What changed | Checked by |
+|---|---|---|
+| SEC-01, SEC-04 | `api/guard.py` checks the raw path, `Host` and token. The app makes a random token per launch and the sidecar will not start without one | `test_guard.py`; desktop app run |
+| SEC-02 | The sidecar holds the setting, on by default, and refuses `next_batch` while it is on | `test_guard.py`, `test_mcp.py` |
+| SEC-03 | `http://tauri.localhost` is allowed. A desktop build with the bundled interface loads the library | Desktop app run |
+| SEC-05 | `ingest/browser.py`: sandbox on, private addresses blocked for pages, redirects, popups, workers and WebSockets | `test_capture_guard.py` |
+| SEC-06 | SQL and shell plugins removed, content policy added. Pixi needs `pixi.js/unsafe-eval` under it, or the map is blank | Desktop app run |
+| SEC-07 | `sidecar/requirements.lock`, own environment in `sidecar/.venv`, CLIP pinned to one revision | All 250 stored vectors reproduced byte for byte |
+| SEC-08 | Links are http(s) only; a page can only name an address on its own site | `test_capture_guard.py` |
+| SEC-09 | Titles go out as `untrusted_label`, one line, 80 characters | `test_capture_guard.py` |
+| STA-01 | Leases are taken under one write lock | `test_enrich.py`, five sessions at once |
+| STA-02, STA-03, STA-07 | CLIP loads once, a failed embedding is retried then reported, duplicates are checked under the write lock, one layout worker | `test_stability.py` |
+| STA-04, STA-06 | Row defaults and an error screen with Reload; the map redraws after a graphics reset | `recovery.spec.ts` |
+| STA-05 | One automatic restart, then a notice with Restart | Desktop app run |
+| STA-08 | Full export to a chosen folder; a copy before each structure change, last 5 kept | `test_stability.py`; the folder picker itself was not clicked |
+| STA-09 | Second launch focuses the first. The sidecar stops when its pipe to the app closes, so it also goes when the app is killed. A leftover `runtime.json` is ignored | Desktop app run, `test_stability.py` |
+| STA-10 | Out-of-range values get a 422 | `test_stability.py` |
+
+`torchvision` is a real dependency, although nothing imports it by name:
+without it CLIP resizes images differently, and new vectors drift from stored
+ones (13 of 250 references got different nearest neighbours).
 
 ## Security
 
@@ -321,7 +350,7 @@ return 500, and a 200,000-character query is accepted. None of it corrupts data.
 
 ## Not covered
 
-- A packaged build, or the Tauri window itself.
+- An installer. The Tauri window was run after the fixes, from a debug build.
 - Malformed fonts, PDFs and images beyond missing files (no fuzzing).
 - Long sessions; `memory.spec.ts` was not re-run.
 - Corpus licences.

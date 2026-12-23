@@ -1,6 +1,13 @@
 # Fovica — current state and next slices
 
-Updated 2026-12-18. This file records what the working tree actually does, then
+Updated 2026-12-22. All stability and security findings from the
+[2026-12-22 audit](audit/2026-12-22-stability-security.md) are fixed except the
+installer, which has a [plan](installer-plan.md). On that code: 214 sidecar
+tests, 77 browser tests, the eval gate, the scale gates at 250 and 500
+references, and a run of the real desktop app all pass. Older results below are
+kept as history.
+
+This file records what the working tree actually does, then
 breaks the remaining work into slices. It supersedes older status claims where
 they disagree.
 

@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
 from enrich_fixture import make_env, payload_for
 from fovica.enrich import service
+from fovica.db.connection import ThreadLocalDB
 from fovica.enrich.dictionary import load_dictionary
 
 CLIENT = {
@@ -58,6 +61,25 @@ def test_duplicate_next_batch_returns_the_same_open_batch(tmp_path):
         {job["asset_id"] for job in other["batch"]["jobs"]}
         & {job["asset_id"] for job in first["batch"]["jobs"]}
     )
+
+
+def test_sessions_asking_at_once_get_different_assets(tmp_path):
+    conn, cfg = make_env(tmp_path, count=30)
+    service.seed_queue(conn)
+    conn.commit()
+    conn.close()
+    db = ThreadLocalDB(cfg.db_path)
+    start = threading.Barrier(5)
+
+    def ask(number: int) -> list[str]:
+        start.wait(timeout=10)
+        batch = lease(db, cfg, f"session-{number}")["batch"]
+        return [job["asset_id"] for job in batch["jobs"]]
+
+    with ThreadPoolExecutor(5) as pool:
+        leased = [asset for assets in pool.map(ask, range(5)) for asset in assets]
+    assert len(leased) >= 10
+    assert len(leased) == len(set(leased))
 
 
 def test_partial_acceptance_then_one_repair_round(tmp_path):
