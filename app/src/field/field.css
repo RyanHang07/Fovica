@@ -36,50 +36,58 @@
   height: 100%;
 }
 
-/* Ambient light behind the map (Settings, Map appearance). Three wide glows
-   that drift by transform alone, so the map itself never redraws for them. */
+/* Ambient light behind the map (Settings, Map appearance): a faint white focus
+   where the map sits, inside a wide purple haze. The glows drift by transform
+   alone, so the map itself never redraws for them. */
 .fld-ambient {
-  --glow: 0.3;
+  --haze: 168 130 240;
   position: absolute;
   inset: 0;
   overflow: hidden;
   pointer-events: none;
 }
 
-:root[data-theme='light'] .fld-ambient {
-  --glow: 0.26;
-}
-
 .fld-ambient i {
   position: absolute;
-  width: 90vmax;
-  height: 90vmax;
+  /* The middle of the space the library window leaves free. */
+  top: 50%;
+  left: 29%;
+  width: var(--size);
+  height: var(--size);
+  margin: calc(var(--size) / -2) 0 0 calc(var(--size) / -2);
   border-radius: 50%;
-  opacity: var(--glow);
+  /* Eased stops: no visible edge or hot centre. */
+  background: radial-gradient(
+    closest-side,
+    rgb(var(--tint) / var(--glow)),
+    rgb(var(--tint) / calc(var(--glow) * 0.7)) 28%,
+    rgb(var(--tint) / calc(var(--glow) * 0.28)) 58%,
+    rgb(var(--tint) / calc(var(--glow) * 0.07)) 82%,
+    rgb(var(--tint) / 0)
+  );
   will-change: transform;
   animation: fld-drift 46s ease-in-out infinite alternate;
 }
 
 .fld-ambient i:nth-child(1) {
-  top: -45vmax;
-  left: -30vmax;
-  background: radial-gradient(closest-side, #6a4dff, transparent);
+  --size: 130vmax;
+  --tint: var(--haze);
+  --glow: 0.1;
+  animation-duration: 74s;
 }
 
 .fld-ambient i:nth-child(2) {
-  bottom: -50vmax;
-  left: 0;
-  background: radial-gradient(closest-side, #1f7fd6, transparent);
+  --size: 80vmax;
+  --tint: var(--haze);
+  --glow: 0.07;
   animation-duration: 62s;
   animation-direction: alternate-reverse;
 }
 
 .fld-ambient i:nth-child(3) {
-  top: -20vmax;
-  left: 25vmax;
-  background: radial-gradient(closest-side, #b23f8f, transparent);
-  opacity: calc(var(--glow) * 0.6);
-  animation-duration: 74s;
+  --size: 52vmax;
+  --tint: 255 255 255;
+  --glow: 0.055;
 }
 
 /* A little grain keeps the dark gradients from showing bands. */
@@ -88,15 +96,15 @@
   position: absolute;
   inset: 0;
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 1 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
-  opacity: 0.05;
+  opacity: 0.035;
 }
 
 @keyframes fld-drift {
   from {
-    transform: translate3d(-9vmax, -5vmax, 0) scale(1);
+    transform: translate3d(-4vmax, -2.5vmax, 0) scale(1);
   }
   to {
-    transform: translate3d(11vmax, 8vmax, 0) scale(1.18);
+    transform: translate3d(4vmax, 3vmax, 0) scale(1.1);
   }
 }
 

@@ -585,7 +585,7 @@ export function Settings({ settings, facets, onChange, onExport, localOnlyError 
           <SwitchRow
             id="settings-ambient"
             label="Ambient background"
-            description="Soft colour that drifts slowly behind the map. It holds still when motion is reduced."
+            description="A faint white and purple glow that drifts slowly behind the map. It holds still when motion is reduced."
             on={settings.ambient}
             onToggle={(ambient) => onChange({ ambient })}
           />
