@@ -101,10 +101,9 @@ Each step ends with a check. If a check fails, the step keeps what is there now.
    opened by hand in the Sandbox. The map, Library and Approve display properly,
    the Library starts on Latest, and a changed order survives a restart.
 
-   Found there, not fixed yet: right after clicking the Approve tab, Enter does
-   not mark a reference as checked, because the tab still has focus and
-   `Reviewer.tsx` leaves Enter to a focused button. It works after a click on an
-   empty part of the page, and the arrow keys always work.
+   Found there and fixed after it: Enter on Approve did not mark a reference as
+   checked while a button clicked with the mouse still had focus, such as the
+   Approve tab itself.
 
 A rewrite of the service in Rust is not planned: with PyTorch gone, Python is a
 small share of the size, and a rewrite would put every import and capture

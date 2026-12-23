@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowCounterClockwise, CaretLeft, CaretRight } from '@phosphor-icons/react'
 import { isSuspect, type AssetDetails } from '../data/client'
 import { KIND_LABEL } from '../asset/kinds'
@@ -37,6 +37,7 @@ export interface ReviewerProps {
 }
 
 const TYPING = 'input, textarea, select, [contenteditable="true"]'
+const CONTROL = 'button, a[href], summary, [role="tab"]'
 
 /** Where it came from: the site for a page, the source's name for a file. */
 function originOf(asset: Asset): string {
@@ -75,6 +76,8 @@ export function Reviewer(props: ReviewerProps) {
     setProblem(null)
   }
   const first = claims[0]
+  /** The button last clicked with the mouse. It keeps focus, but Enter still checks. */
+  const clicked = useRef<Element | null>(null)
 
   useEffect(() => {
     if (upcoming?.picture) new Image().src = upcoming.picture
@@ -88,9 +91,15 @@ export function Reviewer(props: ReviewerProps) {
       const target = event.target as HTMLElement | null
       if (target?.closest(TYPING)) return
       const key = event.key.toLowerCase()
+      if (key === 'tab') {
+        clicked.current = null
+        return
+      }
       if (key === 'enter') {
-        // A focused control keeps its own Enter.
-        if (target?.closest('button, a[href], summary, [role="tab"]')) return
+        // A control reached with Tab keeps its own Enter. One clicked with the
+        // mouse does not, nor does the open page's tab, where Enter does nothing.
+        const control = target?.closest(CONTROL)
+        if (control && control !== clicked.current && !control.matches('[role="tab"][aria-selected="true"]')) return
         onChecked()
       } else if (key === 'a' && first) void onJudge(first, 'accepted').then(setProblem)
       else if (key === 'r' && first) void onJudge(first, 'rejected').then(setProblem)
@@ -105,7 +114,13 @@ export function Reviewer(props: ReviewerProps) {
   }, [asset, first, onChecked, onJudge, onStep])
 
   return (
-    <div className="review">
+    <div
+      className="review"
+      onClickCapture={(event) => {
+        // A click made by a key press has no click count.
+        clicked.current = event.detail > 0 ? (event.target as Element).closest(CONTROL) : null
+      }}
+    >
       <div className="review-bar">
         <p className="review-count" role="status">
           <strong>{checked}</strong> of {total} checked
@@ -130,7 +145,8 @@ export function Reviewer(props: ReviewerProps) {
       </div>
 
       {asset ? (
-        <div className="review-stage">
+        // Closing Details puts focus back here, where Enter checks.
+        <div className="review-stage" data-asset-id={asset.id} tabIndex={-1}>
           <figure className="review-picture" ref={picture}>
             <img
               key={asset.id}

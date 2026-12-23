@@ -327,6 +327,48 @@ test('approve: Enter checks a reference, and every step can be undone', async ({
   await expect(chip).toHaveCount(0)
 })
 
+test('approve: Enter checks after a mouse click, and a button reached with Tab keeps it', async ({ page }) => {
+  const title = await openApprove(page)
+  const count = page.locator('.review-count')
+  const skip = page.getByRole('button', { name: 'Skip to the next reference' })
+
+  // Straight after the click on the Approve tab.
+  await page.keyboard.press('Enter')
+  await expect(count).toHaveText('1 of 120 checked')
+
+  // After the mouse skips one, and after it picks a list.
+  await skip.click()
+  await page.keyboard.press('Enter')
+  await expect(count).toHaveText('2 of 120 checked')
+  await page.getByRole('button', { name: /^Unsure tags/ }).click()
+  await page.keyboard.press('Enter')
+  await expect(count).toHaveText('3 of 120 checked')
+  await page.getByRole('button', { name: 'All', exact: true }).click()
+
+  // The button's own Enter checks once, not twice.
+  await page.getByRole('button', { name: /Looks right/ }).click()
+  await expect(count).toHaveText('4 of 120 checked')
+  await page.keyboard.press('Enter')
+  await expect(count).toHaveText('5 of 120 checked')
+
+  // After a look at the details.
+  await page.getByRole('button', { name: 'Details' }).click()
+  await expect(count).toBeHidden()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.review-stage')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(count).toHaveText('6 of 120 checked')
+
+  // Reached with Tab, Skip skips.
+  await page.getByRole('button', { name: 'Previous reference' }).focus()
+  await page.keyboard.press('Tab')
+  await expect(skip).toBeFocused()
+  const name = await title.inputValue()
+  await page.keyboard.press('Enter')
+  await expect(title).not.toHaveValue(name)
+  await expect(count).toHaveText('6 of 120 checked')
+})
+
 test('approve: references slide past, and quick steps never wait', async ({ page }) => {
   const title = await openApprove(page)
   await page.locator('.review-count').click()
