@@ -26,10 +26,24 @@ references and answers with one group: many things, one point of focus.
 - Pieces look like one family and one construction, not shapes side by side.
 - Tight gaps; no needle tips.
 - No AI sparkles, faces or mascots.
-- Bridge dropped letters as a mark. Fovica's current icon is an F, so one hidden F
-  stays in round 1 to test that.
+- No letters. The hidden F (R1-12) was not kept either.
+
+## Prefer (from keeps)
+- Round forms around one off-center point (R1-05 to 08).
+- Dots or a curve drawn toward that point (R1-09, 10).
+
+## Not kept
+| Trait | Round |
+|---|---|
+| Square tiles and mosaic (01 to 04) | R1 |
+| Stacked bars (11), letter F (12) | R1 |
+
+## Watch out for
+- Chrome's logo (R1-07), a plain eyeball (R1-05), a loading spinner (R1-10).
+- Dots smaller than about 9 units of 100 vanish at 18 px.
 
 ## Changelog
 | Round | What it tried | Learned |
 |---|---|---|
-| R1 | Three parents, four marks each: A mosaic with a focus, B depth, C the map bends | Waiting for verdicts |
+| R1 | Three parents, four marks each: A mosaic with a focus, B depth, C the map bends | KEEP 05 to 10. No reasons given |
+| R2 | One change per kept mark (01 to 12), then four mixes (13 to 16) | Waiting for verdicts |
