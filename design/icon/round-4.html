@@ -1,0 +1,26 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><body><script src="board.js"></script><script src="sweep.js"></script><script>
+const A = [3, 0, 14], U = [17.5, -33, 6.5], V = [34, -15, 4.8]
+const both = (o = {}, a = A, u = U, v = V) => [{ from: a, to: u, ...o }, { from: a, to: v, ...o }]
+board({ round: 4, note: 'All from R3-15, with the loose dots linked to the answer like references on the map. 01 is the mark as you described it. The others change one thing.', groups: [
+ { title: 'Lines', text: 'How heavy the links are and what color they take.', marks: [
+  ['01', 'As described', mark({ dots: [U, V], links: both() })],
+  ['02', 'Thicker', mark({ dots: [U, V], links: both({ w: [5.5, 5.5] }) })],
+  ['03', 'Purple links, as when the map lights up', mark({ dots: [U, V], links: both({ w: [4.5, 4.5], purple: true }) })],
+  ['04', 'Links stop short of the answer', mark({ dots: [U, V], links: both({ w: [4.5, 4.5], gap: 4 }) })]]},
+ { title: 'Dots', text: 'Size, distance and number of references.', marks: [
+  ['05', 'Two larger dots', mark({ curve: { a: [-105, -258], r: [36, 31], w: [13, 25] }, dots: [[17.5, -34, 8], [37, -14, 7]], links: both({ w: [5, 5] }, A, [17.5, -34, 8], [37, -14, 7]) })],
+  ['06', 'Further out, longer links', mark({ dots: [[20, -40, 7], [43, -20, 6]], links: both({ w: [4.5, 4.5] }, A, [20, -40, 7], [43, -20, 6]) })],
+  ['07', 'Smaller answer, more line', mark({ dot: [3, 0, 11], dots: [[17.5, -33, 7], [35, -14, 6]], links: both({ w: [4.5, 4.5] }, [3, 0, 11], [17.5, -33, 7], [35, -14, 6]) })],
+  ['08', 'Three references', mark({ dots: [[16, -35, 6.5], [35, -20, 6.5], [38, 6, 6.5]], links: [[16, -35], [35, -20], [38, 6]].map((to) => ({ from: A, to, w: [4.5, 4.5] })) })]]},
+ { title: 'What connects', text: 'Different small graphs.', marks: [
+  ['09', 'Dots linked to each other too', mark({ dots: [[18, -36, 7], [40, -13, 7]], links: [...both({ w: [4.5, 4.5] }, A, [18, -36, 7], [40, -13, 7]), { from: [18, -36, 7], to: [40, -13, 7], w: [4.5, 4.5] }] })],
+  ['10', 'One path to the answer', mark({ dots: [[27, -18, 7], [23, -42, 6]], links: [{ from: A, to: [27, -18], w: [5, 5] }, { from: [27, -18, 7], to: [23, -42], w: [5, 5] }] })],
+  ['11', 'The curve is linked as well', mark({ dots: [U, V], links: [...both({ w: [4.5, 4.5] }), { from: A, to: [-3.1, -35.9], w: [4.5, 4.5] }] })],
+  ['12', 'Links taper like the curve', mark({ dots: [U, V], links: both({ w: [11, 3] , purple: true }) })]]},
+ { title: 'For small sizes', text: 'Drawn so the link survives at 18 and 24 px.', marks: [
+  ['13', 'One dot, one strong link', mark({ dots: [[29, -29, 9]], links: [{ from: A, to: [29, -29], w: [7, 7] }] })],
+  ['14', 'Two dots, everything heavier', mark({ curve: { a: [-105, -258], r: [36, 31], w: [13, 25] }, dots: [[16, -37, 8.5], [40, -14, 8.5]], links: both({ w: [7, 7] }, A, [16, -37, 8.5], [40, -14, 8.5]) })],
+  ['15', 'Whole graph in purple', mark({ curve: { a: [-105, -258], r: [36, 31], w: [13, 25] }, dots: [[16, -37, 7.5], [39, -14, 7.5]], purpleDots: true, links: both({ w: [6, 6], purple: true }, A, [16, -37, 7.5], [39, -14, 7.5]) })],
+  ['16', 'Even curve from R3-09', mark({ curve: { a: [-108, -268], inner: 22, w: [11, 25] }, dot: [0, 0, 14], dots: [[14, -35, 7.5], [36, -15, 7.5]], links: both({ w: [6, 6] }, [0, 0, 14], [14, -35, 7.5], [36, -15, 7.5]) })]]},
+]})
+</script></body></html>
