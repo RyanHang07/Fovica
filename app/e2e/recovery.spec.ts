@@ -12,6 +12,8 @@ const row = (id: string, extra: Record<string, unknown> = {}) => ({
   facets: FACETS,
   summary: 'A red website',
   sources: [],
+  // Only approved references are in the library.
+  checked_at: '2026-01-01T00:00:00+00:00',
   ...extra,
 })
 
@@ -35,7 +37,7 @@ test('a damaged row is shown with defaults instead of a blank window', async ({ 
   page.on('pageerror', (error) => errors.push(error.message))
   await serve(page, () => [
     row('good'),
-    { id: 'bad', facets: null, label: null, region: null, kind: 'image', capture_meta: '{broken' },
+    { id: 'bad', checked_at: '2026-01-01', facets: null, label: null, region: null, kind: 'image', capture_meta: '{broken' },
   ])
   await page.goto('/')
   await expect(page.locator('.fld-status-name')).toHaveText('2 references')

@@ -20,6 +20,8 @@ def answers_with(capture_meta: str | None) -> bool:
 class QueryRequest(BaseModel):
     query: str = Field(max_length=500)
     use_embeddings: bool = True
+    # The app answers from approved references; the search tests use them all.
+    approved_only: bool = False
 
 
 @router.post("/query")
@@ -30,6 +32,7 @@ def query(req: QueryRequest, request: Request):
         "SELECT id, asset_index, region, region_name, region_index, label, kind, facets_json, "
         "summary, seed, thumbnail, width, height, status, confidence, embedding, capture_meta FROM assets "
         "WHERE superseded_by IS NULL AND retired_at IS NULL"
+        + (" AND checked_at IS NOT NULL" if req.approved_only else "")
     ).fetchall()
     cols = ["id", "asset_index", "region", "region_name", "region_index", "label", "kind",
             "facets_json", "summary", "seed", "thumbnail", "width", "height", "status", "confidence", "embedding", "capture_meta"]

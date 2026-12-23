@@ -91,8 +91,11 @@ function clampEdgeBrightness(value: unknown): number {
 }
 
 interface MapStateValue {
+  /** Everything, approved or still waiting on Approve. */
   allAssets: Asset[]
-  /** What the map draws: only the references the reader approved. */
+  /** What the reader let in: the library, search, clusters and map. */
+  approvedAssets: Asset[]
+  /** What the map draws: the approved references and their links. */
   map: { assets: Asset[]; layout: LayoutRow[]; edges: Edge[] }
   layout: LayoutRow[]
   edges: Edge[]
@@ -285,6 +288,11 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
       ? kept.map((asset) => (ownDetails[asset.id] ? { ...asset, ...ownDetails[asset.id] } : asset))
       : kept
   }, [loadedAssets, ownDetails, deletedIds])
+  // The demo library is not reviewed, so all of it counts.
+  const approvedAssets = useMemo(
+    () => (sidecarActive ? allAssets.filter((asset) => asset.checkedAt) : allAssets),
+    [sidecarActive, allAssets],
+  )
   // Only a settled, empty result counts as empty. While the first response is in
   // flight the UI shows a loading line instead of a premature first run.
   // A service that cannot be reached says nothing about the library either.
@@ -299,14 +307,14 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
   const [namesVersion, setNamesVersion] = useState(0)
   const regions = useMemo(() => {
     const byRegion = new Map<string, { id: string; name: string; count: number }>()
-    allAssets.forEach((asset) => {
+    approvedAssets.forEach((asset) => {
       const current = byRegion.get(asset.region)
       if (current) current.count += 1
       else byRegion.set(asset.region, { id: asset.region, name: clusterName(asset.region, asset.regionName), count: 1 })
     })
     return Array.from(byRegion.values()).sort((a, b) => b.count - a.count)
     // namesVersion re-reads renamed clusters from storage.
-  }, [allAssets, namesVersion]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [approvedAssets, namesVersion]) // eslint-disable-line react-hooks/exhaustive-deps
   const [storedSettings, setSettingsState] = useState<AppSettings>(readStoredSettings)
   const [systemReducedMotion, setSystemReducedMotion] = useState(systemPrefersReducedMotion)
   useEffect(() => {
@@ -494,11 +502,14 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
     [refreshLibrary],
   )
 
-  const answerAssets = useMemo(() => allAssets.filter((asset) => !isSuspect(asset)), [allAssets])
+  const answerAssets = useMemo(
+    () => approvedAssets.filter((asset) => !isSuspect(asset)),
+    [approvedAssets],
+  )
   const assetKey = useMemo(() => answerAssets.map((asset) => asset.id).join(','), [answerAssets])
   const askedQuery = useMemo(
-    () => originalClusterQuery(query, allAssets),
-    [query, allAssets, namesVersion], // eslint-disable-line react-hooks/exhaustive-deps
+    () => originalClusterQuery(query, approvedAssets),
+    [query, approvedAssets, namesVersion], // eslint-disable-line react-hooks/exhaustive-deps
   )
   // The sidecar answers with a group's own name; show the reader's.
   const namedResult = useMemo(() => {
@@ -535,7 +546,7 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
     let cancelled = false
     apiFetch<ClusterResult>('/api/v1/query', {
       method: 'POST',
-      body: JSON.stringify({ query: askedQuery }),
+      body: JSON.stringify({ query: askedQuery, approved_only: true }),
     })
       .then((r) => {
         if (!cancelled) setResult(r)
@@ -598,12 +609,14 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
   }, [sidecarActive, sidecarEdges])
   const edges = useMemo(() => edgesAmong(allAssets), [edgesAmong, allAssets])
   const map = useMemo(() => {
-    // The demo library is not reviewed, so all of it shows.
-    if (!sidecarActive) return { assets: allAssets, layout, edges }
-    const assets = allAssets.filter((asset) => asset.checkedAt)
-    const ids = new Set(assets.map((asset) => asset.id))
-    return { assets, layout: layout.filter((row) => ids.has(row.assetId)), edges: edgesAmong(assets) }
-  }, [sidecarActive, allAssets, layout, edges, edgesAmong])
+    if (!sidecarActive) return { assets: approvedAssets, layout, edges }
+    const ids = new Set(approvedAssets.map((asset) => asset.id))
+    return {
+      assets: approvedAssets,
+      layout: layout.filter((row) => ids.has(row.assetId)),
+      edges: edgesAmong(approvedAssets),
+    }
+  }, [sidecarActive, approvedAssets, layout, edges, edgesAmong])
 
   const renameRegion = useCallback((id: string, name: string) => {
     saveClusterName(id, name)
@@ -965,6 +978,7 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
 
   const value: MapStateValue = {
     allAssets,
+    approvedAssets,
     map,
     layout,
     edges,

@@ -128,7 +128,7 @@ test('delete: from Approve it moves on, and Enter still approves', async ({ page
 })
 
 test('delete: a selection goes at once, and a refusal puts it back', async ({ page }) => {
-  const service = await serve(page, [])
+  const service = await serve(page, ['one', 'two', 'three', 'four'])
   await page.goto('/')
   await page.getByRole('tab', { name: 'Library' }).click()
   await page.locator('[data-asset-id="one"]').click({ modifiers: ['Control'] })
@@ -146,27 +146,44 @@ test('delete: a selection goes at once, and a refusal puts it back', async ({ pa
   await expect(page.locator('[data-asset-id="three"]')).toHaveCount(1)
 })
 
-test('map: shows only approved references, and fills as they are approved', async ({ page }) => {
+test('only approved references are in the library, search, clusters and map', async ({ page }) => {
   await serve(page, [])
+  const asked: unknown[] = []
+  page.on('request', (request) => {
+    if (request.url().endsWith('/api/v1/query')) asked.push(request.postDataJSON())
+  })
   await page.goto('/')
-  await expect(page.locator('.fld-status-name')).toHaveText('4 references')
-  const empty = page.locator('.fld-map-empty')
-  await expect(empty).toContainText('once you approve them')
+  await expect(page.locator('.fld-status-name')).toHaveText('0 references')
+  const waiting = page.locator('.fld-waiting')
+  await expect(waiting).toContainText('4 references are waiting')
+  await expect(page.locator('.fld-tile')).toHaveCount(0)
   expect(await onMap(page)).toEqual([])
+  for (const name of ['Library', 'Clusters']) {
+    await page.getByRole('tab', { name }).click()
+    await expect(waiting).toBeVisible()
+  }
 
-  await empty.getByRole('button', { name: 'Approve' }).click()
+  await waiting.getByRole('button', { name: 'Approve' }).click()
   await expect(page.locator('.review-stage')).toHaveAttribute('data-asset-id', 'one')
   await page.keyboard.press('Enter')
   await expect(page.locator('.review-stage')).toHaveAttribute('data-asset-id', 'two')
+  await expect(page.locator('.review-count')).toHaveText('1 of 4 checked')
   await page.keyboard.press('Enter')
+  await expect(page.locator('.review-count')).toHaveText('2 of 4 checked')
+
+  await page.getByRole('tab', { name: 'Library' }).click()
+  await expect(page.locator('.fld-grid--wide .fld-tile')).toHaveCount(2)
+  await expect(page.locator('.fld-page-count')).toHaveText('2 of 2')
   await page.getByRole('tab', { name: 'Search' }).click()
   await expect.poll(() => onMap(page)).toEqual(['one', 'two'])
-  await expect(empty).toHaveCount(0)
+  await expect(page.locator('.fld-status-name')).toHaveText('2 references')
+  await expect(page.locator('.fld-tile')).toHaveCount(2)
 
-  // The window still lists everything; one that is not approved says so.
-  await expect(page.locator('.fld-tile')).toHaveCount(4)
-  await page.locator('.fld-tile[data-asset-id="four"]').click()
-  await expect(page.locator('.fld-hud-hint')).toHaveText('Not on the map until you approve it')
+  // Every reference is red, but only the approved ones are found.
+  await page.getByRole('searchbox', { name: 'Search the library' }).fill('red')
+  await expect(page.locator('.fld-status-count')).toHaveText('2')
+  await expect(page.locator('.fld-tile')).toHaveCount(2)
+  await expect.poll(() => asked.at(-1)).toMatchObject({ approved_only: true })
 })
 
 test('title: the focus outline is drawn whole on Approve and in details', async ({ page }) => {

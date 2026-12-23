@@ -231,7 +231,7 @@ export async function fetchEdges(): Promise<{ items: Edge[] }> {
 
 export async function fetchSimilar(q: string, limit = 20): Promise<{ items: Asset[]; total: number }> {
   const payload = await apiFetch<{ items: ApiAsset[]; total: number }>(
-    `/api/v1/similar?q=${encodeURIComponent(q)}&limit=${limit}`,
+    `/api/v1/similar?q=${encodeURIComponent(q)}&limit=${limit}&approved_only=true`,
   )
   return { items: payload.items.map(normaliseAsset), total: payload.total }
 }

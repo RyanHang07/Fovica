@@ -75,3 +75,23 @@ def test_adding_a_deleted_file_again_brings_it_back(tmp_path):
     assert third["assets"] == [] and len(third["duplicates"]) == 1
     conn.close()
     assert AssetRepo(open_db(cfg.db_path)).get(first)["retired_at"] is None
+
+
+def test_search_can_leave_out_what_is_not_approved(tmp_path):
+    conn, cfg = make_env(tmp_path, count=4)
+    conn.execute("UPDATE assets SET checked_at='2026-01-02' WHERE id='ast_n5002'")
+    conn.commit()
+    conn.close()
+    with _client(cfg) as client:
+
+        def found(approved_only):
+            body = {"query": "poster", "use_embeddings": False, "approved_only": approved_only}
+            return client.post("/api/v1/query", json=body, headers=HEADERS).json()["memberIds"]
+
+        def similar(query):
+            return client.get(f"/api/v1/similar{query}", headers=HEADERS).json()["total"]
+
+        assert found(True) == ["ast_n5002"]
+        assert len(client.get("/api/v1/assets", headers=HEADERS).json()["items"]) == 4
+        assert similar("?approved_only=true") == 1
+        assert similar("") == 4

@@ -266,6 +266,7 @@ def similar(
     request: Request,
     q: str = Query('', max_length=500),
     limit: int = Query(20, ge=1, le=1000),
+    approved_only: bool = False,
 ):
     from ..embeddings import (
         cosine_similarity,
@@ -284,6 +285,7 @@ def similar(
         'SELECT id, asset_index, region, region_name, region_index, label, kind, facets_json, '
         'summary, seed, thumbnail, width, height, status, confidence, embedding FROM assets '
         'WHERE superseded_by IS NULL AND retired_at IS NULL'
+        + (' AND checked_at IS NOT NULL' if approved_only else '')
     ).fetchall()
     cols = ['id', 'asset_index', 'region', 'region_name', 'region_index', 'label', 'kind',
             'facets_json', 'summary', 'seed', 'thumbnail', 'width', 'height', 'status', 'confidence', 'embedding']

@@ -37,6 +37,7 @@ import './field/field.css'
 function describeImport(result: IngestResponse): string {
   const parts: string[] = []
   if (result.assets.length) parts.push(`${result.assets.length} imported`)
+  if (result.assets.some((asset) => !asset.checkedAt)) parts.push('waiting on Approve')
   if (result.duplicates.length) parts.push(`${result.duplicates.length} already here`)
   if (result.failed.length) parts.push(`${result.failed.length} failed`)
   return parts.join(' · ') || 'Nothing to import'
@@ -52,6 +53,7 @@ const SEARCHABLE_PAGES = new Set<NavPage>(['search', 'library', 'clusters'])
 function Shell() {
   const {
     allAssets,
+    approvedAssets,
     map,
     edges,
     regions,
@@ -363,17 +365,17 @@ function Shell() {
       : analysisQuery.data
   const [focusTagsKey, setFocusTagsKey] = useState(0)
 
-  const kindCounts = useMemo(() => countKinds(allAssets), [allAssets])
+  const kindCounts = useMemo(() => countKinds(approvedAssets), [approvedAssets])
 
   // Local search across names, summaries, regions and facet values: the query
   // is the intersection of the per-word inverted index, so matches surface in
   // the panel and the field at once.
-  const searchIndex = useMemo(() => buildSearchIndex(allAssets), [allAssets])
+  const searchIndex = useMemo(() => buildSearchIndex(approvedAssets), [approvedAssets])
   const matches = useMemo(() => {
     const text = askedQuery.trim()
-    const found = text ? searchAssets(searchIndex, text) : allAssets
+    const found = text ? searchAssets(searchIndex, text) : approvedAssets
     return found.filter((asset) => kind === 'all' || assetKind(asset) === kind)
-  }, [allAssets, searchIndex, kind, askedQuery])
+  }, [approvedAssets, searchIndex, kind, askedQuery])
 
   // Side window: a stable shuffle so the mosaic doesn't read as a ranking.
   const panelAssets = useMemo(
@@ -699,13 +701,28 @@ function Shell() {
     result && !detailAsset && !expanded ? (
       <AnswerCard
         result={result}
-        assets={allAssets}
+        assets={approvedAssets}
         onOpen={selectItem}
         onRefine={refineAnswer}
         onRename={renameRegion}
         onHide={() => setAnswerOpen(false)}
       />
     ) : null
+
+  // Everything still waits on Approve, so there is nothing else to show yet.
+  const allWaiting = !libraryLoading && allAssets.length > 0 && approvedAssets.length === 0
+  const waiting = (
+    <div className="fld-panel-empty fld-waiting">
+      <p>
+        {allAssets.length === 1 ? 'One reference is' : `${allAssets.length} references are`} waiting. Approve
+        them to fill your library.
+      </p>
+      <button type="button" onClick={() => goToPage('approve')}>
+        Approve
+      </button>
+    </div>
+  )
+  const waitingPage = allWaiting ? <section className="fld-page">{waiting}</section> : null
 
   const firstRunPage = libraryEmpty ? (
     <div className="fld-page fld-page--firstrun">
@@ -729,14 +746,16 @@ function Shell() {
       engineStatus={sidecar.status}
       engineError={sidecar.error}
     />
+  ) : allWaiting ? (
+    waiting
   ) : undefined
 
   const page =
     navPage === 'library' ? (
-      firstRunPage ?? (
+      firstRunPage ?? waitingPage ?? (
         <LibraryPage
           assets={libraryAssets}
-          total={allAssets.length}
+          total={approvedAssets.length}
           kind={kind}
           counts={kindCounts}
           onKind={setKind}
@@ -781,7 +800,7 @@ function Shell() {
         />
       )
     ) : navPage === 'clusters' ? (
-      firstRunPage ?? (
+      firstRunPage ?? waitingPage ?? (
         <ClustersPage
           regions={regions}
           assets={matches}
@@ -851,7 +870,7 @@ function Shell() {
 
   return (
     <div
-      className={`fv-app fv-app--field${expanded ? ' is-expanded' : ''}${expanded && (detailAsset || (navPage === 'approve' && reviewAsset)) ? ' is-reading' : ''}${libraryEmpty ? ' is-empty' : ''}`}
+      className={`fv-app fv-app--field${expanded ? ' is-expanded' : ''}${expanded && (detailAsset || (navPage === 'approve' && reviewAsset)) ? ' is-reading' : ''}${libraryEmpty || allWaiting ? ' is-empty' : ''}`}
     >
       <a className="fv-skip-link" href="#fovica-main">
         Skip to the field
@@ -876,14 +895,6 @@ function Shell() {
           queryRegion={mapRegion}
         />
         <div className="fld-vignette" aria-hidden="true" />
-        {!expanded && !libraryLoading && allAssets.length > 0 && !shownMap.assets.length ? (
-          <div className="fld-map-empty" style={{ right: panelInset }}>
-            <p>References appear here once you approve them.</p>
-            <button type="button" className="fld-filter" onClick={() => goToPage('approve')}>
-              Approve
-            </button>
-          </div>
-        ) : null}
         {isFixture ? (
           <div className="fv-fixture-banner" role="status">
             <span className="fv-fixture-dot" aria-hidden="true" />
@@ -905,7 +916,7 @@ function Shell() {
         <FieldPanel
           header={
             <Controller
-              total={allAssets.length}
+              total={approvedAssets.length}
               groups={regions.length}
               result={result}
               menuOpen={menuOpen}
@@ -966,7 +977,7 @@ function Shell() {
           answerVisible={answerOpen}
           onAnswerReopen={() => setAnswerOpen(true)}
           assets={panelAssets}
-          total={allAssets.length}
+          total={approvedAssets.length}
           kind={kind}
           counts={kindCounts}
           onKind={setKind}
