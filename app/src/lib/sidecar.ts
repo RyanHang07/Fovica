@@ -21,7 +21,7 @@ function starting(overrides: Partial<SidecarInfo> = {}): SidecarInfo {
   return {
     status: 'starting',
     base: '',
-    token: 'dev',
+    token: '',
     port: null,
     db: '',
     library: '',

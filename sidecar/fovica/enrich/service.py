@@ -17,6 +17,7 @@ import os
 import uuid
 from datetime import datetime, timedelta, timezone
 
+from ..db.connection import write_lock
 from .dictionary import (
     ANALYZER,
     FACET_NAMES,
@@ -108,9 +109,13 @@ def _close_empty_batches(conn, moment: datetime) -> None:
             )
 
 
-def expire_leases(conn, seconds: int | None = None) -> int:
+def expire_leases(conn) -> int:
     """Requeue expired leases. Expiry never counts as an attempt."""
-    seconds = seconds or lease_seconds()
+    with write_lock(conn):
+        return _expire_leases(conn)
+
+
+def _expire_leases(conn) -> int:
     moment = _now()
     rows = conn.execute(
         "SELECT id, lease_expires_at FROM job WHERE status='running'"
@@ -140,7 +145,6 @@ def expire_leases(conn, seconds: int | None = None) -> int:
         expired += 1
     if expired:
         _close_empty_batches(conn, moment)
-        conn.commit()
     return expired
 
 
@@ -198,11 +202,19 @@ def next_batch(
     library_path: str,
     seconds: int | None = None,
 ) -> dict:
-    """Return the caller's open batch, or lease a new homogeneous one."""
+    """Return the caller's open batch, or lease a new homogeneous one.
+
+    Choosing and claiming happen under one write lock, so sessions that ask at
+    the same moment are given different assets.
+    """
+    with write_lock(conn):
+        return _next_batch(conn, session_id, library_path, seconds or lease_seconds())
+
+
+def _next_batch(conn, session_id: str, library_path: str, seconds: int) -> dict:
     from . import images
 
-    seconds = seconds or lease_seconds()
-    expire_leases(conn, seconds)
+    _expire_leases(conn)
     moment = _now()
 
     open_row = conn.execute(
@@ -224,7 +236,6 @@ def next_batch(
             "UPDATE batch SET status='closed', closed_at=? WHERE id=?",
             (_iso(moment), batch_id),
         )
-        conn.commit()
 
     candidates = conn.execute(
         """SELECT j.id, j.asset_id, j.attempts, j.kind, a.label, a.thumbnail, j.created_at,
@@ -236,7 +247,7 @@ def next_batch(
            FROM job j JOIN assets a ON a.id=j.asset_id
            WHERE j.status IN ('queued','failed')
            ORDER BY CASE WHEN j.kind IN ('font','font_specimen') THEN 0 ELSE 1 END,
-                    j.created_at, j.id"""
+                    j.created_at, a.asset_index, j.id"""
     ).fetchall()
 
     groups: dict[str, list[tuple]] = {}
@@ -276,7 +287,6 @@ def next_batch(
             break
 
     if not chosen:
-        conn.commit()
         pending = _pending_total(conn)
         batch = _public_batch("", "", [], pending)
         return {"batch": batch, "jobs": []}
@@ -294,7 +304,6 @@ def next_batch(
                last_error=NULL, updated_at=? WHERE id=?""",
             (batch_id, expires, _iso(moment), _iso(moment), row[0]),
         )
-    conn.commit()
 
     rows = _job_rows(conn, batch_id)
     return {
@@ -578,9 +587,22 @@ def submit_results(
     results: list[dict],
     dictionary: Dictionary | None = None,
 ) -> dict:
-    dictionary = dictionary or load_dictionary()
+    with write_lock(conn):
+        return _submit_results(
+            conn, session_id, batch_id, client, results, dictionary or load_dictionary()
+        )
+
+
+def _submit_results(
+    conn,
+    session_id: str,
+    batch_id: str,
+    client: dict,
+    results: list[dict],
+    dictionary: Dictionary,
+) -> dict:
     moment = _now()
-    expire_leases(conn)
+    _expire_leases(conn)
 
     batch = conn.execute(
         "SELECT id FROM batch WHERE id=? AND session_id=?", (batch_id, session_id)
@@ -646,7 +668,6 @@ def submit_results(
             rejected.append(outcome)
 
     _close_empty_batches(conn, moment)
-    conn.commit()
 
     remaining = conn.execute(
         "SELECT COUNT(*) FROM job WHERE lease_batch_id=? AND status='running'",
@@ -669,9 +690,9 @@ def submit_results(
 def discard_job(conn, job_id: str, error: str) -> None:
     """Terminal failure for a job whose preview cannot be encoded."""
     moment = _now()
-    _mark_terminal(conn, job_id, "failed_permanent", moment, error)
-    _close_empty_batches(conn, moment)
-    conn.commit()
+    with write_lock(conn):
+        _mark_terminal(conn, job_id, "failed_permanent", moment, error)
+        _close_empty_batches(conn, moment)
 
 
 def fail_job(conn, job_id: str, reason: str, detail: str = "") -> dict:

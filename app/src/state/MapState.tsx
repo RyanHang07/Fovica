@@ -25,6 +25,8 @@ import { useAssets, useEdges, useLayout } from '../data/hooks'
 import {
   editReviewValue,
   fetchEnrichmentStatus,
+  fetchLocalOnly,
+  saveLocalOnly,
   fetchReviewQueue,
   ingestPaths,
   ingestUrls,
@@ -108,6 +110,8 @@ interface MapStateValue {
   /** Rename a cluster locally; the field, panel and status read the new name. */
   renameRegion: (id: string, name: string) => void
   setSettings: (next: Partial<AppSettings>) => void
+  /** Why the last local-only change was not saved. */
+  localOnlyError: string | null
   /** Review mutations resolve to null once saved, or to a short reason the
       UI shows when the change was refused or never reached the library. */
   acceptReview: (item: ReviewItem) => Promise<string | null>
@@ -192,6 +196,8 @@ function readStoredSettings(): AppSettings {
         ? (stored.motion as MotionPreference)
         : 'system',
       reducedMotion: false,
+      // The sidecar holds the real value; assume the strict one until it answers.
+      localOnly: true,
       edgeBrightness: clampEdgeBrightness(stored.edgeBrightness),
     }
   } catch {
@@ -265,6 +271,23 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
     import.meta.env.DEV ? MOCK_CAPTURES : [],
   )
   const [enrichment, setEnrichment] = useState<EnrichmentStatus | null>(null)
+  const [localOnlyError, setLocalOnlyError] = useState<string | null>(null)
+
+  const sidecarAnswered = assetsQuery.isSuccess
+  useEffect(() => {
+    if (!sidecarAnswered) return
+    let cancelled = false
+    fetchLocalOnly()
+      .then((localOnly) => {
+        if (!cancelled) setSettingsState((current) => ({ ...current, localOnly }))
+      })
+      .catch(() => {
+        // Keep showing the strict default.
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [sidecarAnswered])
 
   useEffect(() => {
     if (!sidecarActive) {
@@ -452,6 +475,7 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
       // Store the choice, not the resolved value, so the OS setting keeps applying.
       const persisted: Partial<AppSettings> = { ...storedSettings }
       delete persisted.reducedMotion
+      delete persisted.localOnly
       localStorage.setItem(SETTINGS_KEY, JSON.stringify(persisted))
     } catch {
       // A blocked localStorage must not block the library.
@@ -514,9 +538,16 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
 
   const setSettings = useCallback((next: Partial<AppSettings>) => {
     // reducedMotion is derived; a caller sets `motion` instead.
-    const { reducedMotion: _derived, ...choice } = next
+    const { reducedMotion: _derived, localOnly, ...choice } = next
     void _derived
     setSettingsState((current) => ({ ...current, ...choice }))
+    if (localOnly === undefined) return
+    // The switch moves only once the sidecar has saved it, so it never claims a
+    // protection that is not in force.
+    setLocalOnlyError(null)
+    saveLocalOnly(localOnly)
+      .then((saved) => setSettingsState((current) => ({ ...current, localOnly: saved })))
+      .catch(() => setLocalOnlyError('Not saved. Fovica’s local service did not answer.'))
   }, [])
 
   /** Apply a review mutation's answer. Resolves to null when everything was
@@ -824,6 +855,7 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
     hoverNode: setHoveredId,
     renameRegion,
     setSettings,
+    localOnlyError,
     acceptReview,
     rejectReview,
     acceptAll,

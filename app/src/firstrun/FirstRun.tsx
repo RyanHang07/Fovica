@@ -189,6 +189,10 @@ export function FirstRun({
             </p>
             <CopyCommand command={ENRICH_COMMAND} />
             <p className="first-run-note">
+              Turn off local-only mode in Settings first. Previews then go to the
+              model your agent uses.
+            </p>
+            <p className="first-run-note">
               Set <code>&quot;codemode&quot;: false</code> on the{' '}
               <code>fovica</code> server so its three tools are listed directly.
               The shim reads this app&apos;s <code>runtime.json</code>, so keep

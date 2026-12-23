@@ -203,7 +203,7 @@ def test_api_queue_and_query_change_after_rejection(tmp_path):
     conn.close()
 
     headers = {"Authorization": "Bearer dev"}
-    with TestClient(create_app(cfg)) as client:
+    with TestClient(create_app(cfg), base_url="http://127.0.0.1") as client:
         queue = client.get("/api/v1/review/queue", headers=headers)
         assert queue.status_code == 200
         assert queue.json()["counts"]["total"] >= 4

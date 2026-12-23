@@ -8,7 +8,7 @@ from PIL import Image
 
 from enrich_fixture import make_env
 
-ORIGIN = "http://localhost:5173"
+ORIGIN = "http://tauri.localhost"
 
 
 @pytest.fixture()
@@ -24,7 +24,7 @@ def client(tmp_path):
     conn.execute("UPDATE assets SET thumbnail=? WHERE id='ast_n5001'", (webp_rel,))
     conn.commit()
     conn.close()
-    with TestClient(create_app(cfg)) as test_client:
+    with TestClient(create_app(cfg), base_url="http://127.0.0.1") as test_client:
         yield test_client
 
 

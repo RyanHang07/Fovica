@@ -159,6 +159,12 @@ CREATE TABLE IF NOT EXISTS app_settings (
   show_labels INTEGER NOT NULL
 );
 
+-- Settings the sidecar enforces itself (see fovica/settings.py).
+CREATE TABLE IF NOT EXISTS setting (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS asset_text (
   asset_id TEXT PRIMARY KEY REFERENCES assets(id) ON DELETE CASCADE,
   text TEXT NOT NULL,

@@ -2,9 +2,8 @@ export function isTauri(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 }
 
-const BASE_KEY = 'fovica.sidecar.base'
 const TOKEN_KEY = 'fovica.sidecar.token'
-/** Browser-only dev: the sidecar started by hand. */
+/** Browser-only dev: the sidecar started by hand, with this token. */
 const BROWSER_BASE = 'http://127.0.0.1:8765'
 const DEFAULT_TOKEN = 'dev'
 
@@ -19,14 +18,6 @@ function readStorage(key: string): string {
   }
 }
 
-function writeStorage(key: string, value: string): void {
-  try {
-    localStorage.setItem(key, value)
-  } catch {
-    // A blocked localStorage must not break the library.
-  }
-}
-
 /**
  * Called by the sidecar bootstrap once Tauri reports the chosen loopback port.
  * The base stays empty inside Tauri until then, so a stale port from a previous
@@ -35,11 +26,9 @@ function writeStorage(key: string, value: string): void {
 export function setSidecarEndpoint(nextBase: string, nextToken: string): void {
   if (nextBase) {
     base = nextBase
-    writeStorage(BASE_KEY, nextBase)
   }
   if (nextToken) {
     token = nextToken
-    writeStorage(TOKEN_KEY, nextToken)
   }
 }
 
@@ -56,7 +45,8 @@ export function sidecarBase(): string {
 }
 
 export function sidecarToken(): string {
-  if (token) return token
+  // The desktop token is new each launch and arrives with the ready event.
+  if (token || isTauri()) return token
   token = readStorage(TOKEN_KEY) || DEFAULT_TOKEN
   return token
 }

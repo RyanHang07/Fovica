@@ -204,7 +204,7 @@ def test_api_exposes_persisted_facts(tmp_path):
 
     cfg.token = "dev"
     cfg.corpus_path = ""
-    with TestClient(create_app(cfg)) as client:
+    with TestClient(create_app(cfg), base_url="http://127.0.0.1") as client:
         headers = {"Authorization": "Bearer dev"}
         listing = client.get("/api/v1/assets", headers=headers)
         assert listing.status_code == 200

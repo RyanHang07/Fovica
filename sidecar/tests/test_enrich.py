@@ -119,7 +119,7 @@ def test_lease_expiry_requeues_without_counting_an_attempt(tmp_path):
             "UPDATE job SET lease_expires_at='2000-01-01T00:00:00+00:00' WHERE id=?",
             (job_id,),
         )
-        service.expire_leases(conn, 1)
+        service.expire_leases(conn)
         row = conn.execute(
             "SELECT status, attempts, lease_misses FROM job WHERE id=?", (job_id,)
         ).fetchone()

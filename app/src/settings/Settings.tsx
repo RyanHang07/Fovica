@@ -24,6 +24,8 @@ export interface SettingsProps {
   facets: FacetDef[]
   onChange: (next: Partial<AppSettings>) => void
   onExport: () => void
+  /** Why the last local-only change was not saved. */
+  localOnlyError?: string | null
 }
 
 type SectionId =
@@ -166,7 +168,7 @@ const SIDEBAR_PREVIEW_GAP = 12
 /** Below this the sidebar stops shrinking; a very short window scrolls the page. */
 const SIDEBAR_MIN_HEIGHT = 160
 
-export function Settings({ settings, facets, onChange, onExport }: SettingsProps) {
+export function Settings({ settings, facets, onChange, onExport, localOnlyError }: SettingsProps) {
   const [active, setActive] = useState<SectionId>('model')
   const [saveNote, setSaveNote] = useState('')
   const [budgetDraft, setBudgetDraft] = useState(String(settings.budget))
@@ -330,12 +332,12 @@ export function Settings({ settings, facets, onChange, onExport }: SettingsProps
             )}
             <div>
               <p className="settings-callout-title">
-                {settings.localOnly ? 'Agent calls are off' : 'Agent calls wait for a batch'}
+                {settings.localOnly ? 'Agents get nothing' : 'Agents can receive previews'}
               </p>
               <p>
                 {settings.localOnly
                   ? 'Local-only mode is on. Changing the provider does not start anything.'
-                  : 'The agent may run only when you start a batch. Nothing runs in the background.'}
+                  : 'An agent you connect can ask for preview images to label.'}
               </p>
             </div>
             <button type="button" className="settings-link" onClick={openLocalSettings}>
@@ -446,7 +448,8 @@ export function Settings({ settings, facets, onChange, onExport }: SettingsProps
             <div>
               <dt>Agent input</dt>
               <dd>
-                A batch runs only after you start it. With local-only on, nothing is sent.
+                With local-only on, no previews are handed out. With it off, previews and titles
+                go to whichever model your agent uses, which may be hosted.
               </dd>
             </div>
           </dl>
@@ -459,8 +462,8 @@ export function Settings({ settings, facets, onChange, onExport }: SettingsProps
               </p>
               <p>
                 {settings.localOnly
-                  ? 'Every agent call is refused until you turn it off.'
-                  : 'Batches can run when you start them. No background work is scheduled.'}
+                  ? 'Every request for previews is refused until you turn it off.'
+                  : 'An agent you connect can ask for preview images to label.'}
               </p>
             </div>
             <button type="button" className="settings-link" onClick={openLocalSettings}>
@@ -781,8 +784,8 @@ export function Settings({ settings, facets, onChange, onExport }: SettingsProps
             <h3 id="settings-local-toggle-label">Local-only mode</h3>
             <p id="settings-local-description">
               {settings.localOnly
-                ? 'No agent calls, no network requests. New work waits until you turn this off.'
-                : 'The agent may run only when you start a batch. Nothing runs in the background.'}
+                ? 'No previews are handed to agents. New work waits until you turn this off.'
+                : 'Previews and titles go to whichever model your agent uses, which may be hosted.'}
             </p>
           </div>
           <div className="settings-switch-control">
@@ -805,26 +808,32 @@ export function Settings({ settings, facets, onChange, onExport }: SettingsProps
           </div>
         </div>
 
+        {localOnlyError ? (
+          <p className="settings-helper" role="alert">
+            {localOnlyError}
+          </p>
+        ) : null}
+
         <dl className="settings-local-effects">
           <div>
             <dt>
               <LockSimple size={14} aria-hidden="true" />
               Agent calls
             </dt>
-            <dd>{settings.localOnly ? 'Off' : 'Allowed for batches you start'}</dd>
+            <dd>{settings.localOnly ? 'Refused' : 'Allowed'}</dd>
           </div>
           <div>
             <dt>
               <CloudSlash size={14} aria-hidden="true" />
-              Network
+              Preview images
             </dt>
-            <dd>{settings.localOnly ? 'No requests' : 'Only when you start a batch'}</dd>
+            <dd>{settings.localOnly ? 'Stay on this device' : 'Sent to your agent’s model'}</dd>
           </div>
         </dl>
 
         <p className="settings-body-copy">
-          When local-only is on, Fovica refuses every agent call and queues new work locally.
-          Turning it off does not start anything. It only allows a batch when you start one.
+          Turning local-only off does not start anything. It lets an agent you run ask for work.
+          Adding a website still loads that site, whichever way this is set.
         </p>
 
         <p className="settings-fineprint">

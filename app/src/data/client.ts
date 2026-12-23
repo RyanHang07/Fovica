@@ -234,6 +234,19 @@ interface ApiEnrichment {
   }>
 }
 
+/** Local-only is enforced by the sidecar, so it is read from there. */
+export async function fetchLocalOnly(): Promise<boolean> {
+  return (await apiFetch<{ local_only: boolean }>('/api/v1/settings')).local_only
+}
+
+export async function saveLocalOnly(enabled: boolean): Promise<boolean> {
+  const saved = await apiFetch<{ local_only: boolean }>('/api/v1/settings', {
+    method: 'PUT',
+    body: JSON.stringify({ local_only: enabled }),
+  })
+  return saved.local_only
+}
+
 export async function fetchEnrichmentStatus(): Promise<EnrichmentStatus> {
   const raw = await apiFetch<ApiEnrichment>('/api/v1/enrich/status')
   return {

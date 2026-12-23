@@ -69,6 +69,7 @@ function Shell() {
     hoverNode,
     renameRegion,
     setSettings,
+    localOnlyError,
     acceptReview,
     rejectReview,
     acceptAll,
@@ -750,7 +751,13 @@ function Shell() {
         <AuditPage assets={allAssets} edges={edges} enrichment={enrichment} onSelect={selectItem} />
       )
     ) : navPage === 'settings' ? (
-      <Settings settings={settings} facets={FACET_DEFS} onChange={setSettings} onExport={exportBackup} />
+      <Settings
+        settings={settings}
+        facets={FACET_DEFS}
+        onChange={setSettings}
+        onExport={exportBackup}
+        localOnlyError={localOnlyError}
+      />
     ) : null
 
   return (

@@ -73,7 +73,7 @@ def _client(tmp_path, monkeypatch):
         cors_origins=["*"],
     )
     (tmp_path / "library").mkdir()
-    return TestClient(create_app(cfg))
+    return TestClient(create_app(cfg), base_url="http://127.0.0.1")
 
 
 def test_health_and_query_report_state_without_loading_the_model(tmp_path, monkeypatch):

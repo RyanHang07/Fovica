@@ -15,12 +15,18 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="fovica-sidecar")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=0)
-    parser.add_argument("--token", default="")
+    parser.add_argument(
+        "--token",
+        default=os.environ.get("FOVICA_TOKEN", ""),
+        help="Required. FOVICA_TOKEN keeps it out of the process list.",
+    )
     parser.add_argument("--db", required=True)
     parser.add_argument("--library", required=True)
     parser.add_argument("--corpus", default="", help="Path to corpus directory for seeding")
     parser.add_argument("--dev", action="store_true")
     args = parser.parse_args()
+    if not args.token:
+        parser.error("a token is required: pass --token or set FOVICA_TOKEN")
 
     # The served sidecar warms CLIP off the request path; tests and imports that
     # construct the app directly stay model-free.

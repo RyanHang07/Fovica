@@ -1,24 +1,28 @@
 """FastAPI app factory."""
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
 
 from ..config import default_cors_origins
+from .guard import LoopbackGuard
 from .health import router as health_router
 from .ingest import router as ingest_router
 from .assets import router as assets_router
 from .cluster import router as cluster_router
 from .enrich import router as enrich_router
 from .review import router as review_router
+from .settings import router as settings_router
 
 
 def create_app(cfg):
+    if not cfg.token:
+        raise ValueError("the sidecar needs a token")
     app = FastAPI(title="Fovica sidecar", version="0.1.0")
     app.state.cfg = cfg
 
-    # The token travels in an Authorization header, not a cookie, so credentialed
-    # CORS is unnecessary. Echoing a fixed origin list also avoids the browser
-    # rule that rejects a wildcard origin on a credentialed request.
+    # Outermost last: CORS answers preflights, which carry no token, and adds its
+    # headers to refusals so the window can read them. The token travels in an
+    # Authorization header, not a cookie, so credentialed CORS is unnecessary.
+    app.add_middleware(LoopbackGuard, token=cfg.token)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=getattr(cfg, "cors_origins", None) or default_cors_origins(),
@@ -27,25 +31,13 @@ def create_app(cfg):
         allow_headers=["*"],
     )
 
-    @app.middleware("http")
-    async def require_token(request: Request, call_next):
-        """Loopback is still shared: require the launch token on the API.
-
-        Thumbnails are fetched by <img> tags, which cannot carry an
-        Authorization header, so they stay open on the loopback interface.
-        """
-        token = getattr(request.app.state.cfg, "token", "")
-        if token and request.method != "OPTIONS" and not request.url.path.startswith("/api/v1/thumbnails/"):
-            if request.headers.get("authorization") != f"Bearer {token}":
-                return JSONResponse({"detail": "unauthorized"}, status_code=401)
-        return await call_next(request)
-
     app.include_router(health_router, prefix="/api/v1")
     app.include_router(ingest_router, prefix="/api/v1")
     app.include_router(assets_router, prefix="/api/v1")
     app.include_router(cluster_router, prefix="/api/v1")
     app.include_router(enrich_router, prefix="/api/v1")
     app.include_router(review_router, prefix="/api/v1")
+    app.include_router(settings_router, prefix="/api/v1")
 
     # Apply schema on startup
     @app.on_event("startup")

@@ -2,6 +2,7 @@
 import os
 import sqlite3
 import threading
+from contextlib import contextmanager
 
 
 def open_db(path: str) -> sqlite3.Connection:
@@ -45,6 +46,10 @@ class ThreadLocalDB:
     def executescript(self, *args, **kwargs):
         return self.conn.executescript(*args, **kwargs)
 
+    @property
+    def in_transaction(self) -> bool:
+        return self.conn.in_transaction
+
     def commit(self) -> None:
         self.conn.commit()
 
@@ -56,6 +61,24 @@ class ThreadLocalDB:
         if conn is not None:
             conn.close()
             self._local.conn = None
+
+
+@contextmanager
+def write_lock(conn):
+    """Hold the database's one write lock for a read-then-write step.
+
+    A plain transaction only takes the lock at its first write, so two callers
+    can read the same rows and then both act on them. The body must not commit.
+    """
+    if conn.in_transaction:
+        conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        yield conn
+    except BaseException:
+        conn.rollback()
+        raise
+    conn.commit()
 
 
 def apply_schema(conn, schema_sql: str) -> None:

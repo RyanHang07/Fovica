@@ -3,15 +3,21 @@ use std::{
   io::{BufRead, BufReader},
   path::PathBuf,
   process::{Child, Command, Stdio},
-  sync::Mutex,
+  sync::{LazyLock, Mutex},
   thread,
 };
 
 use serde::Serialize;
 use tauri::{Emitter, Manager, RunEvent};
 
-const TOKEN: &str = "dev";
 const STATUS_EVENT: &str = "sidecar://status";
+
+/// A new secret per launch, so knowing Fovica is not enough to call its API.
+static TOKEN: LazyLock<String> = LazyLock::new(|| {
+  let mut bytes = [0u8; 32];
+  getrandom::fill(&mut bytes).expect("the system has no random source");
+  bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+});
 
 /// What the webview needs to talk to the sidecar. Mirrored in
 /// `app/src/lib/sidecar.ts`.
@@ -43,7 +49,7 @@ impl SidecarInfo {
     Self {
       status: "starting".into(),
       base: String::new(),
-      token: TOKEN.into(),
+      token: TOKEN.clone(),
       port: None,
       db,
       library,
@@ -117,7 +123,7 @@ fn write_runtime(app: &tauri::AppHandle, host: &str, port: u16, pid: u32) {
   let payload = RuntimeFile {
     host,
     port,
-    token: TOKEN,
+    token: &TOKEN,
     pid,
   };
   match serde_json::to_string_pretty(&payload) {
@@ -221,7 +227,7 @@ fn spawn_sidecar(app: tauri::AppHandle) {
         SidecarInfo {
           status: "failed".into(),
           base: String::new(),
-          token: TOKEN.into(),
+          token: TOKEN.clone(),
           port: None,
           db: String::new(),
           library: String::new(),
@@ -242,7 +248,7 @@ fn spawn_sidecar(app: tauri::AppHandle) {
       SidecarInfo {
         status: "failed".into(),
         base: String::new(),
-        token: TOKEN.into(),
+        token: TOKEN.clone(),
         port: None,
         db: db_label,
         library: library_label,
@@ -262,14 +268,14 @@ fn spawn_sidecar(app: tauri::AppHandle) {
   command
     .current_dir(&sidecar_dir)
     .env("PYTHONUNBUFFERED", "1")
+    // The environment, not an argument: command lines show in the process list.
+    .env("FOVICA_TOKEN", TOKEN.as_str())
     .arg("-m")
     .arg("fovica")
     .arg("--host")
     .arg("127.0.0.1")
     .arg("--port")
     .arg("0")
-    .arg("--token")
-    .arg(TOKEN)
     .arg("--db")
     .arg(&db)
     .arg("--library")
