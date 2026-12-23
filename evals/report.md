@@ -1,9 +1,9 @@
 # Fovica eval — map and answer gate
 
-- Run: 2026-12-23 01:49
+- Run: 2026-12-23 10:05
 - Database: `%APPDATA%\com.fovica.app\fovica.db` (copy; the development library is untouched)
 - Corpus tags: `corpus\manifest.jsonl`
-- Assets: 244 · CLIP vectors: 250
+- Assets: 244 · CLIP vectors: 274
 - Sidecar queries ran with `use_embeddings=false`: the route only adds a
   similarity annotation today and does not reorder evidence. The app engine
   never used embeddings, so both sides are scored on the same signals.
