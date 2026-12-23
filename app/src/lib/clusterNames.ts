@@ -28,3 +28,15 @@ export function clusterName(id: string, fallback: string): string {
   const names = loadClusterNames()
   return names[id] ?? fallback
 }
+
+/** Answers know a group by its own name, so a query for a renamed one asks
+    for that instead. */
+export function originalClusterQuery(
+  query: string,
+  groups: Array<{ region: string; regionName: string }>,
+): string {
+  const text = query.trim().toLowerCase()
+  if (!text) return query
+  const id = Object.entries(loadClusterNames()).find(([, name]) => name.toLowerCase() === text)?.[0]
+  return groups.find((group) => group.region === id)?.regionName ?? query
+}

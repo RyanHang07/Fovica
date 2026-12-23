@@ -17,13 +17,15 @@ import {
   X,
 } from '@phosphor-icons/react'
 import type { AppSettings, FacetDef, MotionPreference } from '../types'
+import { isTauri } from '../lib/platform'
 import './Settings.css'
 
 export interface SettingsProps {
   settings: AppSettings
   facets: FacetDef[]
   onChange: (next: Partial<AppSettings>) => void
-  onExport: () => void
+  /** Resolves to what was saved, or null when the reader cancelled. */
+  onExport: () => Promise<string | null>
   /** Why the last local-only change was not saved. */
   localOnlyError?: string | null
 }
@@ -250,6 +252,11 @@ export function Settings({ settings, facets, onChange, onExport, localOnlyError 
     setBudgetDraft(String(settings.budget))
   }, [settings.budget])
 
+  const [backup, setBackup] = useState<{ busy: boolean; text: string | null; failed?: boolean }>({
+    busy: false,
+    text: null,
+  })
+
   const commitBudget = () => {
     const raw = budgetDraft.trim()
     if (!raw) {
@@ -273,9 +280,14 @@ export function Settings({ settings, facets, onChange, onExport, localOnlyError 
     onChange({ provider, model: nextModel })
   }
 
-  const handleExport = () => {
-    onExport()
-    flashSave('Backup exported.')
+  const handleExport = async () => {
+    setBackup({ busy: true, text: 'Copying the library…' })
+    try {
+      setBackup({ busy: false, text: await onExport() })
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      setBackup({ busy: false, text: `Backup failed: ${reason}`, failed: true })
+    }
   }
 
   const openLocalSettings = () => setActive('local')
@@ -741,37 +753,46 @@ export function Settings({ settings, facets, onChange, onExport, localOnlyError 
               </span>
               <div>
                 <h3>Fovica backup</h3>
-                <p>A plain JSON file with your settings and library counts.</p>
+                <p>A full copy of your library, in a folder you choose.</p>
               </div>
             </div>
 
             <ul className="settings-backup-list">
               <li>
                 <Check size={12} weight="bold" aria-hidden="true" />
-                Settings and preferences
+                Every reference, tag and correction
               </li>
               <li>
                 <Check size={12} weight="bold" aria-hidden="true" />
-                Library counts for this device
-              </li>
-              <li data-excluded="true">
-                <X size={12} aria-hidden="true" />
                 Original files and preview images
+              </li>
+              <li>
+                <Check size={12} weight="bold" aria-hidden="true" />
+                A record of your settings and group names
               </li>
             </ul>
 
-            <button type="button" className="settings-button settings-button--primary" onClick={handleExport}>
+            <button
+              type="button"
+              className="settings-button settings-button--primary"
+              onClick={() => void handleExport()}
+              disabled={backup.busy || !isTauri()}
+            >
               <DownloadSimple size={14} aria-hidden="true" />
               Export backup
             </button>
-            <p className="settings-helper">
-              The browser writes the file to this machine. No upload is involved.
+            <p className="settings-helper" role={backup.failed ? 'alert' : 'status'}>
+              {backup.text ??
+                (isTauri()
+                  ? 'The folder includes steps to restore it. Nothing is uploaded.'
+                  : 'Open the desktop app to choose a folder.')}
             </p>
           </div>
 
           <p className="settings-fineprint">
             <Info size={12} aria-hidden="true" />
-            Keep the JSON with your local library. It is the only backup this build produces.
+            Fovica also copies the database, without files, before an update changes it, and keeps
+            the last five copies.
           </p>
         </>
       )

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Check } from '@phosphor-icons/react'
+import { Check, Warning } from '@phosphor-icons/react'
+import { isSuspect } from '../data/client'
 import type { Asset } from '../types'
 import { assetKind } from './kind'
 
@@ -170,6 +171,7 @@ function Tile({
   const [state, setState] = useState<'loading' | 'loaded' | 'failed'>(
     asset.thumbnail ? 'loading' : 'failed',
   )
+  const suspect = isSuspect(asset)
   const initial = asset.label.trim().charAt(0).toUpperCase() || '·'
   return (
     <button
@@ -192,8 +194,8 @@ function Tile({
       onMouseLeave={() => onHover(null)}
       onFocus={() => onHover(asset.id)}
       onBlur={() => onHover(null)}
-      aria-label={asset.label}
-      title={asset.label}
+      aria-label={suspect ? `${asset.label}, capture looks broken` : asset.label}
+      title={suspect ? `${asset.label} · Capture looks broken, not used in answers` : asset.label}
     >
       <span className="fld-tile-fallback" aria-hidden="true">
         {initial}
@@ -211,6 +213,11 @@ function Tile({
       <span className="fld-tile-label" aria-hidden="true">
         {asset.label}
       </span>
+      {suspect ? (
+        <span className="fld-tile-suspect" aria-hidden="true">
+          <Warning size={12} weight="bold" />
+        </span>
+      ) : null}
       {selecting ? (
         <span className="fld-tile-check" aria-hidden="true">
           {checked ? <Check size={12} weight="bold" /> : null}

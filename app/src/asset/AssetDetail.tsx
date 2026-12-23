@@ -23,6 +23,7 @@ import {
   Stack,
   X,
 } from '@phosphor-icons/react'
+import { isSuspect } from '../data/client'
 import { FACET_DEFS, valueLabel } from '../data/mock'
 import type { Asset, AssetAnalysis, AssetFact, FacetName } from '../types'
 import { TagEditor, type TagChange } from './TagEditor'
@@ -32,6 +33,8 @@ export interface AssetDetailProps {
   asset: Asset
   onClose: () => void
   onFindSimilar: (assetId: string) => void
+  /** Let a capture that looks broken count in answers. */
+  onApproveCapture: () => void
   onReanalyze: (assetId: string) => void
   onAcceptConcept: (assetId: string, facet: FacetName, value: string) => void
   onRejectConcept: (assetId: string, facet: FacetName, value: string) => void
@@ -317,10 +320,23 @@ function restoreFocus(previous: HTMLElement | null, assetId: string | null, clas
   attempt(2)
 }
 
+/** Stored addresses can come from a captured page, so only web ones are links.
+    Anything else (a local path, another app's scheme) is shown as text. */
+function WebLink({ url }: { url: string }) {
+  return /^https?:\/\//i.test(url) ? (
+    <a className="asset-link" href={url} target="_blank" rel="noreferrer">
+      {url}
+    </a>
+  ) : (
+    <span>{url}</span>
+  )
+}
+
 export function AssetDetail({
   asset,
   onClose,
   onFindSimilar,
+  onApproveCapture,
   onReanalyze,
   onAcceptConcept,
   onRejectConcept,
@@ -1019,14 +1035,7 @@ export function AssetDetail({
                   <>
                     {license}
                     {licenseUrl ? (
-                      <a
-                        className="asset-link"
-                        href={licenseUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        {licenseUrl}
-                      </a>
+                      <WebLink url={licenseUrl} />
                     ) : null}
                   </>
                 ) : rights === 'third-party-site' ? (
@@ -1139,9 +1148,7 @@ export function AssetDetail({
                   <div>
                     <dt>Canonical</dt>
                     <dd>
-                      <a className="asset-link" href={canonicalUrl} target="_blank" rel="noreferrer">
-                        {canonicalUrl}
-                      </a>
+                      <WebLink url={canonicalUrl} />
                     </dd>
                   </div>
                 ) : null}
@@ -1149,9 +1156,7 @@ export function AssetDetail({
                   <div>
                     <dt>Source URL</dt>
                     <dd>
-                      <a className="asset-link" href={sourceUrl} target="_blank" rel="noreferrer">
-                        {sourceUrl}
-                      </a>
+                      <WebLink url={sourceUrl} />
                     </dd>
                   </div>
                 ) : null}
@@ -1164,7 +1169,20 @@ export function AssetDetail({
                 {captureQuality ? (
                   <div>
                     <dt>Capture quality</dt>
-                    <dd>{captureQuality}</dd>
+                    <dd>
+                      {captureQuality}
+                      {isSuspect(asset) ? (
+                        <>
+                          <br />
+                          Not used in answers.{' '}
+                          <button type="button" className="asset-inline-action" onClick={onApproveCapture}>
+                            Use it anyway
+                          </button>
+                        </>
+                      ) : capture.quality?.approved ? (
+                        ' · approved by you'
+                      ) : null}
+                    </dd>
                   </div>
                 ) : null}
                 {captureCompleteness ? (
@@ -1210,14 +1228,7 @@ export function AssetDetail({
                             {source.listingTitle ? (
                               <span className="asset-source-listing-title">{source.listingTitle}</span>
                             ) : null}
-                            <a
-                              className="asset-link"
-                              href={source.listingUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                            >
-                              {source.listingUrl}
-                            </a>
+                            <WebLink url={source.listingUrl} />
                           </dd>
                         </div>
                       ) : null}
@@ -1225,9 +1236,7 @@ export function AssetDetail({
                         <div>
                           <dt>Source</dt>
                           <dd>
-                            <a className="asset-link" href={source.uri} target="_blank" rel="noreferrer">
-                              {source.uri}
-                            </a>
+                            <WebLink url={source.uri} />
                           </dd>
                         </div>
                       ) : null}
@@ -1247,14 +1256,7 @@ export function AssetDetail({
                             {licenseUrl ? (
                               <>
                                 {' '}
-                                <a
-                                  className="asset-link"
-                                  href={licenseUrl}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                >
-                                  {licenseUrl}
-                                </a>
+                                <WebLink url={licenseUrl} />
                               </>
                             ) : null}
                           </dd>

@@ -1652,3 +1652,19 @@
 .fld-panel:not(.is-expanded) .fld-panel-detail .asset-bar-divider {
   display: none;
 }
+
+.asset-inline-action {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.asset-inline-action:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}

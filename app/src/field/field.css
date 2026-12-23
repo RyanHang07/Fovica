@@ -678,6 +678,21 @@
   outline-offset: 2px;
 }
 
+/* A capture that looks broken: kept, but out of answers until approved. */
+.fld-tile-suspect {
+  position: absolute;
+  z-index: 2;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+}
+
 /* Picking references for a batch change: a check in the corner of each tile. */
 .fld-tile-check {
   position: absolute;

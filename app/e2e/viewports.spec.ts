@@ -1,5 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
 
+// These tests are about the sample library. A sidecar left running on this
+// computer must not answer them, and they must never write to it.
+test.beforeEach(({ page }) => page.route('http://127.0.0.1:8765/**', (route) => route.abort()))
+
 /**
  * Layout checks across window shapes. Fovica is desktop-only, but a desktop
  * window can be resized narrow, short, tall or ultrawide. For each shape the

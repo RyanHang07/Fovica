@@ -52,12 +52,38 @@ function normaliseCapture(raw: ApiAsset): CaptureMeta | null {
   return value
 }
 
+/** Every facet has a list, whatever an old or damaged row holds. */
+function normaliseFacets(raw: Partial<Asset['facets']> | null | undefined): Asset['facets'] {
+  const list = (value: unknown) =>
+    Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+  return {
+    format: list(raw?.format),
+    composition: list(raw?.composition),
+    type_class: list(raw?.type_class),
+    type_style: list(raw?.type_style),
+    hue: list(raw?.hue),
+    color_treatment: list(raw?.color_treatment),
+    image_kind: list(raw?.image_kind),
+    technique: list(raw?.technique),
+    style: list(raw?.style),
+  }
+}
+
+/** A capture that looks broken stays out of answers until it is approved. */
+export function isSuspect(asset: Asset): boolean {
+  const quality = asset.capture?.quality
+  return quality?.state === 'suspect' && !quality.approved
+}
+
 function normaliseAsset(raw: ApiAsset): Asset {
   const thumbnail = raw.thumbnail
   return {
     ...raw,
+    label: raw.label || 'Untitled',
+    region: raw.region || 'ungrouped',
+    facets: normaliseFacets(raw.facets),
     index: raw.index ?? raw.asset_index ?? 0,
-    regionName: raw.regionName ?? raw.region_name ?? raw.region,
+    regionName: raw.regionName || raw.region_name || raw.region || 'Ungrouped',
     regionIndex: raw.regionIndex ?? raw.region_index ?? 0,
     sourceCount: raw.sourceCount ?? raw.source_count ?? raw.sources?.length ?? 0,
     sources: ((raw.sources ?? []) as ApiSource[]).map((source) => ({
@@ -232,6 +258,21 @@ interface ApiEnrichment {
     attempts: number
     expires_in_seconds: number
   }>
+}
+
+export async function approveSuspect(assetId: string): Promise<void> {
+  await apiFetch(`/api/v1/assets/${encodeURIComponent(assetId)}/approve-capture`, { method: 'POST' })
+}
+
+/** Copies the whole library to a new folder inside `directory`. */
+export async function writeBackup(
+  directory: string,
+  settings: Record<string, unknown>,
+): Promise<{ folder: string; assets: number; files: number; bytes: number }> {
+  return apiFetch('/api/v1/backup', {
+    method: 'POST',
+    body: JSON.stringify({ directory, settings }),
+  })
 }
 
 /** Local-only is enforced by the sidecar, so it is read from there. */

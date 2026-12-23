@@ -54,6 +54,8 @@ export interface CaptureMeta {
   /** Why this capture was allowed at all. Mandatory on every URL capture. */
   terms_basis?: string
   rights?: string
+  /** A page that looks broken is `suspect` until the reader approves it. */
+  quality?: { state?: string; reason?: string | null; approved?: boolean }
 }
 
 /** A deterministic measurement from a local extractor. Never an agent claim. */

@@ -23,6 +23,7 @@ import type {
 import { MOCK_CAPTURES, MOCK_REVIEW_ITEMS, valueLabel } from '../data/mock'
 import { useAssets, useEdges, useLayout } from '../data/hooks'
 import {
+  approveSuspect,
   editReviewValue,
   fetchEnrichmentStatus,
   fetchLocalOnly,
@@ -30,11 +31,12 @@ import {
   fetchReviewQueue,
   ingestPaths,
   ingestUrls,
+  isSuspect,
   retryReviewJobs,
   submitReviewVerdict,
   type IngestResponse,
 } from '../data/client'
-import { clusterName, saveClusterName } from '../lib/clusterNames'
+import { clusterName, originalClusterQuery, saveClusterName } from '../lib/clusterNames'
 import { apiFetch } from '../lib/api'
 import { useQueryClient } from '@tanstack/react-query'
 import { computeEdges, computeFacetEdges, computeLayout } from '../data/graph'
@@ -95,6 +97,8 @@ interface MapStateValue {
   /** True while the first assets response has not arrived (packaged build). */
   libraryLoading: boolean
   query: string
+  /** The query as answers and search read it: a renamed group's own name. */
+  askedQuery: string
   result: ClusterResult | null
   selectedId: string | null
   hoveredId: string | null
@@ -107,6 +111,10 @@ interface MapStateValue {
   clearQuery: () => void
   selectNode: (assetId: string | null) => void
   hoverNode: (assetId: string | null) => void
+  /** Let a suspect capture count in answers. Resolves like the review mutations. */
+  approveCapture: (assetId: string) => Promise<string | null>
+  /** The service answered at least once, but does not any more. */
+  libraryUnreachable: boolean
   /** Rename a cluster locally; the field, panel and status read the new name. */
   renameRegion: (id: string, name: string) => void
   setSettings: (next: Partial<AppSettings>) => void
@@ -231,8 +239,10 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
   const allAssets: Asset[] = sidecarActive ? (sidecarAssets as Asset[]) : fallback.assets
   // Only a settled, empty result counts as empty. While the first response is in
   // flight the UI shows a loading line instead of a premature first run.
-  const libraryLoading = !sidecarActive && !fixtureActive && assetsQuery.isPending
-  const libraryEmpty = !sidecarActive && !fixtureActive && !libraryLoading
+  // A service that cannot be reached says nothing about the library either.
+  const libraryEmpty = !sidecarActive && !fixtureActive && (forceEmpty || assetsQuery.isSuccess)
+  const libraryLoading = !sidecarActive && !fixtureActive && !libraryEmpty
+  const libraryUnreachable = !fixtureActive && !forceEmpty && assetsQuery.isError
 
   const [query, setQuery] = useState('')
   const [result, setResult] = useState<ClusterResult | null>(null)
@@ -436,7 +446,26 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
     [refreshLibrary],
   )
 
-  const assetKey = useMemo(() => allAssets.map((asset) => asset.id).join(','), [allAssets])
+  const answerAssets = useMemo(() => allAssets.filter((asset) => !isSuspect(asset)), [allAssets])
+  const assetKey = useMemo(() => answerAssets.map((asset) => asset.id).join(','), [answerAssets])
+  const askedQuery = useMemo(
+    () => originalClusterQuery(query, allAssets),
+    [query, allAssets, namesVersion], // eslint-disable-line react-hooks/exhaustive-deps
+  )
+  // The sidecar answers with a group's own name; show the reader's.
+  const namedResult = useMemo(() => {
+    if (!result) return null
+    const named = <T extends { id: string; name: string }>(group: T): T => ({
+      ...group,
+      name: clusterName(group.id, group.name),
+    })
+    return {
+      ...result,
+      winner: result.winner ? named(result.winner) : result.winner,
+      runnerUp: result.runnerUp ? named(result.runnerUp) : null,
+      alternatives: result.alternatives.map(named),
+    }
+  }, [result, namesVersion]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!query.trim()) {
@@ -446,29 +475,30 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
     // One answer: the sidecar is authoritative when the library is real;
     // otherwise the local engine answers. Both the lit cluster and the panel
     // read whatever lands here.
+    const local = () => setResult(buildClusterResult(askedQuery, answerAssets, regions))
     if (!sidecarActive) {
-      setResult(buildClusterResult(query, allAssets, regions))
+      local()
       return
     }
     // Answer immediately from the local engine, then let the sidecar replace it
     // in the same slot. The panel is never empty between query and response,
     // and the map and panel still read one object.
-    setResult(buildClusterResult(query, allAssets, regions))
+    local()
     let cancelled = false
     apiFetch<ClusterResult>('/api/v1/query', {
       method: 'POST',
-      body: JSON.stringify({ query }),
+      body: JSON.stringify({ query: askedQuery }),
     })
       .then((r) => {
         if (!cancelled) setResult(r)
       })
       .catch(() => {
-        if (!cancelled) setResult(buildClusterResult(query, allAssets, regions))
+        if (!cancelled) local()
       })
     return () => {
       cancelled = true
     }
-  }, [query, assetKey, sidecarActive, regions]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [askedQuery, assetKey, sidecarActive, regions]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     try {
@@ -520,6 +550,17 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
     saveClusterName(id, name)
     setNamesVersion((value) => value + 1)
   }, [])
+
+  const approveCapture = useCallback(
+    (assetId: string) =>
+      approveSuspect(assetId)
+        .then(() => {
+          queryClient.invalidateQueries({ queryKey: ['assets'] })
+          return null
+        })
+        .catch(() => "Couldn't reach the library. Nothing was saved."),
+    [queryClient],
+  )
 
   const runQuery = useCallback((next: string) => {
     setQuery(next)
@@ -842,7 +883,8 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
     libraryEmpty,
     libraryLoading,
     query,
-    result,
+    askedQuery,
+    result: namedResult,
     selectedId,
     hoveredId,
     settings,
@@ -854,6 +896,8 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
     selectNode,
     hoverNode: setHoveredId,
     renameRegion,
+    approveCapture,
+    libraryUnreachable,
     setSettings,
     localOnlyError,
     acceptReview,

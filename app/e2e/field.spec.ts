@@ -1,5 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
 
+// These tests are about the sample library. A sidecar left running on this
+// computer must not answer them, and they must never write to it.
+test.beforeEach(({ page }) => page.route('http://127.0.0.1:8765/**', (route) => route.abort()))
+
 /** The scene lives on the dev build (`window.__fieldScene`). */
 async function scene(page: Page) {
   return page.evaluate(() => (window as unknown as { __fieldScene: any }).__fieldScene)
@@ -220,7 +224,7 @@ test('library: status filter narrows by import status', async ({ page }) => {
   await expect(tiles).toHaveCount(120)
 })
 
-test('clusters: a section per group, clicking lights it, renaming persists', async ({ page }) => {
+test('clusters: clicking a group answers it, and its title renames it for good', async ({ page }) => {
   await page.goto('/')
   await waitForMap(page)
 
@@ -231,13 +235,30 @@ test('clusters: a section per group, clicking lights it, renaming persists', asy
   const original = (await name.textContent())?.trim() ?? ''
   await name.click()
   await expect(page.locator('.fld-status-name')).toHaveText(original, { timeout: 10000 })
-  await expect(page.locator('.fld-cluster.is-lit')).toHaveCount(1)
 
-  await name.dblclick()
+  // Escape leaves the name alone; Enter keeps the new one.
+  const title = page.locator('.ans-title-button')
+  await expect(title).toHaveText(original)
+  const count = await page.locator('.fld-status-count').textContent()
+  await title.click()
   const input = page.locator('.fld-cluster-rename')
+  await input.fill('Not this')
+  await input.press('Escape')
+  await expect(title).toHaveText(original)
+  await title.click()
   await input.fill('Renamed group')
   await input.press('Enter')
-  await expect(page.locator('.fld-cluster-name', { hasText: 'Renamed group' })).toHaveCount(1)
+  await expect(title).toHaveText('Renamed group')
+  await expect(page.locator('.fld-status-name')).toHaveText('Renamed group')
+
+  // Asking for the new name finds the same group.
+  await page.getByRole('tab', { name: 'Clusters' }).click()
+  const renamed = page.locator('.fld-cluster-name', { hasText: 'Renamed group' })
+  await expect(renamed).toHaveCount(1)
+  await expect(page.locator('.fld-cluster.is-lit')).toHaveCount(1)
+  await renamed.click()
+  await expect(title).toHaveText('Renamed group')
+  await expect(page.locator('.fld-status-count')).toHaveText(count ?? '')
   await page.reload()
   await waitForMap(page)
   await page.getByRole('tab', { name: 'Clusters' }).click()
@@ -873,6 +894,9 @@ test('edge budgets: 120 at the library, 24 in a region, 6 at detail and incident
 test('edge tooltip: canvas hover, live region, click to pin and release', async ({ page }) => {
   await page.goto('/')
   await waitForMap(page)
+  await page.waitForFunction(
+    () => (window as unknown as { __fieldScene: any }).__fieldScene?.order?.[0]?.sx > -9000,
+  )
 
   const pick = await page.evaluate(() => {
     const field = (window as unknown as { __fieldScene: any }).__fieldScene
@@ -881,12 +905,19 @@ test('edge tooltip: canvas hover, live region, click to pin and release', async 
       const a = field.nodes.get(edge.source)
       const b = field.nodes.get(edge.target)
       if (!a || !b || a.sx < -9000 || b.sx < -9000) continue
-      const mx = (a.sx + b.sx) / 2
-      const my = (a.sy + b.sy) / 2
-      const crowded = field.order.some(
-        (node: { sx: number; sy: number }) => Math.hypot(node.sx - mx, node.sy - my) < 26,
+      // Edges are drawn as arcs: take the middle of the curve.
+      const bend = field.edgeControl(a, b)
+      const mx = (a.sx + 2 * bend.x + b.sx) / 4
+      const my = (a.sy + 2 * bend.y + b.sy) / 4
+      // The cloud drifts a little with the pointer, so the point must belong to
+      // this edge from a few pixels away too, not sit between two of them.
+      const clear = [-2, 0, 2].every((dx) =>
+        [-2, 0, 2].every(
+          (dy) =>
+            !field.hitTest(mx + dx, my + dy) && field.hitEdge(mx + dx, my + dy)?.id === edge.id,
+        ),
       )
-      if (crowded) continue
+      if (!clear || document.elementFromPoint(mx, my) !== field.app.canvas) continue
       const length = Math.hypot(b.sx - a.sx, b.sy - a.sy)
       if (!best || length > best.length) best = { mx, my, length }
     }

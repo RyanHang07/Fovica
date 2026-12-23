@@ -1,4 +1,7 @@
 import { Application, CanvasSource, Container, ImageSource, Graphics, Rectangle, Sprite, Text, Texture } from 'pixi.js'
+// Pixi builds functions from strings by default, which the desktop app's
+// content policy blocks. Without this the packaged map is blank.
+import 'pixi.js/unsafe-eval'
 import type { Asset, Edge, LayoutRow } from '../types'
 import { explainEdge, type EdgeExplanation } from './explain'
 import { computeLensTargets } from './lens'
@@ -105,6 +108,9 @@ const RELAX_PASSES = 160
     MIN_GAP: at 500 nodes a full 40-unit screen gap cannot fit in the exposed
     map and trying to enforce it tears groups apart. */
 const VIEW_GAP = 12
+/** Below this many nodes there is room for a wider gap, and a small cloud fits
+    at a lower zoom that would otherwise shrink the gap on screen. */
+const VIEW_GAP_FULL = 250
 const VIEW_PASSES = 280
 const VIEW_PUSH_EPSILON = 0.1
 /** The view-plane pass can move two nodes toward each other in 3D when other
@@ -603,6 +609,11 @@ export class FieldScene {
     this.app = app
     app.canvas.className = 'fld-canvas'
     this.host.appendChild(app.canvas)
+    // A driver reset or sleep empties the canvas; Pixi rebuilds its buffers, and
+    // the next tick has to draw even though nothing moved.
+    app.canvas.addEventListener('webglcontextrestored', () => {
+      this.dirty = true
+    })
     app.stage.eventMode = 'static'
     app.stage.hitArea = app.screen
 
@@ -1397,8 +1408,9 @@ export class FieldScene {
     const u = { x: cosY, y: 0, z: -sinY }
     const v = { x: sinY * sinP, y: cosP, z: cosY * sinP }
     const w = { x: -sinY * cosP, y: sinP, z: -cosY * cosP }
-    const gap = VIEW_GAP
     const nodes = this.order
+    const gap =
+      VIEW_GAP * clamp(Math.sqrt(VIEW_GAP_FULL / Math.max(1, nodes.length)), 1, 1.5)
     const sx = new Float64Array(nodes.length)
     const sy = new Float64Array(nodes.length)
     const sp = new Float64Array(nodes.length)

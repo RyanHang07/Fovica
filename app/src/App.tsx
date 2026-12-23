@@ -24,10 +24,11 @@ import {
 } from './field/Pages'
 import { assetKind, countKinds, shuffleRank, type KindFilter } from './field/kind'
 import { buildSearchIndex, searchAssets } from './field/search'
-import { fetchSimilar, type IngestResponse } from './data/client'
+import { fetchSimilar, writeBackup, type IngestResponse } from './data/client'
 import { useAssetAnalysis } from './data/hooks'
 import { isTauri } from './lib/platform'
-import { useSidecarInfo } from './lib/sidecar'
+import { restartSidecar, useSidecarInfo } from './lib/sidecar'
+import { loadClusterNames } from './lib/clusterNames'
 import type { FacetName } from './types'
 import './field/field.css'
 
@@ -68,6 +69,9 @@ function Shell() {
     selectNode,
     hoverNode,
     renameRegion,
+    approveCapture,
+    libraryUnreachable,
+    askedQuery,
     setSettings,
     localOnlyError,
     acceptReview,
@@ -113,6 +117,8 @@ function Shell() {
 
   const expanded = isExpandedPage(navPage)
   const sidecar = useSidecarInfo()
+  const serviceDown =
+    sidecar.status === 'failed' || (sidecar.status === 'external' && libraryUnreachable)
 
   useEffect(() => {
     setDraft(query)
@@ -316,10 +322,10 @@ function Shell() {
   // the panel and the field at once.
   const searchIndex = useMemo(() => buildSearchIndex(allAssets), [allAssets])
   const matches = useMemo(() => {
-    const text = query.trim()
+    const text = askedQuery.trim()
     const found = text ? searchAssets(searchIndex, text) : allAssets
     return found.filter((asset) => kind === 'all' || assetKind(asset) === kind)
-  }, [allAssets, searchIndex, kind, query])
+  }, [allAssets, searchIndex, kind, askedQuery])
 
   // Side window: a stable shuffle so the mosaic doesn't read as a ranking.
   const panelAssets = useMemo(
@@ -602,25 +608,13 @@ function Shell() {
     }
   }, [importPaths, captureUrl])
 
-  const exportBackup = () => {
-    const payload = {
-      app: 'Fovica',
-      exportedAt: new Date().toISOString(),
-      settings,
-      counts: {
-        references: allAssets.length,
-        review: reviewItems.length,
-        captures: captures.length,
-      },
-    }
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const anchor = document.createElement('a')
-    anchor.href = url
-    anchor.download = 'fovica-backup.json'
-    anchor.click()
-    URL.revokeObjectURL(url)
-    setToast('Backup exported')
+  /** Resolves to what happened, or null when no folder was picked. */
+  const exportBackup = async (): Promise<string | null> => {
+    const { open } = await import('@tauri-apps/plugin-dialog')
+    const directory = await open({ directory: true, title: 'Choose where to save the backup' })
+    if (typeof directory !== 'string') return null
+    const saved = await writeBackup(directory, { ...settings, clusterNames: loadClusterNames() })
+    return `Saved ${saved.assets} references and ${saved.files} files to ${saved.folder}`
   }
 
   const tiles = { selectedId, onSelect: selectItem, onHover: hoverNode }
@@ -632,6 +626,7 @@ function Shell() {
         assets={allAssets}
         onOpen={selectItem}
         onRefine={refineAnswer}
+        onRename={renameRegion}
         onHide={() => setAnswerOpen(false)}
       />
     ) : null
@@ -712,7 +707,6 @@ function Shell() {
           assets={matches}
           litRegion={result?.winnerRegion ?? null}
           onAsk={askCluster}
-          onRename={renameRegion}
           {...tiles}
         />
       )
@@ -844,6 +838,11 @@ function Shell() {
                     setToast(`${detailAsset.label} selected. Its nearest edges explain the likeness.`)
                   }
                 }}
+                onApproveCapture={() =>
+                  void approveCapture(detailAsset.id).then((problem) =>
+                    setToast(problem ?? 'Now used in answers'),
+                  )
+                }
                 onReanalyze={() => setToast('Queued for the next agent batch')}
                 onAcceptConcept={(assetId, facet, value) => {
                   void reviewVerdict({ assetId, facet, value, verdict: 'accepted' }).then((problem) =>
@@ -898,6 +897,17 @@ function Shell() {
               ? 'T to tag · Drag to orbit · Right-drag to pan · Double-click to focus'
               : 'Drag to orbit · Right-drag to pan · Scroll to zoom · Click a node'}
           </span>
+        </div>
+      ) : null}
+
+      {serviceDown ? (
+        <div className="fv-notice" role="alert" title={sidecar.error ?? undefined}>
+          <span>Fovica’s local service stopped. New changes can’t be saved.</span>
+          {isTauri() ? (
+            <button type="button" className="fv-toast-action" onClick={() => void restartSidecar()}>
+              Restart
+            </button>
+          ) : null}
         </div>
       ) : null}
 
