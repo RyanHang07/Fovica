@@ -1,0 +1,42 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><body><script src="board.js"></script><script>
+// A sweep around (0,0): angles in degrees, 0 right, -90 up. `r` is the middle line's
+// radius from tail to head, or `inner` keeps the inside edge a circle. `ease` > 1
+// keeps the tail thin for longer. Everything is centered and scaled to one box.
+const band = ({ a = [-30, -255], r = [38, 31], inner, w: q = [7, 25], ease = 1, x = 0, y = 0 }) => {
+  const N = 96, out = [], back = [], caps = []
+  for (let i = 0; i <= N; i++) { const t = i / N, g = rad(a[0] + (a[1] - a[0]) * t), h = (q[0] + (q[1] - q[0]) * t ** ease) / 2
+    const m = inner ? inner[0] + (inner[1] - inner[0]) * t + h : r[0] + (r[1] - r[0]) * t, u = Math.cos(g), v = Math.sin(g)
+    out.push([x + u * (m + h), y + v * (m + h)]); back.unshift([x + u * (m - h), y + v * (m - h)])
+    if (i === 0 || i === N) caps.push([x + u * m, y + v * m, h]) }
+  return { pts: [...out, ...back], caps } }
+const sweep = ({ bands = [{}], beads = [], dot: d = [2, -1, 13.5], hole = null, disc = null }) => () => {
+  const bs = bands.map(band), round = [...bs.flatMap((b) => b.caps), ...beads, d, ...(disc ? [disc] : [])]
+  const xs = [...bs.flatMap((b) => b.pts.map((p) => p[0])), ...round.flatMap(([x, , q]) => [x - q, x + q])]
+  const ys = [...bs.flatMap((b) => b.pts.map((p) => p[1])), ...round.flatMap(([, y, q]) => [y - q, y + q])]
+  const [l, R, t, b] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)], k = 88 / Math.max(R - l, b - t)
+  const X = (x) => (50 + (x - (l + R) / 2) * k).toFixed(2), Y = (y) => (50 + (y - (t + b) / 2) * k).toFixed(2), C = ([x, y, q], f) => c(X(x), Y(y), (q * k).toFixed(2), f)
+  const body = bs.map((s) => `<path d="M${s.pts.map(([x, y]) => X(x) + ' ' + Y(y)).join('L')}Z"/>` + s.caps.map((q) => C(q)).join('')).join('') + beads.map((q) => C(q)).join('')
+  return (disc ? cut(C(disc), body + C([d[0], d[1], d[2] + 3.5])) : hole ? cut(body, C(hole)) : w(body)) + C(d, 'fill="var(--p)"') }
+board({ round: 3, note: 'All from R2-12. 01 is that mark, only centered and with a slightly thicker tail. Every other mark changes one thing about it.', groups: [
+ { title: 'Weight and length', text: 'How heavy the head is, and how far the curve wraps.', marks: [
+  ['01', 'The base', sweep({})],
+  ['02', 'Heavier head', sweep({ bands: [{ w: [7, 33], r: [38, 31] }], dot: [4, -3, 12] })],
+  ['03', 'Wraps further', sweep({ bands: [{ a: [30, -255], w: [6, 24] }] })],
+  ['04', 'Wraps less', sweep({ bands: [{ a: [-80, -250], w: [8, 26] }], dot: [6, -1, 15] })]]},
+ { title: 'Direction and focus', text: 'Where the weight sits, and where the answer sits.', marks: [
+  ['05', 'Head at the top', sweep({ bands: [{ a: [30, 255] }], dot: [2, 1, 13.5] })],
+  ['06', 'Weight on the right', sweep({ bands: [{ a: [150, -75] }], dot: [-2, 1, 13.5] })],
+  ['07', 'Answer close to the head', sweep({ dot: [8, 5, 13] })],
+  ['08', 'Curve ends in the answer', sweep({ bands: [{ a: [-6, -262], r: [40, 30], w: [7, 22] }], dot: [24, 18, 13] })]]},
+ { title: 'Curve', text: 'The same gesture, drawn with a different line.', marks: [
+  ['09', 'Even ring of space around the answer', sweep({ bands: [{ inner: [22, 22], w: [6, 25], a: [-20, -270] }], dot: [0, 0, 14] })],
+  ['10', 'Thin for longer, then swells', sweep({ bands: [{ inner: [27, 20], w: [6, 30], ease: 2, a: [-10, -262] }], dot: [0, -1, 13] })],
+  ['11', 'Spirals in further', sweep({ bands: [{ a: [60, -330], r: [45, 25], w: [5, 15] }], dot: [0, 0, 11] })],
+  ['12', 'The head holds the answer', sweep({ bands: [{ a: [-25, -240], r: [38, 27], w: [7, 44] }], hole: [-13.5, 23.4, 17], dot: [-13.5, 23.4, 11.5] })]]},
+ { title: 'Company', text: 'A little of the scattered library back in.', marks: [
+  ['13', 'Two sweeps', sweep({ bands: [{ a: [-35, -189], r: [42, 38], w: [6, 18] }, { a: [145, -9], r: [42, 38], w: [6, 18] }], dot: [0, 0, 15] })],
+  ['14', 'One loose dot', sweep({ bands: [{ a: [-72, -258], r: [37, 31], w: [10, 25] }], beads: [[29, -23, 6]], dot: [3, 0, 14] })],
+  ['15', 'Two loose dots', sweep({ bands: [{ a: [-95, -258], r: [36, 31], w: [13, 25] }], beads: [[17.5, -33, 6.5], [34, -15, 4.8]], dot: [3, 0, 14] })],
+  ['16', 'Cut out of a disc', sweep({ bands: [{ a: [-30, -250], r: [29, 23], w: [5, 17] }], disc: [0, 0, 43], dot: [1.5, -1, 9.5] })]]},
+]})
+</script></body></html>

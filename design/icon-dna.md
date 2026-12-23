@@ -31,6 +31,7 @@ references and answers with one group: many things, one point of focus.
 ## Prefer (from keeps)
 - Round forms around one off-center point (R1-05 to 08).
 - Dots or a curve drawn toward that point (R1-09, 10).
+- **Parent since round 3: R2-12**, one tapering curve that wraps around the answer.
 
 ## Not kept
 | Trait | Round |
@@ -46,4 +47,5 @@ references and answers with one group: many things, one point of focus.
 | Round | What it tried | Learned |
 |---|---|---|
 | R1 | Three parents, four marks each: A mosaic with a focus, B depth, C the map bends | KEEP 05 to 10. No reasons given |
-| R2 | One change per kept mark (01 to 12), then four mixes (13 to 16) | Waiting for verdicts |
+| R2 | One change per kept mark (01 to 12), then four mixes (13 to 16) | KEEP R2-12, explore close to it. No reasons given |
+| R3 | One change each to R2-12: weight and length, direction and focus, curve, company | Waiting for verdicts |
