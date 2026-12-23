@@ -12,8 +12,12 @@ from typing import Optional
 import numpy as np
 from PIL import Image
 
-_MODEL = None
-_PROCESSOR = None
+MODEL_ID = "openai/clip-vit-base-patch32"
+# Pinned, so every vector in a library comes from the same weights.
+MODEL_REVISION = "3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268"
+
+_LOADED = None
+_LOAD_LOCK = threading.Lock()
 
 # CLIP text/vision towers take ~15 s to import and load on a cold Windows
 # process. Loading them on the first query puts that wait on the interaction
@@ -78,14 +82,27 @@ def start_warmup() -> bool:
 
 
 def _load_model():
-    global _MODEL, _PROCESSOR
-    if _MODEL is None:
-        from transformers import CLIPModel, CLIPProcessor
+    """The model and its processor, loaded once and published together."""
+    global _LOADED
+    with _LOAD_LOCK:
+        if _LOADED is None:
+            from transformers import CLIPModel, CLIPProcessor
 
-        _MODEL = CLIPModel.from_pretrained("openai/clip-vit-base-patch32")
-        _PROCESSOR = CLIPProcessor.from_pretrained("openai/clip-vit-base-patch32")
-        _MODEL.eval()
-    return _MODEL, _PROCESSOR
+            def load(kind, **options):
+                try:  # The local copy needs no network once it is downloaded.
+                    return kind.from_pretrained(
+                        MODEL_ID, revision=MODEL_REVISION, local_files_only=True, **options
+                    )
+                except OSError:
+                    return kind.from_pretrained(MODEL_ID, revision=MODEL_REVISION, **options)
+
+            model = load(CLIPModel)
+            # Named, because without torchvision installed this quietly falls
+            # back to Pillow's resize and vectors stop matching stored ones.
+            processor = load(CLIPProcessor, backend="torchvision")
+            model.eval()
+            _LOADED = (model, processor)
+    return _LOADED
 
 
 def embed_image(path: str) -> Optional[bytes]:
@@ -105,7 +122,8 @@ def embed_image(path: str) -> Optional[bytes]:
         # Quantize to int8
         q = (vec * 127).clip(-128, 127).astype(np.int8)
         return q.tobytes()
-    except Exception:
+    except Exception as exc:
+        print(f"[fovica] embedding failed: {exc!r}", flush=True)
         return None
 
 
@@ -123,7 +141,8 @@ def embed_text(text: str) -> Optional[bytes]:
         vec = features.squeeze().cpu().numpy().astype(np.float32)
         q = (vec * 127).clip(-128, 127).astype(np.int8)
         return q.tobytes()
-    except Exception:
+    except Exception as exc:
+        print(f"[fovica] embedding failed: {exc!r}", flush=True)
         return None
 
 

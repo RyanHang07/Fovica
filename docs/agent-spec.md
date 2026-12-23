@@ -218,7 +218,8 @@ Body: the loop (call `next_batch` → one payload per job → `submit_result` �
 - Loopback only, bearer token in `runtime.json` with user-only ACLs, rotated per launch.
 - No filesystem paths in any tool result.
 - The agent has no shell, read, web, edit or resource tools. It can label one batch. It cannot exfiltrate a library.
-- Asset text is untrusted data. There is nothing to act on even if it contains instructions.
+- Asset text is untrusted data. There is nothing to act on even if it contains instructions. A page or file title is sent as `untrusted_label`: one line, 80 characters at most.
+- Local-only mode is on by default and enforced by the sidecar. While it is on, `next_batch` returns `FOVICA_LOCAL_ONLY` and no preview or title leaves the app.
 - A pause switch in the UI rotates the token and drops in-flight leases.
 
 ---

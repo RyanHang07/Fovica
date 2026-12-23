@@ -41,12 +41,18 @@ docs/       brief, runtime agent spec, build plan
 ## Run the app
 
 ```powershell
+# Once: the sidecar's own Python environment, with the tested versions
+python -m venv sidecar/.venv
+sidecar/.venv/Scripts/python -m pip install -r sidecar/requirements.lock -e "sidecar[test]"
+sidecar/.venv/Scripts/python -m playwright install chromium
+
 cd app
 npm install
-npm run dev
+npm run tauri dev   # the desktop app
+npm run dev         # the interface alone, in a browser, with sample data
 ```
 
-The browser build uses a deterministic synthetic fixture until the sidecar client lands. `npm run build` must pass before a component is considered done.
+The app starts the sidecar from `sidecar/.venv` when it exists, then from `python` on PATH. Set `FOVICA_PYTHON` to use another one. If `torchvision` is missing or CLIP versions change, new embeddings stop matching stored ones, so keep to the lock file. `npm run build` must pass before a component is considered done.
 
 ## The single gate
 

@@ -70,8 +70,8 @@ def enrich_next(request: Request, body: NextRequest):
                 "job_id": job["job_id"],
                 "asset_id": job["asset_id"],
                 "image_index": len(encoded),
-                "label": next(
-                    (item["label"] for item in batch["jobs"] if item["job_id"] == job["job_id"]),
+                "untrusted_label": next(
+                    (item["untrusted_label"] for item in batch["jobs"] if item["job_id"] == job["job_id"]),
                     "",
                 ),
                 "kind": batch.get("kind") or "",

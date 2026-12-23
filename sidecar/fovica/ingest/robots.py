@@ -17,12 +17,14 @@ a trailing `$` end anchor, longest-match precedence and Allow winning ties.
 """
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from typing import Callable
 from urllib.parse import urlparse
 
 from ..http import USER_AGENT, fetch
+
+# The size RFC 9309 asks a crawler to read at least.
+MAX_ROBOTS_BYTES = 500 * 1024
 
 Fetcher = Callable[[str], "tuple[int, bytes]"]
 
@@ -56,7 +58,9 @@ class RobotsDisallowed(ValueError):
 
 def fetch_robots(url: str, timeout: float = 5.0) -> tuple[int, bytes]:
     """Fetch robots.txt. Returns `(status, body)`; status 0 means unreachable."""
-    status, body, _headers = fetch(url, timeout=timeout)
+    status, body, _headers = fetch(
+        url, timeout=timeout, public_only=True, max_bytes=MAX_ROBOTS_BYTES
+    )
     return status, body
 
 
@@ -64,10 +68,9 @@ def fetch_robots(url: str, timeout: float = 5.0) -> tuple[int, bytes]:
 class _Rule:
     allow: bool
     pattern: str
-    regex: re.Pattern[str]
 
     def matches(self, target: str) -> bool:
-        return self.regex.match(target) is not None
+        return _matches(self.pattern, target)
 
     @property
     def length(self) -> int:
@@ -77,12 +80,28 @@ class _Rule:
         return f"{'Allow' if self.allow else 'Disallow'}: {self.pattern}"
 
 
-def _compile_pattern(pattern: str) -> re.Pattern[str]:
+def _matches(pattern: str, target: str) -> bool:
+    """`*` wildcards and a final `$`, matched left to right in one pass.
+
+    Not a regular expression: a site's own rules full of `*` could make one
+    backtrack for minutes.
+    """
     anchored = pattern.endswith("$")
-    core = pattern[:-1] if anchored else pattern
-    body = ".*".join(re.escape(part) for part in core.split("*"))
-    suffix = "$" if anchored else ""
-    return re.compile("^" + body + suffix, re.DOTALL)
+    first, *rest = (pattern[:-1] if anchored else pattern).split("*")
+    if not target.startswith(first):
+        return False
+    position = len(first)
+    if not rest:
+        return not anchored or position == len(target)
+    last = rest.pop() if anchored else ""
+    for part in rest:
+        found = target.find(part, position)
+        if found < 0:
+            return False
+        position = found + len(part)
+    return not anchored or (
+        target.endswith(last) and len(target) - len(last) >= position
+    )
 
 
 @dataclass
@@ -170,7 +189,7 @@ def _parse_groups(text: str) -> list[_Group]:
                 # An empty Disallow (or Allow) means "no restriction".
                 continue
             current.rules.append(
-                _Rule(key == "allow", value, _compile_pattern(value))
+                _Rule(key == "allow", value)
             )
         elif key == "crawl-delay":
             if current is None:

@@ -20,8 +20,7 @@ def _reset(monkeypatch, state: str = "idle") -> None:
     monkeypatch.setattr(embeddings, "_WARM_STARTED", False)
     monkeypatch.setattr(embeddings, "_WARM_STATE", state)
     monkeypatch.setattr(embeddings, "_WARM_ERROR", None)
-    monkeypatch.setattr(embeddings, "_MODEL", None)
-    monkeypatch.setattr(embeddings, "_PROCESSOR", None)
+    monkeypatch.setattr(embeddings, "_LOADED", None)
 
 
 def test_start_warmup_sets_loading_synchronously_and_is_idempotent(monkeypatch):

@@ -200,10 +200,9 @@ replaces it when available.
    thread; 120 concurrent thumbnail requests now all return 200.
 8. **Dependency manifest drift.** `sidecar/pyproject.toml` now declares
    `numpy`, `pypdfium2` and `playwright` alongside FastAPI, Uvicorn, Pydantic,
-   Pillow and fontTools. The CLIP path still imports `torch`/`transformers`,
-   which `requirements.txt` covers but `pyproject.toml` does not. A fresh install
-   from `pyproject.toml` can run facts, PDF and URL capture but not embeddings
-   until those two are declared.
+   Pillow and fontTools. Fixed 2026-12-22: `torch`, `torchvision` and
+   `transformers` are declared too, and `sidecar/requirements.lock` holds the
+   exact tested versions for `sidecar/.venv`.
 
 ---
 

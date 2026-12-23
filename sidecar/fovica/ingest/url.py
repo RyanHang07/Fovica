@@ -3,23 +3,23 @@
 A URL is captured, not merely fetched: the import stores a viewport screenshot
 and the first three screens of the page, plus the title, meta description and
 the heading's computed type styles. Private and loopback hosts are refused
-before a browser starts, and redirects/subresources are re-checked so a public
-URL cannot pivot onto the local machine.
+before a browser starts, and `browser.py` keeps the page itself on public
+addresses, so a public URL cannot pivot onto the local machine.
 """
 from __future__ import annotations
 
 import hashlib
 import io
-import ipaddress
 import os
 import re
-import socket
 from datetime import datetime, timezone
 from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
 from PIL import Image
 
 from ..facts import completeness
+from ..net import check_public
+from .browser import public_page
 from .common import ensure_dir, new_asset_id
 
 VIEWPORT = {"width": 1440, "height": 900}
@@ -122,19 +122,31 @@ def normalize_url(url: str) -> str:
     return urlunparse((scheme, netloc, parsed.path or "/", "", query, ""))
 
 
+def _same_site(a: str, b: str) -> bool:
+    """Equal hosts, ignoring `www.`, or one a subdomain of the other."""
+    a, b = (host.lower().removeprefix("www.") for host in (a, b))
+    return a == b or a.endswith("." + b) or b.endswith("." + a)
+
+
 def canonical_url(final_url: str, declared: str | None) -> str:
     """The normalised canonical URL for a capture.
+
+    The page chooses this value, and it becomes a link and an identity, so only
+    a web address on the page's own site is believed.
 
     `<link rel="canonical">` is only known after load. Resolve it against the
     final URL so a relative canonical still works, then strip the same noise as
     any other identity key.
     """
-    candidate = declared or final_url
     try:
-        resolved = urljoin(final_url, candidate)
-    except Exception:
-        resolved = final_url
-    return normalize_url(resolved)
+        resolved = urlparse(urljoin(final_url, declared or final_url))
+        if resolved.scheme in ("http", "https") and _same_site(
+            resolved.hostname or "", urlparse(final_url).hostname or ""
+        ):
+            return normalize_url(resolved.geturl())
+    except ValueError:
+        pass
+    return normalize_url(final_url)
 
 
 def version_hash(
@@ -148,36 +160,6 @@ def version_hash(
     """
     basis = "\n".join((canonical, captured_at, viewport_sha256, asset_id))
     return hashlib.sha256(basis.encode("utf-8")).hexdigest()
-
-
-def _is_private_ip(host: str) -> bool:
-    try:
-        for info in socket.getaddrinfo(host, None):
-            addr = info[4][0]
-            ip = ipaddress.ip_address(addr)
-            if (
-                ip.is_private
-                or ip.is_loopback
-                or ip.is_link_local
-                or ip.is_multicast
-                or ip.is_reserved
-            ):
-                return True
-    except Exception:
-        return True
-    return False
-
-
-def _check_public(url: str) -> str:
-    parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https"):
-        raise ValueError("invalid scheme")
-    host = parsed.hostname
-    if not host:
-        raise ValueError("missing host")
-    if _is_private_ip(host):
-        raise ValueError("ssrf: private host")
-    return host
 
 
 def _write_thumbnail(data: bytes, library: str, sha: str) -> str | None:
@@ -326,63 +308,40 @@ def capture_completeness(meta: dict) -> dict:
 
 def capture_url(url: str, library: str, sha: str) -> dict:
     """Capture a public URL with bundled Chromium. Raises on failure."""
-    from playwright.sync_api import sync_playwright
-
     from .image import raster_meta
 
     base = os.path.join(library, "rendered", "web", sha)
     ensure_dir(base)
 
-    host_cache: dict[str, bool] = {}
-
-    def private(host: str | None) -> bool:
-        if not host:
-            return False
-        if host not in host_cache:
-            host_cache[host] = _is_private_ip(host)
-        return host_cache[host]
-
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
-        context = browser.new_context(viewport=VIEWPORT, user_agent="Fovica/1.0")
-        page = context.new_page()
-
-        def guard(route):
-            try:
-                if private(urlparse(route.request.url).hostname):
-                    route.abort()
-                else:
-                    route.continue_()
-            except Exception:
-                try:
-                    route.continue_()
-                except Exception:
-                    pass
-
-        page.route("**/*", guard)
-        http_status = None
+    with public_page(VIEWPORT, "Fovica/1.0") as page:
+        response = page.goto(url, wait_until="load", timeout=30_000)
+        http_status = response.status if response is not None else None
         try:
-            response = page.goto(url, wait_until="load", timeout=30_000)
-            http_status = response.status if response is not None else None
-            try:
-                page.wait_for_load_state("networkidle", timeout=5_000)
-            except Exception:
-                # A live page with a long poll never reaches networkidle; the
-                # loaded viewport is still a valid capture.
-                pass
+            page.wait_for_load_state("networkidle", timeout=5_000)
+        except Exception:
+            # A live page with a long poll never reaches networkidle; the
+            # loaded viewport is still a valid capture.
+            pass
 
-            final_url = page.url
-            _check_public(final_url)
-            dom = page.evaluate(_DOM_SCRIPT)
+        final_url = page.url
+        check_public(final_url)
+        dom = page.evaluate(_DOM_SCRIPT)
 
-            viewport_bytes = page.screenshot(type="png")
-            try:
-                full_bytes = page.screenshot(full_page=True, type="png")
-            except Exception:
-                full_bytes = viewport_bytes
-        finally:
-            context.close()
-            browser.close()
+        viewport_bytes = page.screenshot(type="png")
+        try:
+            # Only the part that is kept, so a very tall page stays cheap.
+            full_bytes = page.screenshot(
+                full_page=True,
+                type="png",
+                clip={
+                    "x": 0,
+                    "y": 0,
+                    "width": VIEWPORT["width"],
+                    "height": VIEWPORT["height"] * SCREENS,
+                },
+            )
+        except Exception:
+            full_bytes = viewport_bytes
 
     viewport_rel = os.path.join("rendered", "web", sha, "viewport.png")
     pages_rel = os.path.join("rendered", "web", sha, "pages.png")
@@ -434,6 +393,6 @@ def capture_url(url: str, library: str, sha: str) -> dict:
 
 
 def ingest_url(url: str, library: str, sha: str | None = None) -> dict:
-    _check_public(url)
+    check_public(url)
     sha = sha or hashlib.sha256(normalize_url(url).encode()).hexdigest()
     return capture_url(url, library, sha)

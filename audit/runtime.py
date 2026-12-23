@@ -42,6 +42,12 @@ DEFAULT_ORIGINS = ",".join(
 )
 
 
+def sidecar_python() -> str:
+    """The sidecar's own environment, or this Python where it isn't set up."""
+    local = ROOT / "sidecar" / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    return str(local) if local.is_file() else sys.executable
+
+
 def default_db() -> Path:
     appdata = os.environ.get("APPDATA")
     if not appdata:
@@ -189,7 +195,7 @@ def main() -> int:
     env.setdefault("FOVICA_CORS_ORIGINS", DEFAULT_ORIGINS)
 
     cmd = [
-        sys.executable,
+        sidecar_python(),
         "-m",
         "fovica",
         "--host",
