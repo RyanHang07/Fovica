@@ -108,6 +108,8 @@ Warm, Cool and Rose moved to the group their pixels support, each checked by eye
 was laid out again, so every point has a new position. Backup:
 `fovica.db.bak-20261223-014652-before-regroup`.
 
-Still open: the same rule would move 7 captures from Light, Mid-tone and Dark into a
-color group (the script lists them), 14 captures show a loading page, and Archivo Black
-has two type classes.
+With `--all`, 7 more moved from Light, Mid-tone and Dark into Warm and Cool. Backup:
+`fovica.db.bak-20261223-014923-before-regroup-7`. Every capture is now in the group the
+rule gives it.
+
+Still open: 14 captures show a loading page, and Archivo Black has two type classes.
