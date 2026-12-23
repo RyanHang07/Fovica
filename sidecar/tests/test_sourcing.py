@@ -322,8 +322,8 @@ def test_ingest_derives_capture_facets_region_and_provenance(tmp_path):
     assert asset["region"] == "capture_cool"
     assert asset["region_name"] == "Cool captures"
     assert asset["facets"]["format"] == ["website"]
-    assert asset["facets"]["composition"] == ["hero"]
-    assert asset["facets"]["hue"] == ["blue", "neutral"]
+    assert asset["facets"]["composition"] == []
+    assert asset["facets"]["hue"] == ["blue"]
     assert "monochrome" in asset["facets"]["color_treatment"]
     assert asset["facets"]["type_style"] == ["bold"]
     derived = [

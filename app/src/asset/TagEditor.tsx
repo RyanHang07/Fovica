@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboard
 import { Check, Plus, X } from '@phosphor-icons/react'
 import { FACET_DEFS, valueLabel } from '../data/mock'
 import type { Asset, FacetName, ReviewItem } from '../types'
-import { FACET_LIMITS, suggestTags, type TagSuggestion } from './tags'
+import { shownFacets, FACET_LIMITS, suggestTags, type TagSuggestion } from './tags'
 
 export type TagChange = { add?: string; remove?: string }
 
@@ -69,7 +69,7 @@ export function TagEditor({
 
   const suggestions = open ? suggestTags(asset, text) : []
   const showList = open && text.trim().length > 0
-  const groups = FACET_DEFS.filter((facet) => (asset.facets[facet.name] ?? []).length > 0)
+  const groups = shownFacets(asset).filter((facet) => (asset.facets[facet.name] ?? []).length > 0)
   const total = groups.reduce((sum, facet) => sum + new Set(asset.facets[facet.name]).size, 0)
 
   // A new reference starts with an empty box and no save message.

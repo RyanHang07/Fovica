@@ -17,6 +17,7 @@ import os
 import uuid
 from datetime import datetime, timedelta, timezone
 
+from .. import colors
 from ..db.connection import write_lock
 from .dictionary import (
     ANALYZER,
@@ -359,9 +360,11 @@ def _promote(
     Curated values already in the row stay; an agent value fills the remaining
     cardinality. A claim that passes but has no slot is still accepted, with
     `promoted = 0`, so the review surface can show it as 'found, not merged'.
+    Hue comes from the pixels when they were measured, and claims that say the
+    same about every reference are turned down.
     """
     asset = conn.execute(
-        "SELECT facets_json, summary FROM assets WHERE id=?", (asset_id,)
+        "SELECT facets_json, summary, kind FROM assets WHERE id=?", (asset_id,)
     ).fetchone()
     if not asset:
         return None, None
@@ -376,6 +379,19 @@ def _promote(
             (asset_id,),
         ).fetchall()
     }
+    measured = colors.from_facts(
+        [
+            {"name": row[0], "value": row[1]}
+            for row in conn.execute(
+                "SELECT name, value FROM fact WHERE asset_id=? "
+                "AND name IN ('color_share', 'color_summary')",
+                (asset_id,),
+            ).fetchall()
+        ]
+    )
+    if measured and not facets["hue"]:
+        facets["hue"] = [hue for hue in colors.hues(measured) if ("hue", hue) not in rejected]
+
     accepted_confidences: list[float] = []
     for facet in FACET_NAMES:
         limit = dictionary.limit(facet)
@@ -383,7 +399,7 @@ def _promote(
             value = claim["value"]
             if claim["status"] != "pending":
                 continue
-            if (facet, value) in rejected:
+            if (facet, value) in rejected or not _says_something(asset[2], measured, facet, value):
                 conn.execute(
                     "UPDATE hypothesis SET status='rejected' WHERE run_id=? AND facet=? AND value=?",
                     (run_id, facet, value),
@@ -411,6 +427,18 @@ def _promote(
         else None
     )
     return confidence, facets
+
+
+def _says_something(kind: str, measured: dict | None, facet: str, value: str) -> bool:
+    if (facet, value) == ("technique", "none"):
+        return False
+    if (facet, value) == ("composition", "hero"):
+        return kind not in ("web", "website_screenshot")
+    if measured and facet == "hue":
+        return value in colors.hues(measured)
+    if measured and facet == "color_treatment":
+        return colors.allows_treatment(measured, value)
+    return True
 
 
 def load_dictionary_limit(facet: str) -> int:

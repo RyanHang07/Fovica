@@ -1,9 +1,9 @@
 # Fovica eval — map and answer gate
 
-- Run: 2026-12-22 19:47
+- Run: 2026-12-23 01:41
 - Database: `%APPDATA%\com.fovica.app\fovica.db` (copy; the development library is untouched)
 - Corpus tags: `corpus\manifest.jsonl`
-- Assets: 250 · CLIP vectors: 250
+- Assets: 244 · CLIP vectors: 250
 - Sidecar queries ran with `use_embeddings=false`: the route only adds a
   similarity annotation today and does not reorder evidence. The app engine
   never used embeddings, so both sides are scored on the same signals.
@@ -31,8 +31,8 @@
 | 4 | website heroes | strong | strong | 1 | yes | no | yes | Astral |
 | 5 | didone poster | thin-conjunction | thin-conjunction | 1 | yes | no | yes | Abril Fatface |
 | 6 | website | strong | strong | 1 | yes | no | yes | Astral |
-| 7 | red | strong | strong | 1 | yes | no | yes | JetBrains Mono |
-| 8 | monochrome | strong | strong | 1 | yes | no | yes | Cardo |
+| 7 | red | strong | strong | 1 | yes | no | yes | Parallelism |
+| 8 | monochrome | strong | strong | 1 | yes | no | yes | Abril Fatface |
 | 9 | condensed | strong | strong | 1 | yes | no | yes | Anton |
 | 10 | bold | strong | strong | 1 | yes | no | yes | Anek Latin |
 | 11 | neutral | strong | strong | 1 | yes | no | yes | Abril Fatface |

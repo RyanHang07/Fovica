@@ -1,10 +1,10 @@
 # Fovica — current state and next slices
 
-Updated 2026-12-22. All stability and security findings from the
+Updated 2026-12-23. All stability and security findings from the
 [2026-12-22 audit](audit/2026-12-22-stability-security.md) are fixed. Fovica has
 a Windows installer that needs no Python; the [plan](installer-plan.md) says how
 it was tested and what follows. On that code: 219 sidecar
-tests, 77 browser tests, the eval gate, the scale gates at 250 and 500
+tests, 77 browser tests (256 and 78 on 2026-12-23), the eval gate, the scale gates at 250 and 500
 references, and a run of the real desktop app all pass. Older results below are
 kept as history.
 
@@ -93,6 +93,9 @@ be removed or ignored.
 - Audit page: asset/edge/weak-link/source counts and a weak-edge list.
 - Approve page: one reference at a time with a large picture, editable title and
   note, unsure tags first, saved progress and undo for every step.
+- Tags: hue and color treatment are measured from the pixels. The real library has
+  244 visible references and 6 hidden broken captures since 2026-12-23
+  ([details](audit/2026-12-23-tags-and-review.md)).
 - Upload page: drag/drop, URL field and file picker shell.
 - Settings page: local-only framing, provider/budget/depth/taxonomy/backup
   sections. Settings persist in local storage.

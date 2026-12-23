@@ -381,6 +381,7 @@ def capture_url(url: str, library: str, sha: str) -> dict:
         "summary": f"Website capture of {host}",
         "dominant_color": visual["dominant_color"],
         "palette": visual["palette"],
+        "colors": visual.get("colors"),
         "dhash": visual["dhash"],
         "mime": visual["mime"],
         "dom": dom,

@@ -38,7 +38,7 @@ export function buildSearchIndex(assets: Asset[]): SearchIndex {
     byId.set(asset.id, asset)
     const terms = new Map<string, number>()
     const nameWords = new Set(tokens(asset.label))
-    const note = tokens([asset.summary, asset.regionName, asset.kind, ...Object.values(asset.facets).flat()].join(' '))
+    const note = tokens([asset.originalLabel, asset.summary, asset.regionName, asset.kind, ...Object.values(asset.facets).flat()].join(' '))
     for (const word of nameWords) terms.set(word, Math.max(terms.get(word) ?? 0, 4))
     for (const word of note) terms.set(word, Math.max(terms.get(word) ?? 0, 2))
     for (const [word, weight] of terms) {

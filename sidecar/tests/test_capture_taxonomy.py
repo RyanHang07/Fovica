@@ -69,7 +69,7 @@ def test_neutral_light_palette_derives_closed_facets_and_light_region():
     assert_closed(derived["facets"])
     facets = derived["facets"]
     assert facets["format"] == ["website"]
-    assert facets["composition"] == ["hero"]
+    assert facets["composition"] == []
     assert facets["hue"] == ["neutral"]
     assert facets["color_treatment"] == ["monochrome", "high_contrast"]
     assert facets["type_style"] == []
@@ -83,7 +83,6 @@ def test_neutral_light_palette_derives_closed_facets_and_light_region():
     derived_facts = [f for f in derived["provenance"] if f["name"] == "derived_facet"]
     assert {f["value"] for f in derived_facts} == {
         "format=website",
-        "composition=hero",
         "hue=neutral",
         "color_treatment=monochrome",
         "color_treatment=high_contrast",
@@ -110,8 +109,8 @@ def test_warm_red_palette_with_heavy_condensed_h1():
     derived = derive_capture(facts)
     assert_closed(derived["facets"])
     facets = derived["facets"]
-    assert facets["hue"] == ["red", "neutral"]
-    assert facets["color_treatment"] == ["monochrome"]
+    assert facets["hue"] == ["red"]
+    assert facets["color_treatment"] == ["monochrome", "vivid"]
     assert set(facets["type_style"]) == {"black", "condensed"}
     assert derived["region"] == "capture_warm"
     assert derived["region_name"] == "Warm captures"
@@ -140,8 +139,8 @@ def test_neutral_plurality_uses_the_chromatic_family_for_the_region():
 
     derived = derive_capture(facts)
     assert_closed(derived["facets"])
-    # Both colour families are reported, dominant first.
-    assert derived["facets"]["hue"] == ["neutral", "blue"]
+    # Neutral is only a hue when no color carries the page.
+    assert derived["facets"]["hue"] == ["blue"]
     # Region follows the chromatic family, never the neutral plurality.
     assert derived["region"] == "capture_cool"
     assert derived["region_name"] == "Cool captures"
@@ -154,14 +153,13 @@ def test_missing_palette_falls_back_to_library_without_guessing():
 
     assert_closed(derived["facets"])
     assert derived["facets"]["format"] == ["website"]
-    assert derived["facets"]["composition"] == ["hero"]
+    assert derived["facets"]["composition"] == []
     assert derived["facets"]["hue"] == []
     assert derived["facets"]["type_style"] == []
     assert derived["region"] == "library"
     assert derived["region_name"] == "Library"
     assert derived["region_index"] == 0
     assert [f["name"] for f in derived["provenance"]] == [
-        "derived_facet",
         "derived_facet",
         "region_basis",
     ]
@@ -244,7 +242,7 @@ def test_backfill_is_idempotent_and_region_defs_mirror_live_assets(tmp_path):
     assert_closed(updated["facets"])
 
     stored_facts = repo.facts_for("ast_cap")
-    assert len([f for f in stored_facts if f["name"] == "derived_facet"]) == 5
+    assert len([f for f in stored_facts if f["name"] == "derived_facet"]) == 4
     assert len([f for f in stored_facts if f["name"] == "region_basis"]) == 1
     assert all(
         f["source"].startswith("derived:")

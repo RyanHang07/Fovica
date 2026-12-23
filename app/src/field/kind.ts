@@ -53,6 +53,7 @@ export function matchesText(asset: Asset, text: string): boolean {
   if (!text) return true
   const haystack = [
     asset.label,
+    asset.originalLabel,
     asset.summary,
     asset.regionName,
     asset.kind,

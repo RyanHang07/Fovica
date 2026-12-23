@@ -6,7 +6,7 @@ empty list, so the field can say the evidence is thin instead of guessing.
 """
 from __future__ import annotations
 
-import math
+from . import colors
 
 FACET_NAMES = (
     "format",
@@ -146,7 +146,6 @@ def facets_for(entry: dict) -> dict[str, list[str]]:
         add("format", "editorial_page")
     elif kind == "website_screenshot":
         add("format", "website")
-        add("composition", "hero")
 
     for tag in tags:
         facet_value = TAG_FACETS.get(tag)
@@ -200,12 +199,7 @@ CAPTURE_REGION_INDEX = {
 }
 CAPTURE_REGION_NAME = dict(CAPTURE_REGIONS)
 
-# Closed hue facet values. Hue families absent from the dictionary (brown is
-# a dark orange in LAB) are not invented; the palette only maps to these eight.
-_HUE_ORDER = ("red", "orange", "yellow", "green", "blue", "purple", "pink")
-_HUE_CHROMA_MIN = 8.0
-_HUE_SHARE_MIN = 0.10
-_CHROMA_SHARE_MIN = 0.12
+# The share a hue needs before it can name the group.
 _CHROMATIC_FAMILY_MIN = 0.08
 
 
@@ -245,7 +239,6 @@ def _palette_entries(facts: list[dict]) -> list[dict]:
                 "L": lightness,
                 "a": a,
                 "b": b,
-                "chroma": math.hypot(a, b),
                 "share": max(0.0, share),
                 "hex": hexes.get(ordinal),
             }
@@ -258,27 +251,6 @@ def _palette_entries(facts: list[dict]) -> list[dict]:
         for entry in entries:
             entry["share"] = 1.0 / len(entries)
     return entries
-
-
-def _hue_family(entry: dict) -> str:
-    if entry["chroma"] < _HUE_CHROMA_MIN:
-        return "neutral"
-    angle = math.degrees(math.atan2(entry["b"], entry["a"])) % 360.0
-    if angle < 15.0 or angle >= 345.0:
-        return "red"
-    if angle < 45.0:
-        return "orange"
-    if angle < 70.0:
-        return "yellow"
-    if angle < 165.0:
-        return "green"
-    if angle < 255.0:
-        return "blue"
-    if angle < 300.0:
-        return "purple"
-    if angle < 345.0:
-        return "pink"
-    return "red"
 
 
 def _css_px(value) -> float | None:
@@ -335,56 +307,36 @@ def derive_capture(facts: list[dict], capture: dict | None = None) -> dict:
             }
         )
 
-    # Surface facts: a viewport capture is a website, captured above the fold.
+    # Every capture is the top of a page, so "hero" would tell nothing apart.
     add_facet("format", "website", "kind")
-    add_facet("composition", "hero", "capture.viewport")
     basis["format"] = "asset kind is website_screenshot"
-    basis["composition"] = "above-the-fold viewport capture"
 
     entries = _palette_entries(facts)
     if entries:
-        hue_shares: dict[str, float] = {}
-        for entry in entries:
-            family = _hue_family(entry)
-            hue_shares[family] = hue_shares.get(family, 0.0) + entry["share"]
+        measured = colors.from_facts(facts) or colors.from_palette(entries)
+        shares = {family: share for family, (share, _chroma) in measured["shares"].items()}
         weighted_l = sum(entry["L"] * entry["share"] for entry in entries)
-        mean_chroma = sum(entry["chroma"] * entry["share"] for entry in entries)
-        chroma_share = sum(
-            entry["share"] for entry in entries if entry["chroma"] >= _HUE_CHROMA_MIN
-        )
+        chroma_share = 1.0 - shares.get(colors.NEUTRAL, 0.0)
         chromatic = [
             (family, share)
-            for family, share in hue_shares.items()
-            if family != "neutral" and share >= _CHROMATIC_FAMILY_MIN
+            for family, share in shares.items()
+            if family != colors.NEUTRAL and share >= _CHROMATIC_FAMILY_MIN
         ]
 
-        # Hue: up to three families carrying real share; otherwise the top one.
-        ranked_hues = sorted(hue_shares.items(), key=lambda item: (-item[1], item[0]))
-        chosen_hues = [
-            family for family, share in ranked_hues if share >= _HUE_SHARE_MIN
-        ][:3]
-        if not chosen_hues:
-            chosen_hues = [ranked_hues[0][0]]
+        chosen_hues = colors.hues(measured)
         for family in chosen_hues:
-            add_facet("hue", family, "palette_lab")
+            add_facet("hue", family, "pixels")
         basis["hue"] = ", ".join(
-            f"{family} {hue_shares.get(family, 0.0):.2f}" for family in chosen_hues
+            f"{family} {shares.get(family, 0.0):.2f}" for family in chosen_hues
         )
 
-        # Colour treatment: palette structure, then saturation and value range.
-        treatments: list[tuple[str, str]] = []
-        if chroma_share < _CHROMA_SHARE_MIN:
-            treatments.append(("monochrome", "palette chroma < 8"))
-        elif len(chromatic) == 1:
-            treatments.append(("monochrome", "one chromatic hue family"))
-        elif len(chromatic) == 2:
-            treatments.append(("duotone", "two chromatic hue families"))
-        elif 3 <= len(chromatic) <= 4:
-            treatments.append(("limited", "three or four chromatic hue families"))
-        if mean_chroma >= 45.0:
-            treatments.append(("vivid", f"weighted chroma {mean_chroma:.1f}"))
-        elif chroma_share >= _CHROMA_SHARE_MIN and mean_chroma <= 18.0:
-            treatments.append(("muted", f"weighted chroma {mean_chroma:.1f}"))
+        # Color treatment: what the pixels prove, then the value range.
+        treatments = [
+            (value, f"chroma {measured['chroma']:.2f}, hues {', '.join(chosen_hues)}")
+            for value in colors.measured_treatments(measured)
+        ]
+        if len(chosen_hues) == 3:
+            treatments.append(("limited", "three hue families"))
         lightness_values = [entry["L"] for entry in entries if entry["share"] > 0]
         lightness_range = (
             max(lightness_values) - min(lightness_values) if lightness_values else 0.0
@@ -395,7 +347,7 @@ def derive_capture(facts: list[dict], capture: dict | None = None) -> dict:
             elif lightness_range <= 20.0 and len(lightness_values) > 1:
                 treatments.append(("low_contrast", f"palette L range {lightness_range:.1f}"))
         for value, reason in treatments[:2]:
-            add_facet("color_treatment", value, "palette_lab")
+            add_facet("color_treatment", value, "pixels")
             basis[f"color_treatment:{value}"] = reason
 
         # Region: measured palette temperature / lightness group.
@@ -412,7 +364,7 @@ def derive_capture(facts: list[dict], capture: dict | None = None) -> dict:
             )
         else:
             top_hue, top_share = max(chromatic, key=lambda item: (item[1], item[0]))
-            if top_hue in ("red", "orange", "yellow"):
+            if top_hue in ("red", "orange", "yellow", "brown"):
                 region_id = "capture_warm"
             elif top_hue in ("green", "blue"):
                 region_id = "capture_cool"

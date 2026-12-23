@@ -14,6 +14,8 @@ from __future__ import annotations
 import json
 import os
 
+from .colors import to_facts
+
 # Metadata that describes a curator's judgement rather than a measurement.
 # These stay in facets/hypotheses and never enter the fact table.
 SUBJECTIVE_KEYS = {
@@ -186,6 +188,9 @@ def image_facts(meta: dict) -> list[dict]:
                 source=source,
                 ordinal=index,
             )
+    if meta.get("colors"):
+        for name, value, unit, ordinal in to_facts(meta["colors"]):
+            fs.add(name, value, unit=unit, source=source, ordinal=ordinal)
     return fs.as_list()
 
 

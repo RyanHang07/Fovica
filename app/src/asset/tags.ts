@@ -1,5 +1,6 @@
 import { FACET_LIMITS } from '../data/limits'
 import { FACET_DEFS, valueLabel } from '../data/mock'
+import { assetKind } from '../field/kind'
 import type { Asset, FacetName } from '../types'
 
 export { FACET_LIMITS }
@@ -11,6 +12,14 @@ export type TagFacets = Partial<Record<FacetName, string[]>>
 export function withTagEdits(asset: Asset, edits: TagFacets | undefined): Asset {
   if (!edits) return asset
   return { ...asset, facets: { ...asset.facets, ...edits } }
+}
+
+/** Facets worth showing as tags. A site is always a website and a font always a
+    type specimen, so there the format repeats the kind; search still uses it. */
+export function shownFacets(asset: Asset): typeof FACET_DEFS {
+  const kind = assetKind(asset)
+  const fixed = kind === 'web' || kind === 'capture' || kind === 'font'
+  return fixed ? FACET_DEFS.filter((facet) => facet.name !== 'format') : FACET_DEFS
 }
 
 export type TagSuggestion = {
@@ -28,7 +37,7 @@ export function suggestTags(asset: Asset, text: string, limit = 8): TagSuggestio
   const needle = text.trim().toLowerCase()
   if (!needle) return []
   const scored: Array<TagSuggestion & { score: number }> = []
-  for (const facet of FACET_DEFS) {
+  for (const facet of shownFacets(asset)) {
     const current = asset.facets[facet.name] ?? []
     const facetLabel = facet.label.toLowerCase()
     for (const entry of facet.values) {

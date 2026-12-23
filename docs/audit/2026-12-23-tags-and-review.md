@@ -1,10 +1,11 @@
 # Tags and review friction, 2026-12-23
 
 Checked on a copy of the live database (250 references: 210 websites, 40 fonts).
-Nothing in the real library was changed.
+The review itself changed nothing in the real library; step 3 did, later that day.
 
 **Status:** steps 1 and 2 (findings 1 to 12) are done, checked on a library copy.
-Step 3 is not started and needs a go-ahead. Part 2 describes the state before the fixes.
+Step 3 is applied to the real library, except relabelling type style and composition with
+a stronger model. See "Step 3, applied" at the end. Parts 1 and 2 describe the state before.
 
 ## Part 1: the tags
 
@@ -86,3 +87,21 @@ K to step, undo for tag edits, and batch tagging in the Library.
 
 Steps 1 and 2 come first because step 3 changes the real library, which needs a
 backup and a preview of every change.
+
+## Step 3, applied
+
+Applied on 2026-12-23 with `audit/apply_better_tags.py`, after a preview and a backup
+(`fovica.db.bak-20261223-014005-before-better-tags`, next to the live database).
+
+- Shown tags went from 2,548 to 1,685, and unsure tags from 253 to 36.
+- Hue and color treatment follow the pixels (`sidecar/fovica/colors.py`). New captures
+  use the same rule, and agent claims that the pixels contradict are not merged.
+- 103 titles are shorter. The imported title is kept, searchable, and can be put back.
+- 6 captures are hidden (`retired_at`), not deleted: 3 security checks, a missing
+  site, an error page and a parked domain. 244 references are left.
+- "Hero" on websites and technique "none" are gone. Format stays stored, because search
+  uses it, but is not shown on websites and fonts. "Hero" in a search means websites.
+- No reference was marked as checked, and no point on the map moved.
+
+Still open: about 31 of 67 captures look misplaced between the Warm, Cool and Rose
+groups, 14 captures show a loading page, and Archivo Black has two type classes.
