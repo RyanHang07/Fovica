@@ -65,36 +65,36 @@ Each step ends with a check. If a check fails, the step keeps what is there now.
    file its service loaded came from the pack, Windows or Windows Defender.
    This was on the development computer with Python taken off PATH, not on one
    that never had Python; step 4 has to cover that.
-4. **Build the installer: paused 2026-12-22, not finished.** NSIS, per user, no
-   administrator rights, CLIP model included (decided 2026-12-22). `npm run
-   installer` in `app/` packs the service and builds it; `-- --keep-pack` skips
-   the packing. One build takes about 5 minutes and gives a 385 MB file.
+4. **Build the installer: done 2026-12-22.** `npm run installer` in `app/`
+   packs the service and writes a 385 MB setup file to
+   `app/src-tauri/target/release/bundle/nsis`; `-- --keep-pack` skips the
+   packing. NSIS, per user, no administrator rights, CLIP model included. A
+   build takes 5 to 7 minutes.
 
-   Done:
-   - `app/scripts/installer.mjs` and `app/src-tauri/installer/`: the build, its
-     settings, the install steps and the texts.
    - An upgrade closes the app, waits until its service has stopped and removes
-     the old service files. Uninstalling does the same. Written, not yet tested.
-   - The uninstaller's checkbox says that it deletes the library and its
-     backups. The library stays unless someone ticks it.
-   - Build paths with the Windows user name are gone from the program.
-   - Fovica's own icon and the name `Fovica.exe`, instead of Tauri's icon and
-     `app.exe`. No finished build has these two yet.
+     the old service whole. Uninstalling does the same.
+   - The library stays unless someone ticks the box in the uninstaller, which
+     says that it deletes the library and its backups.
+   - No file it installs contains the Windows user name of whoever built it.
+   - The first-run screen gives the packed service's own OpenCode command,
+     because an installed app has no `fovica-mcp` on PATH.
 
-   Seen in Windows Sandbox, which has no Python: an earlier build installed in
-   35 seconds with its shortcuts. The app could not open there, because the
-   sandbox registers WebView2 as installed but lacks its program file. The test
-   now removes that entry, so the installer has to download WebView2.
+   Checked with `audit/installer_sandbox.py` in Windows Sandbox, a clean Windows
+   10 that never had Python, the Visual C++ libraries or a working WebView2:
 
-   Left:
-   1. Build version 0.0.9 (`npm run installer -- --keep-pack --config
-      '{"version":"0.0.9"}'`), then the real 0.1.0. The setup file now in
-      `target/release/bundle/nsis` is outdated; do not use it.
-   2. Run `audit/installer_sandbox.py`: install, import, capture, restart,
-      upgrade while the app runs, uninstall and reinstall, with the library
-      surviving all of them.
-   3. Look at the app, the icon and the uninstaller window in its screenshots.
-   4. Record the results here and in `docs/current-state.md` and the README.
+   | Step | Result |
+   |---|---|
+   | Install | About 100 s, including Microsoft's WebView2 download |
+   | Start | Service ready in 2 to 3 s |
+   | Import an image, capture a page with Edge | Both stored with embeddings |
+   | Restart | Same library |
+   | Upgrade from 0.0.9 while the app runs | Same library, no old files left |
+   | Uninstall while the app runs | Only a file that is not ours stays; library identical |
+   | Reinstall | Finds the library again |
+
+   Not covered: Windows 11, an account without administrator rights (the sandbox
+   account has them), and clicking through the setup windows; the installs were
+   silent. The capture was requested from the service, not in the window.
 
 A rewrite of the service in Rust is not planned: with PyTorch gone, Python is a
 small share of the size, and a rewrite would put every import and capture

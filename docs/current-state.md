@@ -1,9 +1,9 @@
 # Fovica — current state and next slices
 
 Updated 2026-12-22. All stability and security findings from the
-[2026-12-22 audit](audit/2026-12-22-stability-security.md) are fixed except the
-installer, which has a [plan](installer-plan.md); its first three steps, running CLIP
-without PyTorch, capturing with installed Edge and packing the service, are done. On that code: 219 sidecar
+[2026-12-22 audit](audit/2026-12-22-stability-security.md) are fixed. Fovica has
+a Windows installer that needs no Python; the [plan](installer-plan.md) says how
+it was tested and what follows. On that code: 219 sidecar
 tests, 77 browser tests, the eval gate, the scale gates at 250 and 500
 references, and a run of the real desktop app all pass. Older results below are
 kept as history.

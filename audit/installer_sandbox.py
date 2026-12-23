@@ -9,11 +9,9 @@ A .wsb file maps three host folders and starts this script at logon:
   C:\\t\\driver  read-only: sidecar/dist/service/python
   LogonCommand: C:\\t\\driver\\python.exe -X utf8 C:\\t\\in\\installer_sandbox.py
 
-Status 2026-12-22: only the first install has run; nothing after it is proven.
 """
 import ctypes, glob, json, os, re, shutil, sqlite3, subprocess, sys, time, traceback, urllib.request, winreg
 from pathlib import Path
-from playwright.sync_api import sync_playwright
 IN, OUT = Path(r'C:\t\in'), Path(r'C:\t\out')
 LOCAL, ROAM = Path(os.environ['LOCALAPPDATA']), Path(os.environ['APPDATA'])
 APP, DATA = LOCAL / 'Fovica', ROAM / 'com.fovica.app'
@@ -40,7 +38,7 @@ def shortcuts(): return [p for r in (ROAM / r'Microsoft\Windows\Start Menu', Pat
 def shot(name): ps(f"Add-Type -A System.Windows.Forms,System.Drawing; $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size); $i.Save('{OUT / name}')")
 def rt(): return json.loads((DATA / 'runtime.json').read_text())
 def api(path, body=None, timeout=120):
-    r = rt(); q = urllib.request.Request(f"http://{r['host']}:{r['port']}{path}", data=json.dumps(body).encode() if body is not None else None, headers={'Authorization': 'Bearer ' + r['token'], 'Content-Type': 'application/json'})
+    r = rt(); q = urllib.request.Request(f"http://{r['host']}:{r['port']}/api/v1{path}", data=json.dumps(body).encode() if body is not None else None, headers={'Authorization': 'Bearer ' + r['token'], 'Content-Type': 'application/json'})
     return json.load(urllib.request.urlopen(q, timeout=timeout))
 def rows(): 
     c = sqlite3.connect(f'file:{DATA / "fovica.db"}?mode=ro', uri=True)
@@ -50,15 +48,24 @@ def install(which):
     exe = next(IN.glob(f'Fovica_{which}_*.exe')); t = time.time()
     code = subprocess.run([str(exe), '/S']).returncode
     log(f'INSTALL {which}: exit {code} in {time.time()-t:.0f}s', uninstall_key(), 'exe', (APP / 'Fovica.exe').exists() or list(APP.glob('*.exe')), 'shortcuts', shortcuts())
-def start():
+def start(**extra):
     env = {k: v for k, v in os.environ.items() if not k.startswith('PYTHON')}
-    env['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = '--remote-debugging-port=9343'
+    env.update(extra)
     exe = next(p for p in APP.glob('*.exe') if p.name != 'uninstall.exe'); t = time.time()
     a = subprocess.Popen([str(exe)], env=env, cwd=r'C:\Windows')
     until(lambda: api('/health'), 90, 'service ready'); log(f'START ready after {time.time()-t:.1f}s')
     return a
 def close(a):
     ps(f'(Get-Process -Id {a.pid}).CloseMainWindow()'); a.wait(20); time.sleep(4); log('after close still running:', [r for r in running() if r])
+def fill():
+    """Through the service, not the window: WebView2 gives no debugging port in the sandbox."""
+    r = api('/ingest/images', {'paths': [str(IN / 'plakát.png')]}); log('import', json.dumps(r)[:200])
+    t = time.time(); r = api('/ingest/urls', {'paths': ['https://eilidhduffy.com/']}, 180); log(f'capture {time.time()-t:.0f}s', json.dumps(r)[:900])
+    until(lambda: len(rows()) == 2 and all(x[3] for x in rows()), 60, 'two assets with embeddings')
+def mcp():
+    asks = [{'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'protocolVersion': '2024-11-05', 'capabilities': {}, 'clientInfo': {'name': 't', 'version': '1'}}}, {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'}, {'jsonrpc': '2.0', 'id': 3, 'method': 'tools/call', 'params': {'name': 'fovica_next_batch', 'arguments': {}}}]
+    r = subprocess.run([str(APP / r'service\python\python.exe'), '-m', 'fovica.mcp.server'], input=''.join(json.dumps(a) + '\n' for a in asks), capture_output=True, text=True, encoding='utf-8', cwd=r'C:\Windows', timeout=60)
+    log('MCP', [l[:260] for l in r.stdout.splitlines()], r.stderr[-300:])
 def main():
     if os.environ['USERNAME'] != 'WDAGUtilityAccount': raise SystemExit('Windows Sandbox only')
     log('user', os.environ['USERNAME'], 'windows', ps("(Get-CimInstance Win32_OperatingSystem).Version"))
@@ -66,18 +73,12 @@ def main():
     # The sandbox registers a WebView2 whose program file is missing. Without the false entry the installer has to add it.
     log('registered WebView2 removed:', ps("reg delete 'HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' /f"))
     install('0.0.9'); a = start()
-    with sync_playwright() as pw:
-        b = pw.chromium.connect_over_cdp('http://127.0.0.1:9343'); p = b.contexts[0].pages[0]; errs = []; p.on('pageerror', lambda e: errs.append(str(e)))
-        r = api('/ingest/images', {'paths': [str(IN / 'plakát.png')]}); log('import', json.dumps(r)[:300])
-        p.reload(); time.sleep(3)
-        p.get_by_role('tab', name='Upload').or_(p.get_by_role('button', name='Upload')).first.click(); time.sleep(1)
-        f = p.locator('input[placeholder*="http"]').first; f.fill('https://eilidhduffy.com/'); f.press('Enter')
-        try: until(lambda: len(rows()) > 1 and all(x[3] for x in rows()), 90, 'capture')
-        except RuntimeError as e: log(e, p.locator('.capture-error').all_inner_texts())
-        time.sleep(3); log('assets', rows(), 'page errors', errs); p.screenshot(path=str(OUT / 'app.png'))
+    try: fill()
+    except Exception: log('FILL FAILED', traceback.format_exc()[-1500:])
+    log('assets', rows())
     mods = set(ps(f"Get-Process -EA 0 | ? {{ $_.Path -like '{APP}\\service\\*' }} | % {{ $_.Modules.FileName }}").split('\n'))
     log('service files loaded', len(mods), 'outside app and Windows:', [m for m in mods if m and not m.lower().startswith(('c:\\windows\\', str(APP).lower()))])
-    close(a); before = rows(); a = start(); log('RESTART same library:', rows() == before)
+    close(a); before = rows(); a = start(); log('RESTART same library:', rows() == before, len(before)); time.sleep(8); shot('app.png')
     stale = APP / r'service\sidecar\fovica\stale_module.py'; stale.write_text('x=1')
     log('running before upgrade', running()); install('0.1.0')
     log('stale file gone:', not stale.exists(), '| service files', sum(1 for _ in (APP / 'service').rglob('*')), '| runtime.json', (DATA / 'runtime.json').exists())
@@ -85,7 +86,10 @@ def main():
     except Exception: log('OLD APP STILL RUNS')
     (DATA / 'runtime.json').unlink(missing_ok=True)
     a = start(); log('UPGRADE same library:', rows() == before)
-    u = api('/ingest/images', {'paths': [str(IN / 'plakát.png')]}); log('import after upgrade', json.dumps(u)[:160])
+    files = lambda: sorted((str(p.relative_to(DATA)), p.stat().st_size) for p in (DATA / 'library').rglob('*') if p.is_file())
+    u = api('/ingest/images', {'paths': [str(IN / 'plakát.png')]}); log('import after upgrade', json.dumps(u)[:160]); before, kept = rows(), files()
+    try: mcp()
+    except Exception: log('MCP FAILED', traceback.format_exc()[-800:])
     names, user = set(), (IN / 'username.txt').read_text().strip()
     for f in APP.rglob('*'):
         if f.is_file():
@@ -102,8 +106,10 @@ def main():
     except RuntimeError as e: log(e)
     time.sleep(3)
     log('UNINSTALL key', uninstall_key(), 'left in app folder', [str(p) for p in APP.rglob('*')][:10] if APP.exists() else 'gone', 'shortcuts', shortcuts(), 'running', [r for r in running() if r])
-    log('library kept:', rows() == before, sorted(p.name for p in DATA.iterdir()), sum(1 for p in (DATA / 'library').rglob('*') if p.is_file()), 'files')
-    install('0.1.0'); a = start(); log('REINSTALL finds library:', rows() == before); close(a)
+    log('library kept:', rows() == before, 'files identical:', files() == kept, sorted(p.name for p in DATA.iterdir()), sum(1 for p in (DATA / 'library').rglob('*') if p.is_file()), 'files')
+    install('0.1.0'); a = start(); log('REINSTALL finds library:', rows() == before, len(before)); close(a)
+    # An empty library of its own shows the first-run screen.
+    a = start(FOVICA_DB=r'C:\Users\Public\empty.db', FOVICA_LIBRARY=r'C:\Users\Public\empty'); time.sleep(8); shot('first-run.png'); close(a)
 try: main()
 except Exception: log(traceback.format_exc()); shot('fail.png')
 log('END'); logf.close()

@@ -481,6 +481,23 @@ fn spawn_sidecar(app: tauri::AppHandle) {
   }
 }
 
+/// How an agent starts the MCP server of the packed service, which has no
+/// `fovica-mcp` on PATH. `None` in a development build.
+#[tauri::command]
+fn mcp_command(app: tauri::AppHandle) -> Option<String> {
+  let python = resolve_sidecar_dir(&app)?.parent()?.join("python").join("python.exe");
+  if !python.is_file() {
+    return None;
+  }
+  // Tauri returns `\\?\C:\...`, which shells and many programs refuse.
+  let path = python.display().to_string();
+  let path = path
+    .strip_prefix(r"\\?\")
+    .filter(|rest| rest.as_bytes().get(1) == Some(&b':'))
+    .unwrap_or(&path);
+  Some(format!("\"{path}\" -m fovica.mcp.server"))
+}
+
 #[tauri::command]
 fn sidecar_info(state: tauri::State<SidecarState>) -> SidecarInfo {
   state
@@ -508,7 +525,7 @@ pub fn run() {
       }
     }))
     .manage(SidecarState::default())
-    .invoke_handler(tauri::generate_handler![sidecar_info, sidecar_restart])
+    .invoke_handler(tauri::generate_handler![sidecar_info, sidecar_restart, mcp_command])
     .plugin(tauri_plugin_dialog::init())
     .setup(|app| {
       if cfg!(debug_assertions) {

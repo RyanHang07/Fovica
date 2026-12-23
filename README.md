@@ -67,6 +67,8 @@ sidecar/.venv/Scripts/python sidecar/tools/pack.py       # writes sidecar/dist/s
 sidecar/.venv/Scripts/python sidecar/tools/test_pack.py  # runs every test inside it
 ```
 
+`npm run installer` in `app/` packs the service and builds the Windows installer in `app/src-tauri/target/release/bundle/nsis`. The installed app uses the same library as before, in `%APPDATA%\com.fovica.app`.
+
 ## The single gate
 
 > On 12 labeled queries, the cluster card beats a good filtered grid on time-to-first-useful-reference — and never dead-ends.
