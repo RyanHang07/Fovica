@@ -39,6 +39,7 @@ import {
   submitReviewVerdict,
   type AssetDetails,
   type IngestResponse,
+  setDeleted,
 } from '../data/client'
 import { clusterName, originalClusterQuery, saveClusterName } from '../lib/clusterNames'
 import { apiFetch } from '../lib/api'
@@ -91,6 +92,8 @@ function clampEdgeBrightness(value: unknown): number {
 
 interface MapStateValue {
   allAssets: Asset[]
+  /** What the map draws: only the references the reader approved. */
+  map: { assets: Asset[]; layout: LayoutRow[]; edges: Edge[] }
   layout: LayoutRow[]
   edges: Edge[]
   regions: { id: string; name: string; count: number }[]
@@ -146,6 +149,8 @@ interface MapStateValue {
     facet: FacetName,
     change: { add?: string; remove?: string },
   ) => Promise<{ problem: string | null; changed: number; full: number }>
+  /** Take references out of the library. Hidden at once, put back if refused. */
+  deleteAssets: (assetIds: string[]) => Promise<string | null>
   /** The last saved change, which Undo reverses. Earlier ones follow it. */
   lastChange: { label: string } | null
   /** Reverse the last change. Resolves with what was undone and on which
@@ -270,15 +275,16 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
   // Titles, notes and checked marks saved in this session, laid over the
   // library so they show before it refetches.
   const [ownDetails, setOwnDetails] = useState<Record<string, OwnDetails>>({})
-  const allAssets = useMemo(
-    () =>
-      Object.keys(ownDetails).length
-        ? loadedAssets.map((asset) =>
-            ownDetails[asset.id] ? { ...asset, ...ownDetails[asset.id] } : asset,
-          )
-        : loadedAssets,
-    [loadedAssets, ownDetails],
-  )
+  // Deleted a moment ago, and still in the last answer from the library.
+  const [deletedIds, setDeletedIds] = useState<ReadonlySet<string>>(() => new Set())
+  const allAssets = useMemo(() => {
+    const kept = deletedIds.size
+      ? loadedAssets.filter((asset) => !deletedIds.has(asset.id))
+      : loadedAssets
+    return Object.keys(ownDetails).length
+      ? kept.map((asset) => (ownDetails[asset.id] ? { ...asset, ...ownDetails[asset.id] } : asset))
+      : kept
+  }, [loadedAssets, ownDetails, deletedIds])
   // Only a settled, empty result counts as empty. While the first response is in
   // flight the UI shows a loading line instead of a premature first run.
   // A service that cannot be reached says nothing about the library either.
@@ -569,8 +575,11 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
     if (sidecarActive && sidecarRows && sidecarRows.length) return sidecarRows
     return computeLayout(allAssets)
   }, [sidecarActive, sidecarRows, allAssets])
-  const edges = useMemo(() => {
-    const fromSidecar = edgesQuery.data?.items ?? []
+  const sidecarEdges = edgesQuery.data?.items
+  /** The links between these references and no others. */
+  const edgesAmong = useCallback((assets: Asset[]) => {
+    const ids = new Set(assets.map((asset) => asset.id))
+    const fromSidecar = (sidecarEdges ?? []).filter((edge) => ids.has(edge.source) && ids.has(edge.target))
     if (sidecarActive && fromSidecar.length) {
       // Likeness edges exist only where CLIP embeddings do. Everything else is
       // joined by shared traits, so the field is never a cloud of isolated dots.
@@ -579,14 +588,22 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
         linked.add(edge.source)
         linked.add(edge.target)
       }
-      const isolated = allAssets.filter((asset) => !linked.has(asset.id))
+      const isolated = assets.filter((asset) => !linked.has(asset.id))
       const fill = isolated.length > 1 ? computeFacetEdges(isolated, 3) : []
       return [...fromSidecar, ...fill]
     }
-    const fixture = computeEdges(allAssets)
+    const fixture = computeEdges(assets)
     if (fixture.length) return fixture
-    return sidecarActive ? computeFacetEdges(allAssets) : []
-  }, [sidecarActive, edgesQuery.data, allAssets])
+    return sidecarActive ? computeFacetEdges(assets) : []
+  }, [sidecarActive, sidecarEdges])
+  const edges = useMemo(() => edgesAmong(allAssets), [edgesAmong, allAssets])
+  const map = useMemo(() => {
+    // The demo library is not reviewed, so all of it shows.
+    if (!sidecarActive) return { assets: allAssets, layout, edges }
+    const assets = allAssets.filter((asset) => asset.checkedAt)
+    const ids = new Set(assets.map((asset) => asset.id))
+    return { assets, layout: layout.filter((row) => ids.has(row.assetId)), edges: edgesAmong(assets) }
+  }, [sidecarActive, allAssets, layout, edges, edgesAmong])
 
   const renameRegion = useCallback((id: string, name: string) => {
     saveClusterName(id, name)
@@ -851,6 +868,55 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
     [remember, writeDetails],
   )
 
+  const deleteAssets = useCallback(
+    (assetIds: string[]): Promise<string | null> => {
+      const assets = assetsRef.current.filter((asset) => assetIds.includes(asset.id))
+      if (!assets.length) return Promise.resolve('That reference is no longer in the library.')
+      const ids = assets.map((asset) => asset.id)
+      const hide = (on: boolean) =>
+        setDeletedIds((current) => {
+          const next = new Set(current)
+          for (const id of ids) {
+            if (on) next.add(id)
+            else next.delete(id)
+          }
+          return next
+        })
+      const write = async (deleted: boolean): Promise<string | null> => {
+        if (deleted) hide(true)
+        if (sidecarActive) {
+          try {
+            await setDeleted(ids, deleted)
+          } catch {
+            if (deleted) hide(false)
+            return UNREACHABLE
+          }
+          // Wait for the new list, so nothing flickers back or is missing.
+          refreshLibrary()
+          await queryClient.invalidateQueries({ queryKey: ['assets'] })
+          fetchReviewQueue()
+            .then((queue) => setReviewItems(queue.items))
+            .catch(() => {
+              // The change is saved; the next poll brings the queue.
+            })
+          hide(false)
+        } else if (!deleted) hide(false)
+        return null
+      }
+      return write(true).then((problem) => {
+        if (!problem) {
+          remember({
+            label: ids.length === 1 ? `Deleted ${assets[0].label}` : `Deleted ${ids.length} references`,
+            assetId: ids.length === 1 ? ids[0] : null,
+            undo: () => write(false),
+          })
+        }
+        return problem
+      })
+    },
+    [queryClient, refreshLibrary, remember, sidecarActive],
+  )
+
   const editTagsMany = useCallback(
     (assetIds: string[], facet: FacetName, change: { add?: string; remove?: string }) => {
       const assets = assetIds.map(currentAsset).filter((asset): asset is Asset => asset !== null)
@@ -899,6 +965,7 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
 
   const value: MapStateValue = {
     allAssets,
+    map,
     layout,
     edges,
     regions,
@@ -929,6 +996,7 @@ export function MapStateProvider({ children }: { children: ReactNode }) {
     tagEdits,
     editTags,
     editTagsMany,
+    deleteAssets,
     lastChange,
     undoChange,
     retryCapture,

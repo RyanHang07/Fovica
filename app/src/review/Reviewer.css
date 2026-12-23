@@ -120,7 +120,9 @@
 .review-scroll {
   flex: 1 1 auto;
   min-height: 0;
-  padding: 2px 10px var(--space-4) 2px;
+  /* Room for focus outlines, which reach past the text on every side. */
+  margin: -6px 0 0 -8px;
+  padding: 8px 10px var(--space-4);
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;

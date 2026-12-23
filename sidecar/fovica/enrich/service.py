@@ -152,7 +152,9 @@ def _expire_leases(conn) -> int:
 def _pending_total(conn) -> int:
     placeholders = ",".join("?" for _ in TERMINAL)
     return conn.execute(
-        f"SELECT COUNT(*) FROM job WHERE status NOT IN ({placeholders})",
+        "SELECT COUNT(*) FROM job j JOIN assets a ON a.id=j.asset_id "
+        f"WHERE j.status NOT IN ({placeholders}) "
+        "AND a.superseded_by IS NULL AND a.retired_at IS NULL",
         tuple(TERMINAL),
     ).fetchone()[0]
 
@@ -260,6 +262,7 @@ def _next_batch(conn, session_id: str, library_path: str, seconds: int) -> dict:
                   ), 'local') AS source_key
            FROM job j JOIN assets a ON a.id=j.asset_id
            WHERE j.status IN ('queued','failed')
+             AND a.superseded_by IS NULL AND a.retired_at IS NULL
            ORDER BY CASE WHEN j.kind IN ('font','font_specimen') THEN 0 ELSE 1 END,
                     j.created_at, a.asset_index, j.id"""
     ).fetchall()

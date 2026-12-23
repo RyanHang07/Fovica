@@ -15,6 +15,7 @@ import {
   MagnifyingGlass,
   Minus,
   Plus,
+  Trash,
 } from '@phosphor-icons/react'
 import { isSuspect, type AssetDetails } from '../data/client'
 import type { Asset, AssetAnalysis, AssetFact, FacetName, ReviewItem } from '../types'
@@ -26,6 +27,8 @@ import './AssetDetail.css'
 export interface AssetDetailProps {
   asset: Asset
   onClose: () => void
+  /** Take this reference out of the library. */
+  onDelete: () => void
   onFindSimilar: (assetId: string) => void
   /** Let a capture that looks broken count in answers. */
   onApproveCapture: () => void
@@ -195,7 +198,11 @@ function restoreFocus(previous: HTMLElement | null, assetId: string | null, clas
     }
     const active = document.activeElement
     if (active && active !== document.body) return
-    document.querySelector<HTMLElement>('.fld-nav-search input')?.focus()
+    // Deleted while approving: the next reference takes the keys.
+    const next =
+      document.querySelector<HTMLElement>('.review-stage') ??
+      document.querySelector<HTMLElement>('.fld-nav-search input')
+    next?.focus()
   }
   attempt(2)
 }
@@ -215,6 +222,7 @@ function WebLink({ url }: { url: string }) {
 export function AssetDetail({
   asset,
   onClose,
+  onDelete,
   onFindSimilar,
   onApproveCapture,
   claims,
@@ -717,10 +725,16 @@ export function AssetDetail({
                 </button>
               </p>
             ) : null}
-            <button type="button" className="asset-action" onClick={() => onFindSimilar(asset.id)}>
-              <MagnifyingGlass size={14} aria-hidden="true" />
-              Find similar
-            </button>
+            <div className="asset-actions">
+              <button type="button" className="asset-action" onClick={() => onFindSimilar(asset.id)}>
+                <MagnifyingGlass size={14} aria-hidden="true" />
+                Find similar
+              </button>
+              <button type="button" className="asset-action" onClick={onDelete}>
+                <Trash size={14} aria-hidden="true" />
+                Delete
+              </button>
+            </div>
           </div>
 
           <TagEditor

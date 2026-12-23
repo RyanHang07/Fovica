@@ -88,6 +88,37 @@ def edit_asset(asset_id: str, request: Request, body: AssetDetails):
     return get_asset(asset_id, request)
 
 
+class Deletion(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=10_000)
+    deleted: bool = True
+
+
+@router.post("/assets/delete")
+def delete_assets(request: Request, body: Deletion):
+    """Take references out of the library, or bring them back.
+
+    The rows and files stay, so Undo restores tags, title and note too.
+    """
+    from ..db.repo import AssetRepo
+    from ..layout import schedule_recompute
+    from ..seed import sync_region_defs
+
+    conn = request.app.state.db
+    repo = AssetRepo(conn)
+    when = datetime.now(timezone.utc).isoformat()
+    with write_lock(conn):
+        changed = [
+            asset_id
+            for asset_id in dict.fromkeys(body.ids)
+            if (repo.retire(asset_id, when) if body.deleted else repo.restore(asset_id))
+        ]
+        if changed:
+            sync_region_defs(conn)
+    if changed:
+        schedule_recompute(request.app.state.cfg.db_path)
+    return {"ids": changed}
+
+
 @router.get("/assets/{asset_id}/analysis")
 def asset_analysis(asset_id: str, request: Request):
     """The latest agent run for one asset and the tags it proposed.

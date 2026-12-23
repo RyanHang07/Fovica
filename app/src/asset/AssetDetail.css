@@ -930,6 +930,8 @@
   top: 0;
   z-index: 3;
   flex: 0 0 auto;
+  height: auto;
+  min-height: 58px;
   padding: 0 18px;
 }
 
@@ -983,7 +985,7 @@
 .asset-step {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 6px;
   margin-left: auto;
 }
 
@@ -992,8 +994,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 34px;
+  height: 34px;
   border: 1px solid var(--line);
   border-radius: var(--radius-chip);
   background: var(--surface);
@@ -1261,7 +1263,7 @@
 /* The title is a text box that reads as a heading until it is touched. */
 textarea.asset-title {
   display: block;
-  width: 100%;
+  width: calc(100% + 12px);
   margin: 0 -6px;
   padding: 2px 6px;
   overflow: hidden;
@@ -1271,6 +1273,11 @@ textarea.asset-title {
   resize: none;
   field-sizing: content;
   text-wrap: pretty;
+}
+
+/* Drawn on the border, so a scrolling pane never cuts it off. */
+textarea.asset-title:focus-visible {
+  outline-offset: -1px;
 }
 
 textarea.asset-title:hover {
@@ -1291,7 +1298,10 @@ textarea.asset-title:hover {
   color: var(--ink);
 }
 
-.asset-meta-head > .asset-action {
+.asset-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
   margin-top: var(--space-4);
 }
 

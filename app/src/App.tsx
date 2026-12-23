@@ -26,6 +26,7 @@ import { readLibrarySort, storeLibrarySort } from './lib/librarySort'
 import { assetKind, countKinds, shuffleRank, type KindFilter } from './field/kind'
 import { buildSearchIndex, searchAssets } from './field/search'
 import { fetchSimilar, writeBackup, type IngestResponse } from './data/client'
+import { ConfirmDelete } from './lib/ConfirmDelete'
 import { useAssetAnalysis } from './data/hooks'
 import { isTauri } from './lib/platform'
 import { restartSidecar, useSidecarInfo } from './lib/sidecar'
@@ -51,7 +52,7 @@ const SEARCHABLE_PAGES = new Set<NavPage>(['search', 'library', 'clusters'])
 function Shell() {
   const {
     allAssets,
-    layout,
+    map,
     edges,
     regions,
     isFixture,
@@ -81,6 +82,7 @@ function Shell() {
     tagEdits,
     editTags,
     editTagsMany,
+    deleteAssets,
     lastChange,
     undoChange,
     retryCapture,
@@ -409,7 +411,19 @@ function Shell() {
     return filtered
   }, [libraryStatus, librarySort, matches, panelAssets])
 
-  const litIds = useMemo(() => new Set(result?.memberIds ?? []), [result])
+  // Approving would rebuild the map for every reference while it is out of
+  // sight, so it catches up on leaving that page.
+  const [shownMap, setShownMap] = useState(map)
+  if (navPage !== 'approve' && shownMap !== map) setShownMap(map)
+  const onMap = useMemo(() => new Set(shownMap.assets.map((asset) => asset.id)), [shownMap])
+  const litIds = useMemo(
+    () => new Set((result?.memberIds ?? []).filter((id) => onMap.has(id))),
+    [result, onMap],
+  )
+  const mapRegion = useMemo(() => {
+    const region = result?.winnerRegion ?? null
+    return shownMap.assets.some((asset) => asset.region === region && litIds.has(asset.id)) ? region : null
+  }, [result, shownMap, litIds])
 
   // The open reference steps through the list it was opened from, so tagging
   // a batch never means going back to the grid between items.
@@ -467,6 +481,21 @@ function Shell() {
         .map((asset) => withTagEdits(asset, tagEdits[asset.id])),
     [allAssets, selection, tagEdits],
   )
+  /** Delete references and close what showed them. Undo is in the toast. */
+  const [deleting, setDeleting] = useState<string[] | null>(null)
+  const removeAssets = (ids: string[]) => {
+    const gone = new Set(ids)
+    const only = ids.length === 1 ? allAssets.find((asset) => asset.id === ids[0]) : undefined
+    if (reviewAsset && gone.has(reviewAsset.id)) setReviewId(reviewNext?.id ?? null)
+    if (detailAssetId && gone.has(detailAssetId)) setDetailAssetId(null)
+    if (selectedId && gone.has(selectedId)) selectNode(null)
+    setSelection((current) => new Set([...current].filter((id) => !gone.has(id))))
+    if (selectionAnchor.current && gone.has(selectionAnchor.current)) selectionAnchor.current = null
+    void deleteAssets(ids).then((problem) => {
+      if (problem) say(problem)
+      else say(only ? `Deleted ${only.label}` : `Deleted ${ids.length} references`, true)
+    })
+  }
   const reportBatch = useCallback(
     (
       facet: FacetName,
@@ -735,6 +764,7 @@ function Shell() {
                 selectionAnchor.current = null
               }}
               onDone={() => setSelectingMode(false)}
+              onDelete={() => setDeleting(selectedAssets.map((asset) => asset.id))}
               onAdd={(facet, value) =>
                 void editTagsMany([...selection], facet, { add: value }).then((outcome) =>
                   reportBatch(facet, { add: value }, outcome),
@@ -801,6 +831,7 @@ function Shell() {
             if (reviewAsset) void approveCapture(reviewAsset.id).then((problem) => say(problem ?? 'Now used in answers'))
           }}
           onOpen={() => reviewAsset && setDetailAssetId(reviewAsset.id)}
+          onDelete={() => reviewAsset && setDeleting([reviewAsset.id])}
           reducedMotion={settings.reducedMotion}
         />
       )
@@ -828,9 +859,9 @@ function Shell() {
 
       <main className="fld-main" id="fovica-main">
         <FieldCanvas
-          assets={allAssets}
-          layout={layout}
-          edges={edges}
+          assets={shownMap.assets}
+          layout={shownMap.layout}
+          edges={shownMap.edges}
           litIds={litIds}
           selectedId={selectedId}
           hoveredId={hoveredId}
@@ -842,9 +873,17 @@ function Shell() {
           resetKey={resetKey}
           compact={expanded}
           insetRight={panelInset}
-          queryRegion={result?.winnerRegion ?? null}
+          queryRegion={mapRegion}
         />
         <div className="fld-vignette" aria-hidden="true" />
+        {!expanded && !libraryLoading && allAssets.length > 0 && !shownMap.assets.length ? (
+          <div className="fld-map-empty" style={{ right: panelInset }}>
+            <p>References appear here once you approve them.</p>
+            <button type="button" className="fld-filter" onClick={() => goToPage('approve')}>
+              Approve
+            </button>
+          </div>
+        ) : null}
         {isFixture ? (
           <div className="fv-fixture-banner" role="status">
             <span className="fv-fixture-dot" aria-hidden="true" />
@@ -892,6 +931,7 @@ function Shell() {
               <AssetDetail
                 asset={detailAsset}
                 onClose={() => setDetailAssetId(null)}
+                onDelete={() => setDeleting([detailAsset.id])}
                 onFindSimilar={async () => {
                   setDetailAssetId(null)
                   selectNode(detailAsset.id)
@@ -944,7 +984,9 @@ function Shell() {
             Fit
           </button>
           <span className="fld-hud-hint">
-            {selectedId && !detailAssetId
+            {selectedId && !onMap.has(selectedId)
+              ? 'Not on the map until you approve it'
+              : selectedId && !detailAssetId
               ? 'T to tag · Drag to orbit · Right-drag to pan · Double-click to focus'
               : 'Drag to orbit · Right-drag to pan · Scroll to zoom · Click a node'}
           </span>
@@ -960,6 +1002,19 @@ function Shell() {
             </button>
           ) : null}
         </div>
+      ) : null}
+
+      {deleting ? (
+        <ConfirmDelete
+          what={
+            deleting.length === 1
+              ? `“${allAssets.find((asset) => asset.id === deleting[0])?.label ?? 'this reference'}”`
+              : `${deleting.length} references`
+          }
+          many={deleting.length > 1}
+          onConfirm={() => removeAssets(deleting)}
+          onClose={() => setDeleting(null)}
+        />
       ) : null}
 
       {toast ? (

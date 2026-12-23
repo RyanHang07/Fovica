@@ -47,6 +47,19 @@
   );
 }
 
+/* Nothing approved yet: say how the map fills, centred in what's left of it. */
+.fld-map-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  color: var(--ink-2);
+  font-size: var(--text-13);
+}
+
 /* ---- panel header -------------------------------------------------------- */
 
 .fld-panel-header {
@@ -840,7 +853,7 @@
 .fld-nav-tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 8px;
 }
 
 .fld-nav-tab {

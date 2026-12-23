@@ -196,6 +196,23 @@ class AssetRepo:
         )
         return cursor.rowcount > 0
 
+    def restore(self, asset_id: str) -> bool:
+        """Bring back a deleted reference as it was."""
+        cursor = self.conn.execute(
+            "UPDATE assets SET retired_at=NULL WHERE id=? AND retired_at IS NOT NULL",
+            (asset_id,),
+        )
+        return cursor.rowcount > 0
+
+    def restore_document(self, sha256: str) -> list[str]:
+        """Bring back what was deleted from this file, when it is added again."""
+        rows = self.conn.execute(
+            "SELECT id FROM assets WHERE document_sha=? AND retired_at IS NOT NULL "
+            "AND superseded_by IS NULL ORDER BY COALESCE(page_index, 0), asset_index",
+            (sha256,),
+        ).fetchall()
+        return [row[0] for row in rows if self.restore(row[0])]
+
     def insert_document(
         self,
         sha256: str,

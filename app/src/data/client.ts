@@ -498,6 +498,14 @@ export async function saveAssetDetails(assetId: string, details: AssetDetails): 
   )
 }
 
+/** Takes references out of the library, or brings them back. */
+export async function setDeleted(ids: string[], deleted: boolean): Promise<void> {
+  await apiFetch('/api/v1/assets/delete', {
+    method: 'POST',
+    body: JSON.stringify({ ids, deleted }),
+  })
+}
+
 export async function retryReviewJobs(
   jobIds: string[],
 ): Promise<ReviewQueueResponse> {

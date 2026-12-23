@@ -72,6 +72,22 @@ def copy_database(source: Path, target: Path) -> None:
         src.close()
 
 
+def approve_all(path: Path) -> None:
+    """The map shows approved references only; audits measure a full one."""
+    conn = sqlite3.connect(path)
+    try:
+        columns = {row[1] for row in conn.execute("pragma table_info(assets)")}
+        if "checked_at" not in columns:
+            conn.execute("alter table assets add column checked_at text")
+        conn.execute(
+            "update assets set checked_at=? where checked_at is null",
+            (datetime.now(timezone.utc).isoformat(),),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def db_counts(path: Path) -> dict[str, int]:
     conn = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
     try:
@@ -163,6 +179,11 @@ def main() -> int:
         help="Use the source DB directly (not recommended: writes are possible).",
     )
     parser.add_argument(
+        "--keep-approvals",
+        action="store_true",
+        help="Keep the copy's own approvals instead of approving every reference.",
+    )
+    parser.add_argument(
         "--once",
         action="store_true",
         help="Report readiness, then stop and clean up (for cold/warm startup timing).",
@@ -189,6 +210,8 @@ def main() -> int:
     else:
         run_db = work / "fovica.db"
         copy_database(source_db, run_db)
+        if not args.keep_approvals:
+            approve_all(run_db)
 
     counts = db_counts(run_db)
     env = os.environ.copy()

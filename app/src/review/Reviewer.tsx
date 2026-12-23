@@ -33,6 +33,8 @@ export interface ReviewerProps {
   onJudge: (item: ReviewItem, verdict: 'accepted' | 'rejected') => Promise<string | null>
   onApproveCapture: () => void
   onOpen: () => void
+  /** Take this reference out of the library. */
+  onDelete: () => void
   reducedMotion: boolean
 }
 
@@ -167,6 +169,17 @@ export function Reviewer(props: ReviewerProps) {
                 {[KIND_LABEL[asset.kind], originOf(asset)].filter(Boolean).join(' · ')}
                 <button type="button" className="asset-inline-action" onClick={props.onOpen}>
                   Details
+                </button>
+                <button
+                  type="button"
+                  className="asset-inline-action"
+                  onClick={() => {
+                    // What slides in after a delete is the next one.
+                    heading(1)
+                    props.onDelete()
+                  }}
+                >
+                  Delete
                 </button>
               </p>
               {isSuspect(asset) ? (

@@ -161,8 +161,12 @@ def _ingest_file(conn, cfg, paths: list[str], kind: str, extract) -> dict:
             existing = repo.assets_for_document(sha)
             if existing:
                 _merge_source(repo, existing, _file_source(path))
+                restored = repo.restore_document(sha)
                 conn.commit()
-                duplicates.append(_duplicate(path, sha, kind, existing))
+                if restored:
+                    created.extend(_response(repo.get(asset_id)) for asset_id in restored)
+                else:
+                    duplicates.append(_duplicate(path, sha, kind, existing))
                 continue
 
             meta = extract(path, cfg.library_path)
@@ -175,8 +179,12 @@ def _ingest_file(conn, cfg, paths: list[str], kind: str, extract) -> dict:
             existing = repo.assets_for_document(sha)
             if existing:
                 _merge_source(repo, existing, _file_source(path))
+                restored = repo.restore_document(sha)
                 conn.commit()
-                duplicates.append(_duplicate(path, sha, kind, existing))
+                if restored:
+                    created.extend(_response(repo.get(asset_id)) for asset_id in restored)
+                else:
+                    duplicates.append(_duplicate(path, sha, kind, existing))
                 continue
             repo.insert_document(
                 sha,
@@ -232,8 +240,12 @@ def ingest_pdfs(conn, cfg, paths: list[str]) -> dict:
             existing = repo.assets_for_document(sha)
             if existing:
                 _merge_source(repo, existing, _file_source(path))
+                restored = repo.restore_document(sha)
                 conn.commit()
-                duplicates.append(_duplicate(path, sha, "pdf", existing))
+                if restored:
+                    created.extend(_response(repo.get(asset_id)) for asset_id in restored)
+                else:
+                    duplicates.append(_duplicate(path, sha, "pdf", existing))
                 continue
 
             pages, meta, doc_id = ingest_pdf(path, cfg.library_path)
@@ -245,8 +257,12 @@ def ingest_pdfs(conn, cfg, paths: list[str]) -> dict:
             existing = repo.assets_for_document(sha)
             if existing:
                 _merge_source(repo, existing, _file_source(path))
+                restored = repo.restore_document(sha)
                 conn.commit()
-                duplicates.append(_duplicate(path, sha, "pdf", existing))
+                if restored:
+                    created.extend(_response(repo.get(asset_id)) for asset_id in restored)
+                else:
+                    duplicates.append(_duplicate(path, sha, "pdf", existing))
                 continue
             repo.insert_document(
                 sha,
