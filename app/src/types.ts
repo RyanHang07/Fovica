@@ -368,6 +368,10 @@ export interface AppSettings {
   /** Multiplier on the base-field edge alpha. 1 is the designed value;
       higher values make the unlit web easier to read over thumbnails. */
   edgeBrightness: number
+  /** Soft drifting light behind the map. */
+  ambient: boolean
+  /** The small live map in the corner while a page fills the window. */
+  cornerMap: boolean
 }
 
 /** Read-only view of the enrichment loop. The sidecar owns every number. */

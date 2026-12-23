@@ -36,6 +36,79 @@
   height: 100%;
 }
 
+/* Ambient light behind the map (Settings, Map appearance). Three wide glows
+   that drift by transform alone, so the map itself never redraws for them. */
+.fld-ambient {
+  --glow: 0.3;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+:root[data-theme='light'] .fld-ambient {
+  --glow: 0.26;
+}
+
+.fld-ambient i {
+  position: absolute;
+  width: 90vmax;
+  height: 90vmax;
+  border-radius: 50%;
+  opacity: var(--glow);
+  will-change: transform;
+  animation: fld-drift 46s ease-in-out infinite alternate;
+}
+
+.fld-ambient i:nth-child(1) {
+  top: -45vmax;
+  left: -30vmax;
+  background: radial-gradient(closest-side, #6a4dff, transparent);
+}
+
+.fld-ambient i:nth-child(2) {
+  bottom: -50vmax;
+  left: 0;
+  background: radial-gradient(closest-side, #1f7fd6, transparent);
+  animation-duration: 62s;
+  animation-direction: alternate-reverse;
+}
+
+.fld-ambient i:nth-child(3) {
+  top: -20vmax;
+  left: 25vmax;
+  background: radial-gradient(closest-side, #b23f8f, transparent);
+  opacity: calc(var(--glow) * 0.6);
+  animation-duration: 74s;
+}
+
+/* A little grain keeps the dark gradients from showing bands. */
+.fld-ambient::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 1 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+  opacity: 0.05;
+}
+
+@keyframes fld-drift {
+  from {
+    transform: translate3d(-9vmax, -5vmax, 0) scale(1);
+  }
+  to {
+    transform: translate3d(11vmax, 8vmax, 0) scale(1.18);
+  }
+}
+
+:root[data-reduced-motion] .fld-ambient i {
+  animation: none;
+}
+
+/* Out of sight or too small to matter. */
+.fv-app--field.is-expanded .fld-ambient {
+  display: none;
+}
+
 .fld-vignette {
   position: absolute;
   inset: 0;
@@ -761,6 +834,11 @@
   color: var(--ink);
 }
 
+/* The box has its own clear button. */
+.fld-nav-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
 /* ---- right UI navbar ------------------------------------------------------ */
 
 .fld-nav {
@@ -1302,8 +1380,9 @@
 
 /* ---- takeover ------------------------------------------------------------ */
 
-/* The window and the map are the two moving parts of the takeover. The view
-   transition snapshots both, morphs their boxes, and cross-fades the rest. */
+/* Opening a page slides the window's left edge across the map, like a drawer;
+   leaving slides it back. The map keeps still underneath. Its corner preview is
+   a separate part, so it arrives once the window is in place. */
 .fld-panel {
   view-transition-name: fld-panel;
 }
@@ -1312,31 +1391,75 @@
   view-transition-name: fld-map;
 }
 
-::view-transition-group(fld-panel),
+.fv-app--field.is-expanded .fld-main {
+  view-transition-name: fld-corner;
+}
+
+.fld-hud {
+  view-transition-name: fld-hud;
+}
+
 ::view-transition-group(fld-map) {
+  z-index: 1;
+}
+
+::view-transition-group(fld-hud) {
+  z-index: 2;
+}
+
+::view-transition-group(fld-panel) {
+  z-index: 3;
+  overflow: clip;
+  border-radius: 13px;
+  /* Solid while its contents change over, so the map never shows through. */
+  background: var(--surface-2);
+  box-shadow: var(--field-shadow);
   animation-duration: 480ms;
-  animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+::view-transition-group(fld-corner) {
+  z-index: 4;
 }
 
 ::view-transition-old(fld-panel),
 ::view-transition-new(fld-panel) {
-  /* Content changes inside the window: fade the old body out quickly and the
-     new one in over the move, instead of stretching one into the other. */
+  /* At their own size, pinned to the moving edge: they slide with it instead
+     of stretching. */
   height: 100%;
-  object-fit: cover;
+  object-fit: none;
   object-position: top left;
 }
 
 ::view-transition-old(fld-panel) {
-  animation: fld-vt-out 160ms ease-out both;
+  animation: fld-vt-out 100ms ease-out both;
 }
 
 ::view-transition-new(fld-panel) {
-  animation: fld-vt-in 300ms 120ms ease-out both;
+  animation: fld-vt-in 200ms 70ms ease-out both;
+}
+
+/* The map is only ever covered or uncovered. */
+::view-transition-old(fld-map) {
+  animation: fld-vt-hold 480ms both;
+}
+
+::view-transition-new(fld-map) {
+  animation: none;
+}
+
+::view-transition-old(fld-corner) {
+  animation: fld-vt-out 120ms ease-out both;
+}
+
+::view-transition-new(fld-corner) {
+  animation: fld-vt-corner 220ms 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 ::view-transition-old(root),
-::view-transition-new(root) {
+::view-transition-new(root),
+::view-transition-old(fld-hud),
+::view-transition-new(fld-hud) {
   animation-duration: 200ms;
 }
 
@@ -1349,6 +1472,20 @@
 @keyframes fld-vt-in {
   from {
     opacity: 0;
+  }
+}
+
+@keyframes fld-vt-hold {
+  from,
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes fld-vt-corner {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
   }
 }
 
@@ -1386,9 +1523,18 @@
   visibility: hidden;
 }
 
+/* Turned off in Settings. */
+.fv-app--field.is-expanded.is-cornerless .fld-main {
+  visibility: hidden;
+}
+
 /* The page body keeps clear of the corner preview. */
 .fv-app--field.is-expanded .fld-page-scroll {
   padding-bottom: 210px;
+}
+
+.fv-app--field.is-expanded.is-cornerless .fld-page-scroll {
+  padding-bottom: var(--space-6);
 }
 
 .fld-preview-return {

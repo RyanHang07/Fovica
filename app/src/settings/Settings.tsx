@@ -70,7 +70,7 @@ const SECTION_COPY: Record<SectionId, { kicker: string; title: string; lede: str
   appearance: {
     kicker: 'Settings / 04',
     title: 'Map appearance',
-    lede: 'Keep the base lines readable behind thumbnails, and set contrast and motion.',
+    lede: 'Lines, background, corner map, contrast and motion.',
   },
   depth: {
     kicker: 'Settings / 05',
@@ -169,6 +169,42 @@ function modelOptionsFor(provider: string, currentModel: string) {
 const SIDEBAR_PREVIEW_GAP = 12
 /** Below this the sidebar stops shrinking; a very short window scrolls the page. */
 const SIDEBAR_MIN_HEIGHT = 160
+
+function SwitchRow(props: {
+  id: string
+  label: string
+  description: string
+  on: boolean
+  onToggle: (on: boolean) => void
+}) {
+  const { id, on } = props
+  return (
+    <div className="settings-switch-row">
+      <div className="settings-switch-copy">
+        <h3 id={`${id}-label`}>{props.label}</h3>
+        <p id={`${id}-description`}>{props.description}</p>
+      </div>
+      <div className="settings-switch-control">
+        <button
+          type="button"
+          className="settings-switch"
+          role="switch"
+          aria-checked={on}
+          aria-labelledby={`${id}-label`}
+          aria-describedby={`${id}-description`}
+          onClick={() => props.onToggle(!on)}
+        >
+          <span className="settings-switch-track" aria-hidden="true">
+            <span className="settings-switch-thumb" />
+          </span>
+        </button>
+        <span className="settings-switch-state" aria-hidden="true">
+          {on ? 'On' : 'Off'}
+        </span>
+      </div>
+    </div>
+  )
+}
 
 export function Settings({ settings, facets, onChange, onExport, localOnlyError }: SettingsProps) {
   const [active, setActive] = useState<SectionId>('model')
@@ -546,32 +582,27 @@ export function Settings({ settings, facets, onChange, onExport, localOnlyError 
             ))}
           </div>
 
-          <div className="settings-switch-row">
-            <div className="settings-switch-copy">
-              <h3 id="settings-contrast-label">High contrast</h3>
-              <p id="settings-contrast-description">
-                Stronger secondary text and dividers across the app, in both themes.
-              </p>
-            </div>
-            <div className="settings-switch-control">
-              <button
-                type="button"
-                className="settings-switch"
-                role="switch"
-                aria-checked={settings.highContrast}
-                aria-labelledby="settings-contrast-label"
-                aria-describedby="settings-contrast-description"
-                onClick={() => onChange({ highContrast: !settings.highContrast })}
-              >
-                <span className="settings-switch-track" aria-hidden="true">
-                  <span className="settings-switch-thumb" />
-                </span>
-              </button>
-              <span className="settings-switch-state" aria-hidden="true">
-                {settings.highContrast ? 'On' : 'Off'}
-              </span>
-            </div>
-          </div>
+          <SwitchRow
+            id="settings-ambient"
+            label="Ambient background"
+            description="Soft colour that drifts slowly behind the map. It holds still when motion is reduced."
+            on={settings.ambient}
+            onToggle={(ambient) => onChange({ ambient })}
+          />
+          <SwitchRow
+            id="settings-corner-map"
+            label="Corner map"
+            description="A small live map at the bottom left while a page fills the window."
+            on={settings.cornerMap}
+            onToggle={(cornerMap) => onChange({ cornerMap })}
+          />
+          <SwitchRow
+            id="settings-contrast"
+            label="High contrast"
+            description="Stronger secondary text and dividers across the app, in both themes."
+            on={settings.highContrast}
+            onToggle={(highContrast) => onChange({ highContrast })}
+          />
 
           <fieldset className="settings-fieldset">
             <legend className="settings-label">Motion</legend>
@@ -895,7 +926,7 @@ export function Settings({ settings, facets, onChange, onExport, localOnlyError 
     const preview = document.querySelector<HTMLElement>('.fld-main')
     if (preview) observer.observe(preview)
     return () => observer.disconnect()
-  }, [])
+  }, [settings.cornerMap])
 
   return (
     <div className="settings-shell" ref={shellRef}>

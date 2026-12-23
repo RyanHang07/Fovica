@@ -210,8 +210,8 @@ function Shell() {
 
   /**
    * Change page. When the change crosses between the side window and a
-   * takeover page, the DOM swap runs inside a view transition so the browser
-   * morphs the window across the screen and the map into its corner. Content
+   * takeover page, the DOM swap runs inside a view transition: the window's
+   * edge slides over the map, which stays still, and back off it. Content
    * renders once in its final layout; nothing reflows per frame.
    */
   const goToPage = useCallback(
@@ -870,13 +870,20 @@ function Shell() {
 
   return (
     <div
-      className={`fv-app fv-app--field${expanded ? ' is-expanded' : ''}${expanded && (detailAsset || (navPage === 'approve' && reviewAsset)) ? ' is-reading' : ''}${libraryEmpty || allWaiting ? ' is-empty' : ''}`}
+      className={`fv-app fv-app--field${expanded ? ' is-expanded' : ''}${expanded && (detailAsset || (navPage === 'approve' && reviewAsset)) ? ' is-reading' : ''}${libraryEmpty || allWaiting ? ' is-empty' : ''}${settings.cornerMap ? '' : ' is-cornerless'}`}
     >
       <a className="fv-skip-link" href="#fovica-main">
         Skip to the field
       </a>
 
       <main className="fld-main" id="fovica-main">
+        {settings.ambient ? (
+          <div className="fld-ambient" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </div>
+        ) : null}
         <FieldCanvas
           assets={shownMap.assets}
           layout={shownMap.layout}

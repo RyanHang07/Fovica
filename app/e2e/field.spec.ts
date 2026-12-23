@@ -141,6 +141,78 @@ test('takeover: an open reference hides the corner map, closing it brings the ma
   await expect(page.locator('.fld-main')).toBeVisible()
 })
 
+test('takeover: the window slides over a still map, at its own size', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.goto('/')
+  await waitForMap(page)
+  // Stop the slide halfway and read it.
+  const halfway = (tab: string) =>
+    page.evaluate(async (name) => {
+      const original = document.startViewTransition.bind(document)
+      let running: ViewTransition | undefined
+      document.startViewTransition = ((run: () => void) => (running = original(run))) as never
+      const button = [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find(
+        (el) => el.textContent?.trim() === name,
+      )
+      button?.click()
+      document.startViewTransition = original
+      await running!.ready
+      for (const animation of document.getAnimations()) {
+        animation.pause()
+        animation.currentTime = 150
+      }
+      const part = (pseudo: string) => getComputedStyle(document.documentElement, pseudo)
+      const read = {
+        width: parseFloat(part('::view-transition-group(fld-panel)').width),
+        fit: part('::view-transition-new(fld-panel)').objectFit,
+        backing: part('::view-transition-group(fld-panel)').backgroundColor,
+        map: parseFloat(part('::view-transition-group(fld-map)').width),
+        screen: window.innerWidth,
+      }
+      running!.skipTransition()
+      await running!.finished
+      return read
+    }, tab)
+  const home = await widthOf(page, '.fld-panel')
+  for (const tab of ['Library', 'Search']) {
+    const read = await halfway(tab)
+    expect(read.width).toBeGreaterThan(home + 20)
+    expect(read.width).toBeLessThan(read.screen - 60)
+    expect(read.map).toBe(read.screen)
+    expect(read.fit).toBe('none')
+    expect(read.backing).not.toBe('rgba(0, 0, 0, 0)')
+  }
+})
+
+test('settings: the corner map and the ambient background switch on and off, and are remembered', async ({
+  page,
+}) => {
+  await page.goto('/')
+  await waitForMap(page)
+  await expect(page.locator('.fld-ambient')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Menu' }).click()
+  await page.getByRole('menuitem', { name: 'Settings' }).click()
+  await page.getByRole('button', { name: 'Map appearance' }).click()
+  await expect(page.locator('.fld-main')).toBeVisible()
+
+  const corner = page.getByRole('switch', { name: 'Corner map' })
+  await expect(corner).toHaveAttribute('aria-checked', 'true')
+  await corner.click()
+  await expect(page.locator('.fld-main')).toBeHidden()
+  await page.getByRole('switch', { name: 'Ambient background' }).click()
+
+  // Still so on the other pages and after a restart; the map itself is back at home.
+  await page.reload()
+  await waitForMap(page)
+  await expect(page.locator('.fld-ambient')).toBeVisible()
+  await page.getByRole('tab', { name: 'Library' }).click()
+  await expect(page.locator('.fv-app.is-expanded')).toHaveCount(1)
+  await expect(page.locator('.fld-main')).toBeHidden()
+  await page.locator('.fld-back').click()
+  await expect(page.locator('.fld-main')).toBeVisible()
+  await expect(page.locator('.fld-canvas')).toBeVisible()
+})
+
 test('takeover: reduced motion switches pages without a view transition', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/')

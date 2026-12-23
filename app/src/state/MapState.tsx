@@ -80,6 +80,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   motion: 'system',
   reducedMotion: false,
   edgeBrightness: 1,
+  ambient: false,
+  cornerMap: true,
 }
 
 const EDGE_BRIGHTNESS_MIN = 0.5
@@ -245,6 +247,8 @@ function readStoredSettings(): AppSettings {
       // The sidecar holds the real value; assume the strict one until it answers.
       localOnly: true,
       edgeBrightness: clampEdgeBrightness(stored.edgeBrightness),
+      ambient: stored.ambient === true,
+      cornerMap: stored.cornerMap !== false,
     }
   } catch {
     return DEFAULT_SETTINGS
