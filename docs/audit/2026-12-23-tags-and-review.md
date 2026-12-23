@@ -103,5 +103,11 @@ Applied on 2026-12-23 with `audit/apply_better_tags.py`, after a preview and a b
   uses it, but is not shown on websites and fonts. "Hero" in a search means websites.
 - No reference was marked as checked, and no point on the map moved.
 
-Still open: about 31 of 67 captures look misplaced between the Warm, Cool and Rose
-groups, 14 captures show a loading page, and Archivo Black has two type classes.
+Regrouped later that day with `audit/regroup_captures.py`: 34 of the 67 captures in
+Warm, Cool and Rose moved to the group their pixels support, each checked by eye. The map
+was laid out again, so every point has a new position. Backup:
+`fovica.db.bak-20261223-014652-before-regroup`.
+
+Still open: the same rule would move 7 captures from Light, Mid-tone and Dark into a
+color group (the script lists them), 14 captures show a loading page, and Archivo Black
+has two type classes.
