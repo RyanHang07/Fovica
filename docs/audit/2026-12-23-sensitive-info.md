@@ -25,9 +25,8 @@ is ignored, because it holds paths of this computer.
   ignored files that must not leave: copies of the library database in `audit/.work`,
   `audit/.work-run` and `evals/.work`, plus `opencode.json` and
   `docs/planning-visual-design-knowledge-graph.json` with personal paths.
-- **The third-party skill** in `.claude/skills/impeccable` (69 files) was
-  flagged as a critical risk when it was installed. Its launcher downloads a program from
-  GitHub and runs it, after comparing it with a checksum. An assistant working in the
-  repo can pick it up by itself. Nothing in the app needs it. Open: keep or remove.
+- **The third-party skill** `.claude/skills/impeccable` and `skills-lock.json` are removed.
+  It was flagged as a critical risk when it was installed: its launcher downloads a
+  program from GitHub and runs it. Nothing in the app used it. Older commits still hold it.
 - **The history** keeps the user name and the email address. Removing them means
   rewriting every commit; not worth it while the repo is private.
