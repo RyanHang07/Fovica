@@ -44,6 +44,15 @@ jobs:
           cache-dependency-path: sidecar/requirements.lock
       - run: pip install -r requirements.lock -e ".[test]"
       - run: python -m playwright install --with-deps chromium
+      # The runner image ships Edge, which captures use first, but its sandbox
+      # helper is not setuid root there, so Edge aborts rather than run unsandboxed.
+      - name: Set up Edge's sandbox helper
+        run: |
+          helper=/opt/microsoft/msedge/msedge-sandbox
+          if [ -f "$helper" ]; then
+            sudo chown root:root "$helper"
+            sudo chmod 4755 "$helper"
+          fi
       - run: python -m pytest -q
 
   e2e:

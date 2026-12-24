@@ -58,7 +58,9 @@ def test_a_deleted_reference_is_not_handed_to_the_agent(tmp_path):
     assert [job["asset_id"] for job in jobs] == ["ast_n5001"]
 
 
-def test_adding_a_deleted_file_again_brings_it_back(tmp_path):
+def test_adding_a_deleted_file_again_brings_it_back(tmp_path, monkeypatch):
+    # Import mechanics do not need the CLIP model, which CI does not have.
+    monkeypatch.setattr("fovica.ingest.image.embed_image", lambda _path: b"\x01" * 512)
     conn, cfg = make_library(tmp_path)
     picture = tmp_path / "one.png"
     make_png(picture)
