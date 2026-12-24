@@ -291,8 +291,10 @@ test('P6 memory and long session', async ({ page }) => {
   if (last.sceneNodes !== baseline.sceneNodes) {
     failures.push(`scene nodes ${baseline.sceneNodes} → ${last.sceneNodes}`)
   }
-  if (last.thumbReady !== baseline.thumbReady) {
-    failures.push(`thumbnails ready ${baseline.thumbReady} → ${last.thumbReady}`)
+  // Previews load on demand when a tier asks for them, so the baseline at fit
+  // can legitimately be 0. Once warm, readiness must not fall back.
+  if (last.thumbReady < warm.thumbReady) {
+    failures.push(`thumbnails ready fell from ${warm.thumbReady} to ${last.thumbReady}`)
   }
   if (textureWarmDrift > 8) {
     failures.push(

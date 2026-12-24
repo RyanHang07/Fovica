@@ -200,10 +200,13 @@ async function firstLandedTileClick(
  */
 async function previewReach(page: Page): Promise<{ maxScroll: number; coveredAtEnd: number; covered: string[] }> {
   return page.evaluate(() => {
-    const scroll = document.querySelector<HTMLElement>('.fld-page-scroll')
-    if (!scroll) return { maxScroll: 0, coveredAtEnd: 0, covered: [] }
-    const restore = scroll.scrollTop
-    scroll.scrollTop = scroll.scrollHeight
+    // The takeover page and the settings sidebar each own a vertical scroller;
+    // scroll every real container to its end before judging what is reachable.
+    const scrollers = Array.from(
+      document.querySelectorAll<HTMLElement>('.fld-page-scroll, .settings-sidebar'),
+    )
+    const restore = scrollers.map((scroll) => scroll.scrollTop)
+    for (const scroll of scrollers) scroll.scrollTop = scroll.scrollHeight
     const preview = document.querySelector('.fld-main')?.getBoundingClientRect()
     const covered: string[] = []
     if (preview) {
@@ -224,8 +227,10 @@ async function previewReach(page: Page): Promise<{ maxScroll: number; coveredAtE
         if (covered.length >= 8) break
       }
     }
-    const maxScroll = scroll.scrollTop
-    scroll.scrollTop = restore
+    const maxScroll = scrollers.reduce((max, scroll) => Math.max(max, scroll.scrollTop), 0)
+    scrollers.forEach((scroll, index) => {
+      scroll.scrollTop = restore[index]
+    })
     return { maxScroll, coveredAtEnd: covered.length, covered }
   })
 }
@@ -431,27 +436,34 @@ function structure(page: Page): Promise<Structure> {
     }
     if (preview) {
       previewCovered = previewUnder().length
-      const pageScroll = document.querySelector<HTMLElement>('.fld-page-scroll')
-      const scrollable = !!pageScroll && pageScroll.scrollHeight > pageScroll.clientHeight + 2
-      if (pageScroll && scrollable) {
-        const restore = pageScroll.scrollTop
-        pageScroll.scrollTop = pageScroll.scrollHeight
+      const scrollers = Array.from(
+        document.querySelectorAll<HTMLElement>('.fld-page-scroll, .settings-sidebar'),
+      )
+      const scrollable = scrollers.some((scroll) => scroll.scrollHeight > scroll.clientHeight + 2)
+      if (scrollable) {
+        const restore = scrollers.map((scroll) => scroll.scrollTop)
+        for (const scroll of scrollers) scroll.scrollTop = scroll.scrollHeight
         previewCoveredAtEnd = previewUnder().length
-        pageScroll.scrollTop = restore
+        scrollers.forEach((scroll, index) => {
+          scroll.scrollTop = restore[index]
+        })
       } else {
         // Nothing to scroll: anything under the preview is unreachable.
         previewCoveredAtEnd = previewCovered
       }
     }
 
-    // The card is content-sized inside a shorter dock, and both the panel and
-    // the card are overflow:hidden, so the tail is unreachable rather than
-    // scrollable. Measure every receipt, and name the ones that are cut.
+    // The card is content-sized inside a shorter dock. `.ans-body` is the
+    // card's own scroller, so scroll it to the end before measuring; anything
+    // still below the dock is genuinely unreachable rather than scrollable.
     const dock = document.querySelector('.fld-answer-dock')
     const dockBottom = dock?.getBoundingClientRect().bottom ?? null
     let answerClip = 0
     const answerCut: string[] = []
     if (dockBottom !== null) {
+      const body = document.querySelector<HTMLElement>('.ans-card .ans-body')
+      const restore = body ? body.scrollTop : 0
+      if (body) body.scrollTop = body.scrollHeight
       for (const element of document.querySelectorAll(
         '.ans-card .ans-evidence-row, .ans-card .ans-chip, .ans-card .ans-runner, .ans-card .ans-near',
       )) {
@@ -463,6 +475,7 @@ function structure(page: Page): Promise<Structure> {
         const name = (element.getAttribute('class') ?? '').split(/\s+/)[0] ?? element.tagName.toLowerCase()
         answerCut.push(`${name}+${over}px`)
       }
+      if (body) body.scrollTop = restore
     }
 
     return {

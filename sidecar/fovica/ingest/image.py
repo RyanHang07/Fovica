@@ -16,6 +16,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from .common import sha256_file, new_asset_id, ensure_dir, copy_to_library
+from ..colors import measure
 from ..embeddings import embed_image
 
 
@@ -173,6 +174,7 @@ def analyze_raster(path: str) -> dict:
         "mime": Image.MIME.get(img.format, "image/jpeg"),
         "dominant_color": _dominant_color(img),
         "palette": palette_lab(img),
+        "colors": measure(img),
         "dhash": dhash(img),
         "image": img,
     }
@@ -193,6 +195,7 @@ def raster_meta(img: Image.Image, mime: str = "image/jpeg") -> dict:
         "mime": mime,
         "dominant_color": _dominant_color(img),
         "palette": palette_lab(img),
+        "colors": measure(img),
         "dhash": dhash(img),
     }
 
@@ -238,10 +241,11 @@ def ingest_image(path: str, library: str) -> dict:
         "thumbnail": preview["thumbnail"],
         "dominant_color": preview["dominant_color"],
         "palette": preview["palette"],
+        "colors": preview["colors"],
         "dhash": preview["dhash"],
         "mime": preview["mime"],
         "original_rel": preview["original_rel"],
         "seed": preview["seed"],
         "summary": f"{preview['width']}x{preview['height']} {preview['mime']}, dominant {preview['dominant_color']}",
-        "embedding": embed_image(path),
+        "embedding": embed_image(path) or embed_image(path),
     }

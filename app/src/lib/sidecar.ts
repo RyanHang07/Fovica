@@ -21,7 +21,7 @@ function starting(overrides: Partial<SidecarInfo> = {}): SidecarInfo {
   return {
     status: 'starting',
     base: '',
-    token: 'dev',
+    token: '',
     port: null,
     db: '',
     library: '',
@@ -82,6 +82,11 @@ export async function initSidecar(onReady?: (info: SidecarInfo) => void): Promis
   } catch (error) {
     publish(starting({ status: 'failed', error: String(error) }))
   }
+}
+
+/** The installed app's own MCP command, or null where `fovica-mcp` is used. */
+export async function mcpCommand(): Promise<string | null> {
+  return isTauri() ? invoke<string | null>('mcp_command').catch(() => null) : null
 }
 
 export async function restartSidecar(): Promise<void> {

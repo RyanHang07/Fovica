@@ -10,9 +10,18 @@ import type {
   ReviewCategory,
   ReviewItem,
   ReviewQueueResponse,
+  SourceOrigin,
+  CaptureMeta,
 } from '../types'
 
 /** The sidecar speaks snake_case; the renderer speaks the `Asset` type. */
+type ApiSource = SourceOrigin & {
+  listing_url?: string
+  listing_title?: string
+  discovered_by?: string
+  discovered_at?: string
+}
+
 type ApiAsset = Asset & {
   asset_index?: number
   region_name?: string
@@ -22,27 +31,90 @@ type ApiAsset = Asset & {
   parent_id?: string
   page_index?: number
   page_count?: number
+  version_hash?: string
+  superseded_by?: string | null
+  retired_at?: string | null
+  capture_meta?: string | null
+  original_label?: string | null
+  checked_at?: string | null
+  sources?: ApiSource[]
+}
+
+function normaliseCapture(raw: ApiAsset): CaptureMeta | null {
+  const value = raw.capture ?? raw.capture_meta
+  if (!value) return null
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value) as CaptureMeta
+      return parsed && typeof parsed === 'object' ? parsed : null
+    } catch {
+      return null
+    }
+  }
+  return value
+}
+
+/** Every facet has a list, whatever an old or damaged row holds. */
+function normaliseFacets(raw: Partial<Asset['facets']> | null | undefined): Asset['facets'] {
+  const list = (value: unknown) =>
+    Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+  return {
+    format: list(raw?.format),
+    composition: list(raw?.composition),
+    type_class: list(raw?.type_class),
+    type_style: list(raw?.type_style),
+    hue: list(raw?.hue),
+    color_treatment: list(raw?.color_treatment),
+    image_kind: list(raw?.image_kind),
+    technique: list(raw?.technique),
+    style: list(raw?.style),
+  }
+}
+
+/** A capture that looks broken stays out of answers until it is approved. */
+export function isSuspect(asset: Asset): boolean {
+  const quality = asset.capture?.quality
+  return quality?.state === 'suspect' && !quality.approved
 }
 
 function normaliseAsset(raw: ApiAsset): Asset {
-  const thumbnail = raw.thumbnail
+  const local = raw.thumbnail?.startsWith('/')
+  const thumbnail = local ? `${sidecarBase()}${raw.thumbnail}` : raw.thumbnail
   return {
     ...raw,
+    label: raw.label || 'Untitled',
+    originalLabel: raw.originalLabel ?? raw.original_label ?? null,
+    checkedAt: raw.checkedAt ?? raw.checked_at ?? null,
+    region: raw.region || 'ungrouped',
+    facets: normaliseFacets(raw.facets),
     index: raw.index ?? raw.asset_index ?? 0,
-    regionName: raw.regionName ?? raw.region_name ?? raw.region,
+    regionName: raw.regionName || raw.region_name || raw.region || 'Ungrouped',
     regionIndex: raw.regionIndex ?? raw.region_index ?? 0,
     sourceCount: raw.sourceCount ?? raw.source_count ?? raw.sources?.length ?? 0,
-    sources: raw.sources ?? [],
+    sources: ((raw.sources ?? []) as ApiSource[]).map((source) => ({
+      ...source,
+      listingUrl: source.listingUrl ?? source.listing_url,
+      listingTitle: source.listingTitle ?? source.listing_title,
+      discoveredBy: source.discoveredBy ?? source.discovered_by,
+      discoveredAt: source.discoveredAt ?? source.discovered_at,
+    })),
     summary: raw.summary ?? '',
     seed: raw.seed ?? 0,
     documentSha: raw.documentSha ?? raw.document_sha,
     parentId: raw.parentId ?? raw.parent_id,
     pageIndex: raw.pageIndex ?? raw.page_index,
     pageCount: raw.pageCount ?? raw.page_count,
+    rights: raw.rights ?? 'open-licence',
+    versionHash: raw.versionHash ?? raw.version_hash,
+    supersedes: raw.supersedes ?? null,
+    supersededBy: raw.supersededBy ?? raw.superseded_by ?? null,
+    retiredAt: raw.retiredAt ?? raw.retired_at ?? null,
+    capture: normaliseCapture(raw),
     facts: raw.facts ?? [],
     // The sidecar returns a path so the renderer can prefix the port Tauri
     // chose for this launch.
-    thumbnail: thumbnail && thumbnail.startsWith('/') ? `${sidecarBase()}${thumbnail}` : thumbnail,
+    thumbnail,
+    picture: local ? `${thumbnail}/full` : thumbnail,
   }
 }
 
@@ -159,7 +231,7 @@ export async function fetchEdges(): Promise<{ items: Edge[] }> {
 
 export async function fetchSimilar(q: string, limit = 20): Promise<{ items: Asset[]; total: number }> {
   const payload = await apiFetch<{ items: ApiAsset[]; total: number }>(
-    `/api/v1/similar?q=${encodeURIComponent(q)}&limit=${limit}`,
+    `/api/v1/similar?q=${encodeURIComponent(q)}&limit=${limit}&approved_only=true`,
   )
   return { items: payload.items.map(normaliseAsset), total: payload.total }
 }
@@ -192,6 +264,34 @@ interface ApiEnrichment {
     attempts: number
     expires_in_seconds: number
   }>
+}
+
+export async function approveSuspect(assetId: string): Promise<void> {
+  await apiFetch(`/api/v1/assets/${encodeURIComponent(assetId)}/approve-capture`, { method: 'POST' })
+}
+
+/** Copies the whole library to a new folder inside `directory`. */
+export async function writeBackup(
+  directory: string,
+  settings: Record<string, unknown>,
+): Promise<{ folder: string; assets: number; files: number; bytes: number }> {
+  return apiFetch('/api/v1/backup', {
+    method: 'POST',
+    body: JSON.stringify({ directory, settings }),
+  })
+}
+
+/** Local-only is enforced by the sidecar, so it is read from there. */
+export async function fetchLocalOnly(): Promise<boolean> {
+  return (await apiFetch<{ local_only: boolean }>('/api/v1/settings')).local_only
+}
+
+export async function saveLocalOnly(enabled: boolean): Promise<boolean> {
+  const saved = await apiFetch<{ local_only: boolean }>('/api/v1/settings', {
+    method: 'PUT',
+    body: JSON.stringify({ local_only: enabled }),
+  })
+  return saved.local_only
 }
 
 export async function fetchEnrichmentStatus(): Promise<EnrichmentStatus> {
@@ -243,7 +343,7 @@ interface ApiReviewItem {
   confidence: number
   evidence: string
   state: string
-  promoted: boolean
+  replaces?: string[]
   fact_name: string | null
   fact_value: string | null
   fact_value_label: string | null
@@ -263,13 +363,20 @@ interface ApiReviewQueue {
 interface ApiReviewMutation {
   queue: ApiReviewQueue
   errors?: Array<{ asset_id?: string; facet?: string; error: string }>
+  undo?: unknown[]
+  facets?: Record<string, Partial<Asset['facets']>>
 }
 
 function normaliseReviewMutation(raw: ApiReviewMutation | ApiReviewQueue): ReviewQueueResponse {
   const queue = 'queue' in raw && raw.queue ? raw.queue : (raw as ApiReviewQueue)
-  const errors = 'errors' in raw && Array.isArray(raw.errors) ? raw.errors : []
+  const mutation = raw as Partial<ApiReviewMutation>
+  const errors = Array.isArray(mutation.errors) ? mutation.errors : []
   return {
     ...normaliseReviewQueue(queue),
+    undo: mutation.undo ?? [],
+    facets: Object.fromEntries(
+      Object.entries(mutation.facets ?? {}).map(([id, facets]) => [id, normaliseFacets(facets)]),
+    ),
     errors: errors.map((entry) => ({
       assetId: entry.asset_id ?? '',
       facet: entry.facet,
@@ -293,7 +400,7 @@ function normaliseReviewItem(raw: ApiReviewItem): ReviewItem {
     confidence: raw.confidence ?? 0,
     evidence: raw.evidence ?? '',
     state: raw.state as ReviewItem['state'],
-    promoted: raw.promoted,
+    replaces: raw.replaces ?? [],
     factName: raw.fact_name ?? undefined,
     factValue: raw.fact_value ?? undefined,
     factValueLabel: raw.fact_value_label ?? undefined,
@@ -364,6 +471,39 @@ export async function editReviewValue(
     }),
   })
   return normaliseReviewMutation(raw)
+}
+
+/** Undo: puts back the rows an earlier verdict or edit answered with. */
+export async function restoreReview(undo: unknown[]): Promise<ReviewQueueResponse> {
+  const raw = await apiFetch<ApiReviewMutation>('/api/v1/review/restore', {
+    method: 'POST',
+    body: JSON.stringify({ items: undo }),
+  })
+  return normaliseReviewMutation(raw)
+}
+
+export interface AssetDetails {
+  /** An empty title brings the imported one back. */
+  label?: string
+  note?: string
+  checked?: boolean
+}
+
+export async function saveAssetDetails(assetId: string, details: AssetDetails): Promise<Asset> {
+  return normaliseAsset(
+    await apiFetch<ApiAsset>(`/api/v1/assets/${encodeURIComponent(assetId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(details),
+    }),
+  )
+}
+
+/** Takes references out of the library, or brings them back. */
+export async function setDeleted(ids: string[], deleted: boolean): Promise<void> {
+  await apiFetch('/api/v1/assets/delete', {
+    method: 'POST',
+    body: JSON.stringify({ ids, deleted }),
+  })
 }
 
 export async function retryReviewJobs(

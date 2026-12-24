@@ -240,7 +240,8 @@ Browser suite 70 passed.
 ## A-004 (P2): torch loads at every sidecar start
 
 **Symptom.** A cold sidecar start took 39.5 s on Windows in the audit;
-`audit/importtime.log` shows 11.8 s of that is importing `fovica.api.app`.
+an import timing log (since removed) showed 11.8 s of that is importing
+`fovica.api.app`.
 
 **Root cause (probed).** `fovica.library` imports `fovica.ingest.common`,
 which runs `fovica/ingest/__init__.py`. That imports `ingest.image`, which

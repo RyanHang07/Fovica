@@ -14,6 +14,7 @@ export interface BatchTagBarProps {
   onSelectAll: () => void
   onClear: () => void
   onDone: () => void
+  onDelete: () => void
   onAdd: (facet: FacetName, value: string) => void
   onRemove: (facet: FacetName, value: string) => void
 }
@@ -22,7 +23,7 @@ export interface BatchTagBarProps {
  * The Library's batch bar: add a known tag to every picked reference, or take
  * one of their tags off all of them. Shown while picking references.
  */
-export function BatchTagBar({ assets, total, onSelectAll, onClear, onDone, onAdd, onRemove }: BatchTagBarProps) {
+export function BatchTagBar({ assets, total, onSelectAll, onClear, onDone, onDelete, onAdd, onRemove }: BatchTagBarProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const listId = useId()
   const [text, setText] = useState('')
@@ -127,9 +128,14 @@ export function BatchTagBar({ assets, total, onSelectAll, onClear, onDone, onAdd
             </button>
           ) : null}
           {count ? (
-            <button type="button" className="fld-filter" onClick={onClear}>
-              Clear
-            </button>
+            <>
+              <button type="button" className="fld-filter" onClick={onClear}>
+                Clear
+              </button>
+              <button type="button" className="fld-filter" onClick={onDelete}>
+                Delete {count}
+              </button>
+            </>
           ) : null}
           <button type="button" className="fld-filter" aria-pressed="true" onClick={onDone}>
             Done

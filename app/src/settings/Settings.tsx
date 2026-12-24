@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
+  ArrowsClockwise,
   Brain,
   Check,
   CheckCircle,
@@ -17,13 +18,18 @@ import {
   X,
 } from '@phosphor-icons/react'
 import type { AppSettings, FacetDef, MotionPreference } from '../types'
+import { isTauri } from '../lib/platform'
+import { checkForUpdate, chooseUpdateFolder, installUpdate, useUpdates } from '../lib/updates'
 import './Settings.css'
 
 export interface SettingsProps {
   settings: AppSettings
   facets: FacetDef[]
   onChange: (next: Partial<AppSettings>) => void
-  onExport: () => void
+  /** Resolves to what was saved, or null when the reader cancelled. */
+  onExport: () => Promise<string | null>
+  /** Why the last local-only change was not saved. */
+  localOnlyError?: string | null
 }
 
 type SectionId =
@@ -35,6 +41,7 @@ type SectionId =
   | 'taxonomy'
   | 'backup'
   | 'local'
+  | 'updates'
 
 const SECTIONS: { id: SectionId; label: string; Icon: typeof SlidersHorizontal }[] = [
   { id: 'model', label: 'Model and provider', Icon: SlidersHorizontal },
@@ -45,6 +52,7 @@ const SECTIONS: { id: SectionId; label: string; Icon: typeof SlidersHorizontal }
   { id: 'taxonomy', label: 'Taxonomy', Icon: TreeStructure },
   { id: 'backup', label: 'Export and backup', Icon: DownloadSimple },
   { id: 'local', label: 'Local-only mode', Icon: LockSimple },
+  { id: 'updates', label: 'Version and updates', Icon: ArrowsClockwise },
 ]
 
 const SECTION_COPY: Record<SectionId, { kicker: string; title: string; lede: string }> = {
@@ -66,7 +74,7 @@ const SECTION_COPY: Record<SectionId, { kicker: string; title: string; lede: str
   appearance: {
     kicker: 'Settings / 04',
     title: 'Map appearance',
-    lede: 'Keep the base lines readable behind thumbnails, and set contrast and motion.',
+    lede: 'Lines, background, corner map, contrast and motion.',
   },
   depth: {
     kicker: 'Settings / 05',
@@ -87,6 +95,11 @@ const SECTION_COPY: Record<SectionId, { kicker: string; title: string; lede: str
     kicker: 'Settings / 08',
     title: 'Local-only mode',
     lede: 'The switch that stops every agent call. Enrichment waits until you turn it off.',
+  },
+  updates: {
+    kicker: 'Settings / 09',
+    title: 'Version and updates',
+    lede: 'Fovica looks for new versions in a folder on this computer. Nothing is downloaded.',
   },
 }
 
@@ -166,7 +179,96 @@ const SIDEBAR_PREVIEW_GAP = 12
 /** Below this the sidebar stops shrinking; a very short window scrolls the page. */
 const SIDEBAR_MIN_HEIGHT = 160
 
-export function Settings({ settings, facets, onChange, onExport }: SettingsProps) {
+function UpdatesSection() {
+  const { state, installing, error } = useUpdates()
+  const status = !state
+    ? 'Updates work in the installed app.'
+    : !state.folder
+      ? 'Choose the folder where new installers are saved.'
+      : state.missing
+        ? 'This folder can’t be opened. Choose it again.'
+        : state.available
+          ? `Fovica ${state.available} is ready. The app closes, updates and opens again.`
+          : 'You have the newest version in this folder.'
+  return (
+    <>
+      <dl className="settings-privacy-list">
+        <div>
+          <dt>Version</dt>
+          <dd>{state?.version ?? 'Development'}</dd>
+        </div>
+        <div>
+          <dt>Update folder</dt>
+          <dd>{state?.folder ?? 'None'}</dd>
+        </div>
+        <div>
+          <dt>Status</dt>
+          <dd role="status">{installing ? 'Checking the installer, then restarting…' : (error ?? status)}</dd>
+        </div>
+      </dl>
+      {state ? (
+        <div className="settings-update-actions">
+          {state.available ? (
+            <button
+              type="button"
+              className="settings-button"
+              disabled={installing}
+              onClick={() => void installUpdate()}
+            >
+              Update to {state.available}
+            </button>
+          ) : null}
+          {state.folder ? (
+            <button type="button" className="settings-button" onClick={() => void checkForUpdate()}>
+              Check now
+            </button>
+          ) : null}
+          <button type="button" className="settings-button" onClick={() => void chooseUpdateFolder()}>
+            {state.folder ? 'Change folder' : 'Choose folder'}
+          </button>
+        </div>
+      ) : null}
+    </>
+  )
+}
+
+function SwitchRow(props: {
+  id: string
+  label: string
+  description: string
+  on: boolean
+  onToggle: (on: boolean) => void
+}) {
+  const { id, on } = props
+  return (
+    <div className="settings-switch-row">
+      <div className="settings-switch-copy">
+        <h3 id={`${id}-label`}>{props.label}</h3>
+        <p id={`${id}-description`}>{props.description}</p>
+      </div>
+      <div className="settings-switch-control">
+        <button
+          type="button"
+          className="settings-switch"
+          role="switch"
+          aria-checked={on}
+          aria-labelledby={`${id}-label`}
+          aria-describedby={`${id}-description`}
+          onClick={() => props.onToggle(!on)}
+        >
+          <span className="settings-switch-track" aria-hidden="true">
+            <span className="settings-switch-thumb" />
+          </span>
+        </button>
+        <span className="settings-switch-state" aria-hidden="true">
+          {on ? 'On' : 'Off'}
+        </span>
+      </div>
+    </div>
+  )
+}
+
+export function Settings({ settings, facets, onChange, onExport, localOnlyError }: SettingsProps) {
   const [active, setActive] = useState<SectionId>('model')
   const [saveNote, setSaveNote] = useState('')
   const [budgetDraft, setBudgetDraft] = useState(String(settings.budget))
@@ -248,6 +350,11 @@ export function Settings({ settings, facets, onChange, onExport }: SettingsProps
     setBudgetDraft(String(settings.budget))
   }, [settings.budget])
 
+  const [backup, setBackup] = useState<{ busy: boolean; text: string | null; failed?: boolean }>({
+    busy: false,
+    text: null,
+  })
+
   const commitBudget = () => {
     const raw = budgetDraft.trim()
     if (!raw) {
@@ -271,9 +378,14 @@ export function Settings({ settings, facets, onChange, onExport }: SettingsProps
     onChange({ provider, model: nextModel })
   }
 
-  const handleExport = () => {
-    onExport()
-    flashSave('Backup exported.')
+  const handleExport = async () => {
+    setBackup({ busy: true, text: 'Copying the library…' })
+    try {
+      setBackup({ busy: false, text: await onExport() })
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      setBackup({ busy: false, text: `Backup failed: ${reason}`, failed: true })
+    }
   }
 
   const openLocalSettings = () => setActive('local')
@@ -330,12 +442,12 @@ export function Settings({ settings, facets, onChange, onExport }: SettingsProps
             )}
             <div>
               <p className="settings-callout-title">
-                {settings.localOnly ? 'Agent calls are off' : 'Agent calls wait for a batch'}
+                {settings.localOnly ? 'Agents get nothing' : 'Agents can receive previews'}
               </p>
               <p>
                 {settings.localOnly
                   ? 'Local-only mode is on. Changing the provider does not start anything.'
-                  : 'The agent may run only when you start a batch. Nothing runs in the background.'}
+                  : 'An agent you connect can ask for preview images to label.'}
               </p>
             </div>
             <button type="button" className="settings-link" onClick={openLocalSettings}>
@@ -446,7 +558,8 @@ export function Settings({ settings, facets, onChange, onExport }: SettingsProps
             <div>
               <dt>Agent input</dt>
               <dd>
-                A batch runs only after you start it. With local-only on, nothing is sent.
+                With local-only on, no previews are handed out. With it off, previews and titles
+                go to whichever model your agent uses, which may be hosted.
               </dd>
             </div>
           </dl>
@@ -459,8 +572,8 @@ export function Settings({ settings, facets, onChange, onExport }: SettingsProps
               </p>
               <p>
                 {settings.localOnly
-                  ? 'Every agent call is refused until you turn it off.'
-                  : 'Batches can run when you start them. No background work is scheduled.'}
+                  ? 'Every request for previews is refused until you turn it off.'
+                  : 'An agent you connect can ask for preview images to label.'}
               </p>
             </div>
             <button type="button" className="settings-link" onClick={openLocalSettings}>
@@ -531,32 +644,27 @@ export function Settings({ settings, facets, onChange, onExport }: SettingsProps
             ))}
           </div>
 
-          <div className="settings-switch-row">
-            <div className="settings-switch-copy">
-              <h3 id="settings-contrast-label">High contrast</h3>
-              <p id="settings-contrast-description">
-                Stronger secondary text and dividers across the app, in both themes.
-              </p>
-            </div>
-            <div className="settings-switch-control">
-              <button
-                type="button"
-                className="settings-switch"
-                role="switch"
-                aria-checked={settings.highContrast}
-                aria-labelledby="settings-contrast-label"
-                aria-describedby="settings-contrast-description"
-                onClick={() => onChange({ highContrast: !settings.highContrast })}
-              >
-                <span className="settings-switch-track" aria-hidden="true">
-                  <span className="settings-switch-thumb" />
-                </span>
-              </button>
-              <span className="settings-switch-state" aria-hidden="true">
-                {settings.highContrast ? 'On' : 'Off'}
-              </span>
-            </div>
-          </div>
+          <SwitchRow
+            id="settings-ambient"
+            label="Ambient background"
+            description="A faint white and purple glow that drifts slowly behind the map. It holds still when motion is reduced."
+            on={settings.ambient}
+            onToggle={(ambient) => onChange({ ambient })}
+          />
+          <SwitchRow
+            id="settings-corner-map"
+            label="Corner map"
+            description="A small live map at the bottom left while a page fills the window."
+            on={settings.cornerMap}
+            onToggle={(cornerMap) => onChange({ cornerMap })}
+          />
+          <SwitchRow
+            id="settings-contrast"
+            label="High contrast"
+            description="Stronger secondary text and dividers across the app, in both themes."
+            on={settings.highContrast}
+            onToggle={(highContrast) => onChange({ highContrast })}
+          />
 
           <fieldset className="settings-fieldset">
             <legend className="settings-label">Motion</legend>
@@ -596,6 +704,8 @@ export function Settings({ settings, facets, onChange, onExport }: SettingsProps
         </>
       )
     }
+
+    if (active === 'updates') return <UpdatesSection />
 
     if (active === 'depth') {
       return (
@@ -738,37 +848,46 @@ export function Settings({ settings, facets, onChange, onExport }: SettingsProps
               </span>
               <div>
                 <h3>Fovica backup</h3>
-                <p>A plain JSON file with your settings and library counts.</p>
+                <p>A full copy of your library, in a folder you choose.</p>
               </div>
             </div>
 
             <ul className="settings-backup-list">
               <li>
                 <Check size={12} weight="bold" aria-hidden="true" />
-                Settings and preferences
+                Every reference, tag and correction
               </li>
               <li>
                 <Check size={12} weight="bold" aria-hidden="true" />
-                Library counts for this device
-              </li>
-              <li data-excluded="true">
-                <X size={12} aria-hidden="true" />
                 Original files and preview images
+              </li>
+              <li>
+                <Check size={12} weight="bold" aria-hidden="true" />
+                A record of your settings and group names
               </li>
             </ul>
 
-            <button type="button" className="settings-button settings-button--primary" onClick={handleExport}>
+            <button
+              type="button"
+              className="settings-button settings-button--primary"
+              onClick={() => void handleExport()}
+              disabled={backup.busy || !isTauri()}
+            >
               <DownloadSimple size={14} aria-hidden="true" />
               Export backup
             </button>
-            <p className="settings-helper">
-              The browser writes the file to this machine. No upload is involved.
+            <p className="settings-helper" role={backup.failed ? 'alert' : 'status'}>
+              {backup.text ??
+                (isTauri()
+                  ? 'The folder includes steps to restore it. Nothing is uploaded.'
+                  : 'Open the desktop app to choose a folder.')}
             </p>
           </div>
 
           <p className="settings-fineprint">
             <Info size={12} aria-hidden="true" />
-            Keep the JSON with your local library. It is the only backup this build produces.
+            Fovica also copies the database, without files, before an update changes it, and keeps
+            the last five copies.
           </p>
         </>
       )
@@ -781,8 +900,8 @@ export function Settings({ settings, facets, onChange, onExport }: SettingsProps
             <h3 id="settings-local-toggle-label">Local-only mode</h3>
             <p id="settings-local-description">
               {settings.localOnly
-                ? 'No agent calls, no network requests. New work waits until you turn this off.'
-                : 'The agent may run only when you start a batch. Nothing runs in the background.'}
+                ? 'No previews are handed to agents. New work waits until you turn this off.'
+                : 'Previews and titles go to whichever model your agent uses, which may be hosted.'}
             </p>
           </div>
           <div className="settings-switch-control">
@@ -805,26 +924,32 @@ export function Settings({ settings, facets, onChange, onExport }: SettingsProps
           </div>
         </div>
 
+        {localOnlyError ? (
+          <p className="settings-helper" role="alert">
+            {localOnlyError}
+          </p>
+        ) : null}
+
         <dl className="settings-local-effects">
           <div>
             <dt>
               <LockSimple size={14} aria-hidden="true" />
               Agent calls
             </dt>
-            <dd>{settings.localOnly ? 'Off' : 'Allowed for batches you start'}</dd>
+            <dd>{settings.localOnly ? 'Refused' : 'Allowed'}</dd>
           </div>
           <div>
             <dt>
               <CloudSlash size={14} aria-hidden="true" />
-              Network
+              Preview images
             </dt>
-            <dd>{settings.localOnly ? 'No requests' : 'Only when you start a batch'}</dd>
+            <dd>{settings.localOnly ? 'Stay on this device' : 'Sent to your agent’s model'}</dd>
           </div>
         </dl>
 
         <p className="settings-body-copy">
-          When local-only is on, Fovica refuses every agent call and queues new work locally.
-          Turning it off does not start anything. It only allows a batch when you start one.
+          Turning local-only off does not start anything. It lets an agent you run ask for work.
+          Adding a website still loads that site, whichever way this is set.
         </p>
 
         <p className="settings-fineprint">
@@ -865,7 +990,7 @@ export function Settings({ settings, facets, onChange, onExport }: SettingsProps
     const preview = document.querySelector<HTMLElement>('.fld-main')
     if (preview) observer.observe(preview)
     return () => observer.disconnect()
-  }, [])
+  }, [settings.cornerMap])
 
   return (
     <div className="settings-shell" ref={shellRef}>

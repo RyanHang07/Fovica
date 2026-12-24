@@ -36,6 +36,87 @@
   height: 100%;
 }
 
+/* Ambient light behind the map (Settings, Map appearance): a faint white focus
+   where the map sits, inside a wide purple haze. The glows drift by transform
+   alone, so the map itself never redraws for them. */
+.fld-ambient {
+  --haze: 168 130 240;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.fld-ambient i {
+  position: absolute;
+  /* The middle of the space the library window leaves free. */
+  top: 50%;
+  left: 29%;
+  width: var(--size);
+  height: var(--size);
+  margin: calc(var(--size) / -2) 0 0 calc(var(--size) / -2);
+  border-radius: 50%;
+  /* Eased stops: no visible edge or hot centre. */
+  background: radial-gradient(
+    closest-side,
+    rgb(var(--tint) / var(--glow)),
+    rgb(var(--tint) / calc(var(--glow) * 0.7)) 28%,
+    rgb(var(--tint) / calc(var(--glow) * 0.28)) 58%,
+    rgb(var(--tint) / calc(var(--glow) * 0.07)) 82%,
+    rgb(var(--tint) / 0)
+  );
+  will-change: transform;
+  animation: fld-drift 46s ease-in-out infinite alternate;
+}
+
+.fld-ambient i:nth-child(1) {
+  --size: 130vmax;
+  --tint: var(--haze);
+  --glow: 0.06;
+  animation-duration: 74s;
+}
+
+.fld-ambient i:nth-child(2) {
+  --size: 80vmax;
+  --tint: var(--haze);
+  --glow: 0.035;
+  animation-duration: 62s;
+  animation-direction: alternate-reverse;
+}
+
+.fld-ambient i:nth-child(3) {
+  --size: 70vmax;
+  --tint: 255 255 255;
+  --glow: 0.014;
+}
+
+/* A little grain keeps the dark gradients from showing bands. */
+.fld-ambient::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 1 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+  opacity: 0.035;
+}
+
+@keyframes fld-drift {
+  from {
+    transform: translate3d(-4vmax, -2.5vmax, 0) scale(1);
+  }
+  to {
+    transform: translate3d(4vmax, 3vmax, 0) scale(1.1);
+  }
+}
+
+:root[data-reduced-motion] .fld-ambient i {
+  animation: none;
+}
+
+/* Out of sight or too small to matter. */
+.fv-app--field.is-expanded .fld-ambient {
+  display: none;
+}
+
 .fld-vignette {
   position: absolute;
   inset: 0;
@@ -649,7 +730,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   opacity: 0;
-  transform: translateY(4px);
+  /* Slide in from inside the tile; a downward offset extends the scrollable
+     overflow box by 4 px under `overflow: hidden`. */
+  transform: translateY(-4px);
   transition:
     opacity var(--dur-micro) var(--ease-out),
     transform var(--dur-micro) var(--ease-out);
@@ -674,6 +757,21 @@
 .fld-tile:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+
+/* A capture that looks broken: kept, but out of answers until approved. */
+.fld-tile-suspect {
+  position: absolute;
+  z-index: 2;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
 }
 
 /* Picking references for a batch change: a check in the corner of each tile. */
@@ -742,6 +840,11 @@
 .fld-panel-empty button:hover {
   border-color: var(--signal);
   color: var(--ink);
+}
+
+/* The box has its own clear button. */
+.fld-nav-search input::-webkit-search-cancel-button {
+  display: none;
 }
 
 /* ---- right UI navbar ------------------------------------------------------ */
@@ -823,7 +926,7 @@
 .fld-nav-tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 8px;
 }
 
 .fld-nav-tab {
@@ -1285,8 +1388,10 @@
 
 /* ---- takeover ------------------------------------------------------------ */
 
-/* The window and the map are the two moving parts of the takeover. The view
-   transition snapshots both, morphs their boxes, and cross-fades the rest. */
+/* Opening a page: the old contents clear (120ms), the empty window grows across
+   the map (400ms), then its new contents rise in one by one (lib/entrance.ts).
+   Leaving runs the same way. The map keeps still underneath, and its corner
+   preview is a separate part that arrives once the window is in place. */
 .fld-panel {
   view-transition-name: fld-panel;
 }
@@ -1295,31 +1400,82 @@
   view-transition-name: fld-map;
 }
 
-::view-transition-group(fld-panel),
+.fv-app--field.is-expanded .fld-main {
+  view-transition-name: fld-corner;
+}
+
+.fld-hud {
+  view-transition-name: fld-hud;
+}
+
 ::view-transition-group(fld-map) {
-  animation-duration: 480ms;
-  animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  z-index: 1;
+}
+
+::view-transition-group(fld-hud) {
+  z-index: 2;
+}
+
+::view-transition-group(fld-panel) {
+  z-index: 3;
+  overflow: clip;
+  border-radius: 13px;
+  /* Solid while empty, so the map never shows through. */
+  background: var(--surface-2);
+  /* The outline belongs to the moving box; the snapshots' own is cut off. */
+  box-shadow:
+    inset 0 0 0 1px var(--line-strong),
+    var(--field-shadow);
+  animation-duration: 400ms;
+  animation-delay: 100ms;
+  animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+::view-transition-group(fld-corner) {
+  z-index: 4;
 }
 
 ::view-transition-old(fld-panel),
 ::view-transition-new(fld-panel) {
-  /* Content changes inside the window: fade the old body out quickly and the
-     new one in over the move, instead of stretching one into the other. */
-  height: 100%;
-  object-fit: cover;
-  object-position: top left;
+  /* At their own size, pinned to the moving edge: they slide with it instead
+     of stretching. */
+  inline-size: auto;
+  block-size: auto;
+  clip-path: inset(2px round 11px);
 }
 
+/* The old contents lie on top and clear away. What is under them starts as the
+   bare window: its contents are held back until it has grown. */
 ::view-transition-old(fld-panel) {
-  animation: fld-vt-out 160ms ease-out both;
+  z-index: 1;
+  animation: fld-vt-out 120ms ease-out both;
 }
 
 ::view-transition-new(fld-panel) {
-  animation: fld-vt-in 300ms 120ms ease-out both;
+  animation: none;
+}
+
+/* The map is only ever covered or uncovered. */
+::view-transition-old(fld-map) {
+  animation: fld-vt-hold 500ms both;
+}
+
+::view-transition-new(fld-map) {
+  animation: none;
+}
+
+::view-transition-old(fld-corner) {
+  animation: fld-vt-out 120ms ease-out both;
+}
+
+::view-transition-new(fld-corner) {
+  animation: fld-vt-corner 240ms 460ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 ::view-transition-old(root),
-::view-transition-new(root) {
+::view-transition-new(root),
+::view-transition-old(fld-hud),
+::view-transition-new(fld-hud) {
   animation-duration: 200ms;
 }
 
@@ -1329,9 +1485,17 @@
   }
 }
 
-@keyframes fld-vt-in {
+@keyframes fld-vt-hold {
+  from,
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes fld-vt-corner {
   from {
     opacity: 0;
+    transform: translateY(16px);
   }
 }
 
@@ -1369,9 +1533,18 @@
   visibility: hidden;
 }
 
+/* Turned off in Settings. */
+.fv-app--field.is-expanded.is-cornerless .fld-main {
+  visibility: hidden;
+}
+
 /* The page body keeps clear of the corner preview. */
 .fv-app--field.is-expanded .fld-page-scroll {
   padding-bottom: 210px;
+}
+
+.fv-app--field.is-expanded.is-cornerless .fld-page-scroll {
+  padding-bottom: var(--space-6);
 }
 
 .fld-preview-return {

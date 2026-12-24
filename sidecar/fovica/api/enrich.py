@@ -11,8 +11,11 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from ..enrich import images, service
+from ..settings import local_only
 
 router = APIRouter()
+
+LOCAL_ONLY_DETAIL = "local_only: Local-only mode is on, so no previews are handed out"
 
 
 class NextRequest(BaseModel):
@@ -39,6 +42,9 @@ def enrich_status(request: Request):
 
 @router.post("/enrich/next")
 def enrich_next(request: Request, body: NextRequest):
+    # The one place previews leave the sidecar for an agent.
+    if local_only(request.app.state.db):
+        raise HTTPException(status_code=403, detail=LOCAL_ONLY_DETAIL)
     cfg = request.app.state.cfg
     payload = service.next_batch(
         request.app.state.db, body.session_id, cfg.library_path
@@ -64,8 +70,8 @@ def enrich_next(request: Request, body: NextRequest):
                 "job_id": job["job_id"],
                 "asset_id": job["asset_id"],
                 "image_index": len(encoded),
-                "label": next(
-                    (item["label"] for item in batch["jobs"] if item["job_id"] == job["job_id"]),
+                "untrusted_label": next(
+                    (item["untrusted_label"] for item in batch["jobs"] if item["job_id"] == job["job_id"]),
                     "",
                 ),
                 "kind": batch.get("kind") or "",

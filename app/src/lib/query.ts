@@ -25,8 +25,8 @@ const ALIASES: Array<{ phrase: string; facet: FacetName; value: string }> = [
   { phrase: 'typeface', facet: 'format', value: 'type_specimen' },
   { phrase: 'web', facet: 'format', value: 'website' },
   { phrase: 'webpage', facet: 'format', value: 'website' },
-  { phrase: 'hero', facet: 'composition', value: 'hero' },
-  { phrase: 'heroes', facet: 'composition', value: 'hero' },
+  { phrase: 'hero', facet: 'format', value: 'website' },
+  { phrase: 'heroes', facet: 'format', value: 'website' },
   { phrase: 'editorial', facet: 'format', value: 'editorial_page' },
   { phrase: 'magazine', facet: 'format', value: 'magazine_cover' },
   { phrase: 'cover', facet: 'format', value: 'book_cover' },
@@ -108,7 +108,8 @@ export function parseQuery(query: string): { normalised: string; slots: FacetSlo
 
   FACET_DEFS.forEach((facet) => {
     facet.values
-      .slice()
+      // Every website is a hero, so the alias for it means websites.
+      .filter((value) => facet.name !== 'composition' || value.value !== 'hero')
       .sort((a, b) => b.label.length - a.label.length)
       .forEach((value) => {
         const forms = new Set([
@@ -145,7 +146,7 @@ function slotMatchCount(asset: Asset, slots: FacetSlot[]): number {
 
 function summaryHits(asset: Asset, terms: string[]): number {
   if (!terms.length) return 0
-  const haystack = `${asset.label} ${asset.regionName} ${asset.summary} ${FACET_NAMES.map((facet) =>
+  const haystack = `${asset.label} ${asset.originalLabel ?? ''} ${asset.regionName} ${asset.summary} ${FACET_NAMES.map((facet) =>
     asset.facets[facet].map((value) => valueLabel(facet, value)).join(' '),
   ).join(' ')}`.toLowerCase()
   return terms.reduce((total, term) => total + (haystack.includes(term) ? 1 : 0), 0)

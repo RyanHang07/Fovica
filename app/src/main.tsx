@@ -9,6 +9,7 @@ import '@fontsource/noto-sans/600.css'
 import '@fontsource/noto-sans/700.css'
 import './styles/app.css'
 import App from './App.tsx'
+import { ErrorBoundary } from './lib/ErrorBoundary'
 import { MapStateProvider } from './state/MapState.tsx'
 // No page-level smooth scroll. The window never scrolls (the shell is a fixed
 // grid), so a global Lenis only swallowed wheel events and froze every inner
@@ -31,10 +32,12 @@ void initSidecar(() => {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <MapStateProvider>
-        <App />
-      </MapStateProvider>
-    </QueryClientProvider>
+    <ErrorBoundary>
+      <QueryClientProvider client={queryClient}>
+        <MapStateProvider>
+          <App />
+        </MapStateProvider>
+      </QueryClientProvider>
+    </ErrorBoundary>
   </StrictMode>,
 )

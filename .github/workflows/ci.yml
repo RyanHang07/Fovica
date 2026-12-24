@@ -41,11 +41,9 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-          cache-dependency-path: sidecar/requirements.txt
-      # CPU-only torch keeps the install small; the rest are the sidecar's
-      # declared dependencies plus the test runner.
-      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
-      - run: pip install -r requirements.txt numpy pypdfium2 "pytest>=8" httpx
+          cache-dependency-path: sidecar/requirements.lock
+      - run: pip install -r requirements.lock -e ".[test]"
+      - run: python -m playwright install --with-deps chromium
       - run: python -m pytest -q
 
   e2e:

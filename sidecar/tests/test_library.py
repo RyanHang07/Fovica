@@ -99,7 +99,7 @@ def test_migration_links_a_legacy_assets_table(tmp_path):
 def no_clip(monkeypatch):
     # Import mechanics do not need a model download. The embedding path is
     # exercised by the runtime, not by these persistence tests.
-    monkeypatch.setattr("fovica.ingest.image.embed_image", lambda _path: None)
+    monkeypatch.setattr("fovica.ingest.image.embed_image", lambda _path: b"\x01" * 512)
 
 
 def test_same_content_dedupes_and_merges_sources(tmp_path, monkeypatch):

@@ -10,10 +10,15 @@ shell/src-tauri/target/
 
 # Python
 .venv/
+.venv-export/
 __pycache__/
 *.py[cod]
 .pytest_cache/
 .ruff_cache/
+*.egg-info/
+
+# CLIP files, about 360 MB, written by sidecar/tools/export_clip.py
+sidecar/models/
 
 # Local library data — never committed
 library/
@@ -36,8 +41,13 @@ Thumbs.db
 # Local planning exports (session dumps, not source)
 docs/planning-visual-design-knowledge-graph.json
 
+# Sourcing run data: the allowlist and wrappers are source, the queue is the
+# reviewed record, but state and backups are local to this machine.
+sourcing/backups/
+sourcing/queue-state.json
+
 # Audit run data (DB copies, traces, screenshots)
-audit/.work/
+audit/.work*/
 audit/artifacts/
 
 # Graphify's local knowledge-graph output (regenerate with `graphify extract`)
@@ -45,6 +55,9 @@ graphify-out/
 
 # Secrets and local environment files
 .env*
+
+# OpenCode setup, holds paths of this computer
+/opencode.json
 
 # Playwright output
 test-results/

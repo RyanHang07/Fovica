@@ -1,0 +1,155 @@
+{
+  "version": 1,
+  "updated_at": "2026-12-18",
+  "notes": [
+    "Decision 2: the harvester is allowlist-gated. A platform runs only when its entry has enabled=true, a recorded terms_checked_at, a terms_finding and explicit link rules.",
+    "Decision 7: free sources only. Mobbin, Refero and Dribbble are deliberately absent, not merely disabled.",
+    "Land-book, Lapa Ninja, Minimal Gallery, CSSDA and FWA stay manual-only because their terms bar collection or could not be read.",
+    "SiteInspire, Httpster, Awwwards, Recent, Hoverstat and Best Website Gallery were reviewed on 2026-12-17 and enabled. Awwwards, Recent, Hoverstat and Best Website Gallery selectors were verified against the live DOM on 2026-12-18; SiteInspire and Httpster selectors come from page text and should be verified in the DOM before a bulk run.",
+    "Awwwards robots.txt blocks /websites/? query URLs, so only page 1 is read. Httpster explicitly lists /page/2/ and /page/3/ up to its 50-link cap. Recent links live on /i/ detail pages, so each queued link costs one detail-page fetch. Hoverstat's archive renders 72 feature cards with outbound target links; its Load more button is not followed. Best Website Gallery reads page 1 of /sites (35 target links); later pages are not fetched."
+  ],
+  "platforms": {
+    "awwwards": {
+      "enabled": true,
+      "terms_checked_at": "2026-12-17",
+      "terms_finding": "Terms reviewed 2026-12-17 don't bar automated reading; reuse needs permission, so links only. robots.txt allows /websites/ page 1 only (query URLs blocked). No crawl-delay.",
+      "listing_url": "https://www.awwwards.com/websites/",
+      "mode": "cards",
+      "card_pattern": "(?s)<div class=\"card-site js-container-figure\">.*?</figure>",
+      "listing_pattern": "href=\"(/sites/[^\"]+)\"",
+      "target_pattern": "href=\"(https?://(?![^\"]*awwwards\\.com)[^\"]+)\"",
+      "title_pattern": "alt=\"([^\"]+)\"",
+      "collector_status": "enabled - cards mode; DOM selectors verified 2026-12-18; page 1 only",
+      "delay_seconds": 5,
+      "max_links": 30,
+      "priority": 1,
+      "tags_hint": ["awards"]
+    },
+    "recent": {
+      "enabled": true,
+      "terms_checked_at": "2026-12-17",
+      "terms_finding": "No terms page as of 2026-12-17. robots.txt allows generic crawlers with content signal use=reference, ai-train=no. Outbound links live on /i/ detail pages; strip ?ref= params.",
+      "listing_url": "https://recent.design/websites",
+      "mode": "detail",
+      "detail_pattern": "^/i/[^/?#]+",
+      "target_pattern": "^https?://(?![^/]*recent\\.design)[^#]+",
+      "collector_status": "enabled - detail mode; DOM selectors verified 2026-12-18; each link costs a detail fetch",
+      "delay_seconds": 5,
+      "max_links": 20,
+      "priority": 2,
+      "tags_hint": ["motion"]
+    },
+    "siteinspire": {
+      "enabled": true,
+      "terms_checked_at": "2026-12-17",
+      "terms_finding": "No terms page as of 2026-12-17. robots.txt allows /websites and /websites/page/N for generic crawlers, blocks Scrapy and AI bots by name. Outbound links carry ?ref=siteinspire.",
+      "listing_url": "https://www.siteinspire.com/websites",
+      "mode": "links",
+      "target_pattern": "^https?://(?![^/]*(?:mobbin\\.com|siteinspire\\.com))[^#]*[?&]ref=siteinspire(?:[&#]|$)",
+      "collector_status": "enabled - links mode; selectors from page text, verify in the DOM before a bulk run",
+      "delay_seconds": 5,
+      "max_links": 50,
+      "priority": 2,
+      "tags_hint": ["editorial"]
+    },
+    "httpster": {
+      "enabled": true,
+      "terms_checked_at": "2026-12-17",
+      "terms_finding": "No terms page as of 2026-12-17. robots.txt unreadable on review; returned 404 on 2026-12-18 (no rules). Outbound 'Visit' links carry ?ref=httpster.net.",
+      "listing_url": "https://httpster.net/",
+      "extra_listing_urls": [
+        "https://httpster.net/page/2/",
+        "https://httpster.net/page/3/"
+      ],
+      "mode": "links",
+      "target_pattern": "^https?://(?![^/]*mobbin\\.com)[^#]*[?&]ref=httpster\\.net(?:[&#]|$)",
+      "collector_status": "enabled - links mode; pages 1-3 up to 50-link cap; skip Mobbin ad; verify selectors in the DOM before a bulk run",
+      "delay_seconds": 5,
+      "max_links": 50,
+      "priority": 2,
+      "tags_hint": ["curated"]
+    },
+    "hoverstat": {
+      "enabled": true,
+      "terms_checked_at": "2026-12-17",
+      "terms_finding": "No terms page as of 2026-12-17; only a privacy policy. robots.txt returns 404 (no rules). Outbound target links sit beside each feature card with rel=noopener.",
+      "listing_url": "https://hoverstat.es/archive/",
+      "mode": "cards",
+      "card_pattern": "(?s)<figure class=\"feature\">.*?</figure>",
+      "listing_pattern": "href=\"(/features/[^\"]+)\"",
+      "target_pattern": "href=\"(https?://[^\"]+)\"",
+      "title_pattern": "class=\"link truncate\">([^<]+)</a>",
+      "collector_status": "enabled - cards mode; DOM selectors verified 2026-12-18; static archive page, 72 cards",
+      "delay_seconds": 5,
+      "max_links": 72,
+      "priority": 2,
+      "tags_hint": ["experimental", "interactive"]
+    },
+    "bestwebsite": {
+      "enabled": true,
+      "terms_checked_at": "2026-12-17",
+      "terms_finding": "No terms page as of 2026-12-17; only a legal notice and privacy policy. robots.txt allows all except /cpresources/, /vendor/ and /cache/. Outbound target links sit on /sites article cards.",
+      "listing_url": "https://bestwebsite.gallery/sites",
+      "mode": "cards",
+      "card_pattern": "(?s)<article\\b.*?</article>",
+      "listing_pattern": "href=\"(/sites/[^\"]+)\"",
+      "target_pattern": "href=\"(https?://(?![^\"]*bestwebsite\\.gallery)[^\"]+)\"",
+      "title_pattern": "<h2[^>]*>([^<]+)</h2>",
+      "collector_status": "enabled - cards mode; DOM selectors verified 2026-12-18; page 1 only, 35 target links",
+      "delay_seconds": 5,
+      "max_links": 36,
+      "priority": 2,
+      "tags_hint": ["curated"]
+    },
+    "cssda": {
+      "enabled": false,
+      "terms_checked_at": "2026-12-17",
+      "terms_finding": "Terms (2026-12-17) bar copying content and data without permission. Manual-only.",
+      "listing_url": "https://www.cssdesignawards.com/",
+      "mode": null,
+      "collector_status": "none - terms bar automated collection",
+      "priority": 3,
+      "tags_hint": ["awards"]
+    },
+    "fwa": {
+      "enabled": false,
+      "terms_checked_at": "2026-12-17",
+      "terms_finding": "Terms body not readable on 2026-12-17 (script-rendered). Manual-only until reviewed in a browser.",
+      "listing_url": "https://thefwa.com/",
+      "mode": null,
+      "collector_status": "none - terms body unreadable; manual-only until reviewed in a browser",
+      "priority": 3,
+      "tags_hint": ["awards", "motion"]
+    },
+    "landbook": {
+      "enabled": false,
+      "terms_checked_at": null,
+      "terms_finding": "ToS bars bots, crawlers and scrapers; the site is Cloudflare-protected. Manual shortlist only.",
+      "listing_url": "https://land-book.com/",
+      "mode": null,
+      "collector_status": "none - terms bar automated collection",
+      "priority": 3,
+      "tags_hint": ["landing-pages"]
+    },
+    "lapa": {
+      "enabled": false,
+      "terms_checked_at": null,
+      "terms_finding": "Policy bars scraping, bulk download and redistribution. Manual shortlist only.",
+      "listing_url": "https://www.lapa.ninja/",
+      "mode": null,
+      "collector_status": "none - terms bar automated collection",
+      "priority": 3,
+      "tags_hint": ["landing-pages"]
+    },
+    "minimal": {
+      "enabled": false,
+      "terms_checked_at": null,
+      "terms_finding": "Legal page permits personal viewing and bookmarking only; bars scraping and bulk downloading. Manual shortlist only.",
+      "listing_url": "https://minimal.gallery/",
+      "mode": null,
+      "collector_status": "none - terms bar automated collection",
+      "priority": 3,
+      "tags_hint": ["minimal"]
+    }
+  }
+}

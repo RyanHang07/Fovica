@@ -1,5 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
 
+// These tests are about the sample library. A sidecar left running on this
+// computer must not answer them, and they must never write to it.
+test.beforeEach(({ page }) => page.route('http://127.0.0.1:8765/**', (route) => route.abort()))
+
 /** The scene lives on the dev build (`window.__fieldScene`). */
 async function scene(page: Page) {
   return page.evaluate(() => (window as unknown as { __fieldScene: any }).__fieldScene)
@@ -71,7 +75,7 @@ async function widthOf(page: Page, selector: string) {
   return page.locator(selector).evaluate((el) => el.getBoundingClientRect().width)
 }
 
-for (const tab of ['Library', 'Clusters', 'Upload', 'Approve', 'Audit']) {
+for (const tab of ['Library', 'Clusters', 'Upload', 'Audit']) {
   test(`takeover: ${tab} expands the window and shrinks the map to the corner`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto('/')
@@ -137,6 +141,112 @@ test('takeover: an open reference hides the corner map, closing it brings the ma
   await expect(page.locator('.fld-main')).toBeVisible()
 })
 
+test('takeover: the contents clear, the empty window moves over a still map, then the new ones arrive', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.goto('/')
+  await waitForMap(page)
+  // Stop the slide halfway and read it.
+  const halfway = (tab: string) =>
+    page.evaluate(async (name) => {
+      const original = document.startViewTransition.bind(document)
+      let running: ViewTransition | undefined
+      document.startViewTransition = ((run: () => void) => (running = original(run))) as never
+      const button = [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find(
+        (el) => el.textContent?.trim() === name,
+      )
+      button?.click()
+      document.startViewTransition = original
+      await running!.ready
+      const seek = (ms: number) => {
+        for (const animation of document.getAnimations()) {
+          animation.pause()
+          animation.currentTime = ms
+        }
+      }
+      const shown = () =>
+        [...document.querySelectorAll('.fld-panel .fld-tile, .fld-panel .fld-nav-tab')]
+          .filter((el) => el.getBoundingClientRect().top < window.innerHeight)
+          .map((el) => Number(getComputedStyle(el).opacity))
+      const part = (pseudo: string) => getComputedStyle(document.documentElement, pseudo)
+      seek(100)
+      const cleared = {
+        width: parseFloat(part('::view-transition-group(fld-panel)').width),
+        old: Number(part('::view-transition-old(fld-panel)').opacity),
+      }
+      seek(500)
+      const staggered = shown()
+      seek(170)
+      const read = {
+        cleared,
+        staggered,
+        empty: shown(),
+        width: parseFloat(part('::view-transition-group(fld-panel)').width),
+        contents: parseFloat(part('::view-transition-new(fld-panel)').width),
+        backing: part('::view-transition-group(fld-panel)').backgroundColor,
+        map: parseFloat(part('::view-transition-group(fld-map)').width),
+        screen: window.innerWidth,
+      }
+      running!.skipTransition()
+      await running!.finished
+      for (const animation of document.getAnimations()) animation.play()
+      return read
+    }, tab)
+  const wide = 1440 - 40
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const home = await widthOf(page, '.fld-panel')
+  for (const tab of ['Library', 'Search']) {
+    const read = await halfway(tab)
+    // Cleared before it moves, empty while it moves, then one after another.
+    expect(read.cleared.old).toBeLessThan(0.1)
+    expect(Math.abs(read.cleared.width - (tab === 'Library' ? home : wide))).toBeLessThan(2)
+    expect(read.empty.length).toBeGreaterThan(10)
+    expect(Math.max(...read.empty)).toBe(0)
+    expect(Math.max(...read.staggered)).toBeGreaterThan(0.3)
+    expect(Math.min(...read.staggered)).toBe(0)
+    expect(read.width).toBeGreaterThan(home + 20)
+    expect(read.width).toBeLessThan(read.screen - 60)
+    expect(read.map).toBe(read.screen)
+    expect(Math.abs(read.contents - (tab === 'Library' ? wide : home))).toBeLessThan(2)
+    expect(read.backing).not.toBe('rgba(0, 0, 0, 0)')
+    await expect
+      .poll(() =>
+        page
+          .locator('.fld-panel .fld-tile, .fld-panel .fld-nav-tab')
+          .evaluateAll((all) => all.every((el) => getComputedStyle(el).opacity === '1')),
+      )
+      .toBe(true)
+  }
+})
+
+test('settings: the corner map and the ambient background switch on and off, and are remembered', async ({
+  page,
+}) => {
+  await page.goto('/')
+  await waitForMap(page)
+  await expect(page.locator('.fld-ambient')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Menu' }).click()
+  await page.getByRole('menuitem', { name: 'Settings' }).click()
+  await page.getByRole('button', { name: 'Map appearance' }).click()
+  await expect(page.locator('.fld-main')).toBeVisible()
+
+  const corner = page.getByRole('switch', { name: 'Corner map' })
+  await expect(corner).toHaveAttribute('aria-checked', 'true')
+  await corner.click()
+  await expect(page.locator('.fld-main')).toBeHidden()
+  await page.getByRole('switch', { name: 'Ambient background' }).click()
+
+  // Still so on the other pages and after a restart; the map itself is back at home.
+  await page.reload()
+  await waitForMap(page)
+  await expect(page.locator('.fld-ambient')).toBeVisible()
+  await page.getByRole('tab', { name: 'Library' }).click()
+  await expect(page.locator('.fv-app.is-expanded')).toHaveCount(1)
+  await expect(page.locator('.fld-main')).toBeHidden()
+  await page.locator('.fld-back').click()
+  await expect(page.locator('.fld-main')).toBeVisible()
+  await expect(page.locator('.fld-canvas')).toBeVisible()
+})
+
 test('takeover: reduced motion switches pages without a view transition', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/')
@@ -186,11 +296,19 @@ test('library: sort and type filters re-order and narrow the wide mosaic', async
   await page.getByRole('tab', { name: 'Library' }).click()
   const tiles = page.locator('.fld-grid--wide .fld-tile')
   await expect(tiles).toHaveCount(120)
-  await page.locator('.fld-sort').getByRole('button', { name: 'Recent' }).click()
-  await expect(page.locator('.fld-sort').getByRole('button', { name: 'Recent' })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  )
+  // Latest first until another order is picked, which then survives a restart.
+  const sort = (name: string) => page.locator('.fld-sort').getByRole('button', { name })
+  await expect(sort('Latest')).toHaveAttribute('aria-pressed', 'true')
+  const latest = await tiles.first().getAttribute('aria-label')
+  await sort('Relevant').click()
+  await expect(sort('Relevant')).toHaveAttribute('aria-pressed', 'true')
+  expect(await tiles.first().getAttribute('aria-label')).not.toBe(latest)
+  await page.reload()
+  await waitForMap(page)
+  await page.getByRole('tab', { name: 'Library' }).click()
+  await expect(sort('Relevant')).toHaveAttribute('aria-pressed', 'true')
+  await sort('Latest').click()
+  await expect(tiles.first()).toHaveAttribute('aria-label', latest ?? '')
   await page.locator('.fld-page-bar').getByRole('button', { name: 'Fonts' }).click()
   const fonts = await tiles.count()
   expect(fonts).toBeGreaterThan(0)
@@ -220,7 +338,7 @@ test('library: status filter narrows by import status', async ({ page }) => {
   await expect(tiles).toHaveCount(120)
 })
 
-test('clusters: a section per group, clicking lights it, renaming persists', async ({ page }) => {
+test('clusters: clicking a group answers it, and its title renames it for good', async ({ page }) => {
   await page.goto('/')
   await waitForMap(page)
 
@@ -231,13 +349,30 @@ test('clusters: a section per group, clicking lights it, renaming persists', asy
   const original = (await name.textContent())?.trim() ?? ''
   await name.click()
   await expect(page.locator('.fld-status-name')).toHaveText(original, { timeout: 10000 })
-  await expect(page.locator('.fld-cluster.is-lit')).toHaveCount(1)
 
-  await name.dblclick()
+  // Escape leaves the name alone; Enter keeps the new one.
+  const title = page.locator('.ans-title-button')
+  await expect(title).toHaveText(original)
+  const count = await page.locator('.fld-status-count').textContent()
+  await title.click()
   const input = page.locator('.fld-cluster-rename')
+  await input.fill('Not this')
+  await input.press('Escape')
+  await expect(title).toHaveText(original)
+  await title.click()
   await input.fill('Renamed group')
   await input.press('Enter')
-  await expect(page.locator('.fld-cluster-name', { hasText: 'Renamed group' })).toHaveCount(1)
+  await expect(title).toHaveText('Renamed group')
+  await expect(page.locator('.fld-status-name')).toHaveText('Renamed group')
+
+  // Asking for the new name finds the same group.
+  await page.getByRole('tab', { name: 'Clusters' }).click()
+  const renamed = page.locator('.fld-cluster-name', { hasText: 'Renamed group' })
+  await expect(renamed).toHaveCount(1)
+  await expect(page.locator('.fld-cluster.is-lit')).toHaveCount(1)
+  await renamed.click()
+  await expect(title).toHaveText('Renamed group')
+  await expect(page.locator('.fld-status-count')).toHaveText(count ?? '')
   await page.reload()
   await waitForMap(page)
   await page.getByRole('tab', { name: 'Clusters' }).click()
@@ -245,15 +380,180 @@ test('clusters: a section per group, clicking lights it, renaming persists', asy
   await page.evaluate(() => localStorage.removeItem('fovica.cluster-names.v1'))
 })
 
-test('approve: the review queue accepts an item', async ({ page }) => {
+async function openApprove(page: Page) {
   await page.goto('/')
   await waitForMap(page)
-
   await page.getByRole('tab', { name: 'Approve' }).click()
-  const first = page.locator('.review-row').first()
-  await expect(first).toBeVisible()
-  await first.locator('.review-action--accept').click()
-  await expect(page.locator('.review-row[data-state="accepted"]').first()).toBeAttached()
+  const title = page.getByRole('textbox', { name: 'Title' })
+  await expect(title).toBeVisible()
+  // The picture needs the room, so the corner map steps aside.
+  await expect(page.locator('.fld-main')).toBeHidden()
+  return title
+}
+
+test('approve: Enter checks a reference, and every step can be undone', async ({ page }) => {
+  const title = await openApprove(page)
+  const count = page.locator('.review-count')
+  const claims = page.locator('.asset-claim')
+  await expect(count).toHaveText('0 of 120 approved')
+  await page.getByRole('button', { name: /^Unsure tags/ }).click()
+  await page.locator('.review-count').click()
+  const first = await title.inputValue()
+
+  // A adds the unsure tag, and the reference stays until Enter.
+  await expect(claims).toHaveCount(1)
+  const tag = (await page.locator('.asset-claim-label').innerText()).replace('?', '').trim()
+  const chip = page.locator('.asset-tag-chip', { hasText: new RegExp(`^${tag}$`) })
+  await expect(chip).toHaveCount(0)
+  await page.keyboard.press('a')
+  await expect(claims).toHaveCount(0)
+  await expect(chip).toHaveCount(1)
+  await expect(title).toHaveValue(first)
+
+  await page.keyboard.press('Enter')
+  await expect(count).toHaveText('1 of 120 approved')
+  await expect(title).not.toHaveValue(first)
+  await expect(title).toHaveCount(1)
+
+  // Checking settles what was left open on the next one.
+  await expect(claims).toHaveCount(1)
+  const second = await title.inputValue()
+  await page.keyboard.press('Enter')
+  await expect(count).toHaveText('2 of 120 approved')
+
+  await page.keyboard.press('Control+z')
+  await expect(count).toHaveText('1 of 120 approved')
+  await expect(title).toHaveValue(second)
+  await expect(claims).toHaveCount(1)
+  await page.keyboard.press('Control+z')
+  await expect(title).toHaveValue(first)
+  await page.keyboard.press('Control+z')
+  await expect(count).toHaveText('0 of 120 approved')
+  await expect(claims).toHaveCount(1)
+  await expect(chip).toHaveCount(0)
+})
+
+test('approve: Enter checks after a mouse click, and a button reached with Tab keeps it', async ({ page }) => {
+  const title = await openApprove(page)
+  const count = page.locator('.review-count')
+  const skip = page.getByRole('button', { name: 'Skip to the next reference' })
+
+  // Straight after the click on the Approve tab.
+  await page.keyboard.press('Enter')
+  await expect(count).toHaveText('1 of 120 approved')
+
+  // After the mouse skips one, and after it picks a list.
+  await skip.click()
+  await page.keyboard.press('Enter')
+  await expect(count).toHaveText('2 of 120 approved')
+  await page.getByRole('button', { name: /^Unsure tags/ }).click()
+  await page.keyboard.press('Enter')
+  await expect(count).toHaveText('3 of 120 approved')
+  await page.getByRole('button', { name: /^To approve/ }).click()
+
+  // The button's own Enter checks once, not twice.
+  await page.locator('.review-done').click()
+  await expect(count).toHaveText('4 of 120 approved')
+  await page.keyboard.press('Enter')
+  await expect(count).toHaveText('5 of 120 approved')
+
+  // After a look at the details.
+  await page.getByRole('button', { name: 'Details' }).click()
+  await expect(count).toBeHidden()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.review-stage')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(count).toHaveText('6 of 120 approved')
+
+  // Reached with Tab, Skip skips.
+  await page.getByRole('button', { name: 'Previous reference' }).focus()
+  await page.keyboard.press('Tab')
+  await expect(skip).toBeFocused()
+  const name = await title.inputValue()
+  await page.keyboard.press('Enter')
+  await expect(title).not.toHaveValue(name)
+  await expect(count).toHaveText('6 of 120 approved')
+})
+
+test('approve: references slide past, and quick steps never wait', async ({ page }) => {
+  const title = await openApprove(page)
+  await page.locator('.review-count').click()
+  const first = await title.inputValue()
+  /** Press a key and read the start of the new picture's slide in the same task. */
+  const slide = (key: string) =>
+    page.evaluate(async (pressed) => {
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: pressed, bubbles: true, cancelable: true }))
+      await new Promise((done) => setTimeout(done))
+      const [animation] = document.querySelector('.review-picture img')!.getAnimations()
+      const frames = (animation?.effect as KeyframeEffect | undefined)?.getKeyframes()
+      return { from: frames?.[0].transform, leaving: document.querySelectorAll('.review-leaving').length }
+    }, key)
+
+  expect(await slide('ArrowRight')).toEqual({ from: 'translateX(40px)', leaving: 1 })
+  expect(await slide('ArrowLeft')).toEqual({ from: 'translateX(-40px)', leaving: 1 })
+  await expect(title).toHaveValue(first)
+  await expect(page.locator('.review-leaving')).toHaveCount(0)
+
+  // Five quick steps land on the fifth, with one picture left.
+  for (let step = 0; step < 5; step += 1) await page.keyboard.press('ArrowRight')
+  await expect(title).not.toHaveValue(first)
+  for (let step = 0; step < 5; step += 1) await page.keyboard.press('ArrowLeft')
+  await expect(title).toHaveValue(first)
+  await expect(page.locator('.review-picture img')).toHaveCount(1)
+
+  // Reduced motion keeps the fade and drops the movement.
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.reload()
+  await waitForMap(page)
+  await page.getByRole('tab', { name: 'Approve' }).click()
+  await expect(title).toBeVisible()
+  expect((await slide('ArrowRight')).from).toBe('none')
+})
+
+test('approve: a full facet names the tag it swaps, and R leaves a tag out', async ({ page }) => {
+  const title = await openApprove(page)
+  await page.getByRole('button', { name: /^Unsure tags/ }).click()
+  await page.locator('.review-count').click()
+  const swap = page.locator('.asset-claim-note', { hasText: 'replaces' })
+  for (let step = 0; step < 7 && !(await swap.count()); step += 1) await page.keyboard.press('ArrowRight')
+  await expect(swap).toHaveCount(1)
+  const old = (await swap.innerText()).split('replaces ')[1]
+  await expect(page.locator('.asset-tag-chip', { hasText: old })).toHaveCount(1)
+  await page.keyboard.press('a')
+  await expect(page.locator('.asset-tag-chip', { hasText: old })).toHaveCount(0)
+
+  const name = await title.inputValue()
+  await page.keyboard.press('ArrowRight')
+  await expect(title).not.toHaveValue(name)
+  const tags = await page.locator('.asset-tag-chip').allInnerTexts()
+  await page.keyboard.press('r')
+  await expect(page.locator('.asset-claim')).toHaveCount(0)
+  expect(await page.locator('.asset-tag-chip').allInnerTexts()).toEqual(tags)
+})
+
+test('approve: the title and note are saved, and the imported title can come back', async ({ page }) => {
+  const title = await openApprove(page)
+  const imported = await title.inputValue()
+  await title.fill('My own title')
+  await title.press('Enter')
+  await expect(page.locator('.asset-title-was')).toContainText(imported)
+  await page.getByRole('textbox', { name: 'Note' }).fill('Look at the edge')
+  // Leaving by the button saves the note and checks the reference.
+  await page.locator('.review-done').click()
+  await expect(title).not.toHaveValue('My own title')
+
+  await page.getByRole('button', { name: 'Previous reference' }).click()
+  await expect(title).toHaveValue('My own title')
+  await expect(page.getByRole('textbox', { name: 'Note' })).toHaveValue('Look at the edge')
+  await page.getByRole('button', { name: 'Put back' }).click()
+  await expect(title).toHaveValue(imported)
+
+  // Typing never triggers a shortcut.
+  await title.fill('a r j')
+  await expect(page.locator('.review-count')).toHaveText('1 of 120 approved')
+  await title.press('Escape')
+  await expect(title).toHaveValue(imported)
+  await expect(page.locator('.review')).toBeVisible()
 })
 
 test('audit: library stats on the expanded page', async ({ page }) => {
@@ -873,6 +1173,9 @@ test('edge budgets: 120 at the library, 24 in a region, 6 at detail and incident
 test('edge tooltip: canvas hover, live region, click to pin and release', async ({ page }) => {
   await page.goto('/')
   await waitForMap(page)
+  await page.waitForFunction(
+    () => (window as unknown as { __fieldScene: any }).__fieldScene?.order?.[0]?.sx > -9000,
+  )
 
   const pick = await page.evaluate(() => {
     const field = (window as unknown as { __fieldScene: any }).__fieldScene
@@ -881,12 +1184,19 @@ test('edge tooltip: canvas hover, live region, click to pin and release', async 
       const a = field.nodes.get(edge.source)
       const b = field.nodes.get(edge.target)
       if (!a || !b || a.sx < -9000 || b.sx < -9000) continue
-      const mx = (a.sx + b.sx) / 2
-      const my = (a.sy + b.sy) / 2
-      const crowded = field.order.some(
-        (node: { sx: number; sy: number }) => Math.hypot(node.sx - mx, node.sy - my) < 26,
+      // Edges are drawn as arcs: take the middle of the curve.
+      const bend = field.edgeControl(a, b)
+      const mx = (a.sx + 2 * bend.x + b.sx) / 4
+      const my = (a.sy + 2 * bend.y + b.sy) / 4
+      // The cloud drifts a little with the pointer, so the point must belong to
+      // this edge from a few pixels away too, not sit between two of them.
+      const clear = [-2, 0, 2].every((dx) =>
+        [-2, 0, 2].every(
+          (dy) =>
+            !field.hitTest(mx + dx, my + dy) && field.hitEdge(mx + dx, my + dy)?.id === edge.id,
+        ),
       )
-      if (crowded) continue
+      if (!clear || document.elementFromPoint(mx, my) !== field.app.canvas) continue
       const length = Math.hypot(b.sx - a.sx, b.sy - a.sy)
       if (!best || length > best.length) best = { mx, my, length }
     }
@@ -1060,7 +1370,7 @@ test('tags: add from known values, remove, and step to the next reference withou
   await expect(position).toHaveText('1 of 120')
 
   // T puts the cursor in the tag box.
-  await page.locator('.asset-title').click()
+  await page.locator('.asset-source-line').click()
   await page.keyboard.press('t')
   const box = page.getByRole('combobox', { name: 'Add a tag' })
   await expect(box).toBeFocused()
@@ -1103,7 +1413,7 @@ test('tags: add from known values, remove, and step to the next reference withou
   await expect(box).toBeFocused()
 
   // J and K step from anywhere outside a text field.
-  await page.locator('.asset-title').click()
+  await page.locator('.asset-source-line').click()
   await page.keyboard.press('j')
   await expect(position).toHaveText('3 of 120')
   await page.keyboard.press('k')
@@ -1145,6 +1455,9 @@ test('batch tags: pick references, add a tag to all, remove it, and undo', async
   await page.goto('/')
   await waitForMap(page)
   await page.getByRole('tab', { name: 'Library' }).click()
+
+  // The counts below belong to the first three in this order.
+  await page.locator('.fld-sort').getByRole('button', { name: 'Relevant' }).click()
 
   // Ctrl-click picks a reference without opening it and starts picking.
   const tiles = page.locator('.fld-grid--wide .fld-tile')

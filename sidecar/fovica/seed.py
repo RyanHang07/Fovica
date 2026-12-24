@@ -3,7 +3,15 @@ import json
 import os
 
 from .db.repo import AssetRepo
-from .taxonomy import REGIONS, facets_for, region_counts, region_for
+from .taxonomy import (
+    CAPTURE_REGION_INDEX,
+    REGION_INDEX,
+    REGIONS,
+    derive_capture,
+    facets_for,
+    region_counts,
+    region_for,
+)
 
 KIND_MAP = {
     "image": "image",
@@ -26,14 +34,208 @@ def read_manifest(corpus_path: str) -> list[dict]:
     return entries
 
 
-def sync_region_defs(conn, entries: list[dict]) -> None:
-    """Region definitions mirror the corpus, not the insert order."""
-    counts = region_counts(entries)
+def sync_region_defs(conn, entries: list[dict] | None = None) -> None:
+    """Region definitions mirror the live assets, not the manifest or insert order.
+
+    Groups with no live rows are dropped instead of lingering as zero-count
+    legacy regions, and capture groups derived from measured facts appear with
+    the same counts the map and Clusters count from assets.
+    """
+    rows = [
+        (row[0], row[1], int(row[2]))
+        for row in conn.execute(
+            "SELECT region, region_name, COUNT(*) FROM assets "
+            "WHERE superseded_by IS NULL AND retired_at IS NULL "
+            "GROUP BY region, region_name"
+        ).fetchall()
+    ]
+
+    def order(item: tuple[str, str, int]):
+        region_id = item[0]
+        if region_id in REGION_INDEX:
+            return (0, REGION_INDEX[region_id], region_id)
+        if region_id in CAPTURE_REGION_INDEX:
+            return (1, CAPTURE_REGION_INDEX[region_id], region_id)
+        return (2, 0, region_id)
+
+    rows.sort(key=order)
     conn.execute("DELETE FROM region_defs")
     conn.executemany(
         "INSERT INTO region_defs (id, name, count) VALUES (?, ?, ?)",
-        [(region_id, name, counts.get(region_id, 0)) for region_id, name in REGIONS],
+        rows,
     )
+
+
+def backfill_capture_facets(conn) -> int:
+    """Derive facets/regions for captures stored before deterministic derivation.
+
+    Idempotent: rows that already carry any facet are left alone. The derived
+    values and their provenance facts live beside the measured facts, so a
+    restart or a re-run cannot duplicate them.
+    """
+    from .facts import combine_facts
+
+    repo = AssetRepo(conn)
+    rows = conn.execute(
+        "SELECT id, facets_json, created_at FROM assets "
+        "WHERE kind='website_screenshot' AND superseded_by IS NULL AND retired_at IS NULL"
+    ).fetchall()
+    updated = 0
+    for asset_id, facets_json, created_at in rows:
+        try:
+            facets = json.loads(facets_json or "{}")
+        except (TypeError, ValueError):
+            facets = {}
+        if any(value for value in facets.values() if value):
+            continue
+        facts = repo.facts_for(asset_id)
+        if not facts:
+            continue
+        derived = derive_capture(facts)
+        if not derived["facets"].get("format"):
+            continue
+        conn.execute(
+            "UPDATE assets SET region=?, region_name=?, region_index=?, facets_json=? "
+            "WHERE id=?",
+            (
+                derived["region"],
+                derived["region_name"],
+                derived["region_index"],
+                json.dumps(derived["facets"]),
+                asset_id,
+            ),
+        )
+        repo.replace_facts(
+            asset_id,
+            combine_facts(facts, derived["provenance"]),
+            created_at or "2026-01-01T00:00:00Z",
+        )
+        updated += 1
+    if updated:
+        conn.commit()
+    return updated
+
+
+def backfill_capture_quality(conn) -> int:
+    """Record capture quality and per-kind completeness on existing captures.
+
+    Idempotent: rows already carrying the current records are left alone.
+    Suspicious pages are marked suspect rather than retired, so the library
+    keeps its rows and the mark travels with the record.
+    """
+    from .facts import (
+        COMPLETENESS_FIELDS,
+        combine_facts,
+        completeness,
+        completeness_summary,
+        quality_summary,
+    )
+    from .ingest.url import CAPTURE_QUALITY_VERSION, classify_capture
+
+    repo = AssetRepo(conn)
+    rows = conn.execute(
+        "SELECT id, COALESCE(original_label, label), capture_meta, created_at FROM assets "
+        "WHERE kind='website_screenshot' AND superseded_by IS NULL AND retired_at IS NULL"
+    ).fetchall()
+    updated = 0
+    for asset_id, label, capture_meta_json, created_at in rows:
+        try:
+            capture = json.loads(capture_meta_json or "{}")
+        except (TypeError, ValueError):
+            capture = {}
+        if not isinstance(capture, dict):
+            capture = {}
+        facts = repo.facts_for(asset_id)
+        if not facts:
+            continue
+        fact_map = {fact["name"]: fact["value"] for fact in facts}
+        title = fact_map.get("title") or label or ""
+        canonical = capture.get("canonical_url") or fact_map.get("canonical")
+        pseudo = {
+            "title": title,
+            "http_status": capture.get("http_status"),
+            "canonicalUrl": canonical,
+            "dom": {
+                "title": title,
+                "h1": fact_map.get("h1"),
+                "h1_font_family": fact_map.get("h1_font_family"),
+                "meta_description": fact_map.get("meta_description"),
+                "canonical": canonical,
+                "body_text": "",
+            },
+        }
+        stored = capture.get("quality")
+        if isinstance(stored, dict) and stored.get("version") == CAPTURE_QUALITY_VERSION:
+            # Judged on the full page at capture time, and perhaps approved since.
+            quality = stored
+        else:
+            quality = classify_capture(pseudo)
+        present = {
+            field: bool(fact_map.get(field))
+            for field in COMPLETENESS_FIELDS["website_screenshot"]
+        }
+        record = completeness("website_screenshot", present)
+        extra = [
+            {
+                "name": "capture_quality",
+                "value": quality_summary(quality),
+                "source": "playwright",
+                "unit": None,
+                "confidence": 1.0,
+                "version": 1,
+                "ordinal": 0,
+            },
+            {
+                "name": "capture_completeness",
+                "value": completeness_summary(record),
+                "source": "playwright",
+                "unit": None,
+                "confidence": 1.0,
+                "version": 1,
+                "ordinal": 0,
+            },
+        ]
+        if quality.get("http_status") is not None:
+            extra.append(
+                {
+                    "name": "http_status",
+                    "value": str(quality["http_status"]),
+                    "source": "playwright",
+                    "unit": None,
+                    "confidence": 1.0,
+                    "version": 1,
+                    "ordinal": 0,
+                }
+            )
+        kept = [
+            fact
+            for fact in facts
+            if fact["name"] not in ("capture_quality", "capture_completeness", "http_status")
+        ]
+        new_facts = combine_facts(kept, extra)
+        meta_changed = (
+            capture.get("quality") != quality
+            or capture.get("completeness") != record
+        )
+        if meta_changed:
+            capture["quality"] = quality
+            capture["completeness"] = record
+            conn.execute(
+                "UPDATE assets SET capture_meta=? WHERE id=?",
+                (json.dumps(capture), asset_id),
+            )
+        facts_changed = new_facts != facts
+        if facts_changed:
+            repo.replace_facts(
+                asset_id,
+                new_facts,
+                created_at or "2026-01-01T00:00:00Z",
+            )
+        if meta_changed or facts_changed:
+            updated += 1
+    if updated:
+        conn.commit()
+    return updated
 
 
 def seed_from_manifest(conn, corpus_path: str, library_path: str) -> int:

@@ -1,17 +1,34 @@
+mod updates;
+
 use std::{
   env,
   io::{BufRead, BufReader},
-  path::PathBuf,
+  path::{Path, PathBuf},
   process::{Child, Command, Stdio},
-  sync::Mutex,
+  sync::{
+    Arc, LazyLock, Mutex,
+    atomic::{AtomicBool, Ordering},
+  },
   thread,
+  time::{Duration, Instant},
 };
 
 use serde::Serialize;
 use tauri::{Emitter, Manager, RunEvent};
 
-const TOKEN: &str = "dev";
 const STATUS_EVENT: &str = "sidecar://status";
+/// One automatic restart, then the user decides. A crash this long after the
+/// last one counts as new.
+const AUTO_RESTART_WINDOW: Duration = Duration::from_secs(10 * 60);
+/// The sidecar needs up to 3 s to finish a request once its pipe closes.
+const STOP_GRACE: Duration = Duration::from_secs(4);
+
+/// A new secret per launch, so knowing Fovica is not enough to call its API.
+static TOKEN: LazyLock<String> = LazyLock::new(|| {
+  let mut bytes = [0u8; 32];
+  getrandom::fill(&mut bytes).expect("the system has no random source");
+  bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+});
 
 /// What the webview needs to talk to the sidecar. Mirrored in
 /// `app/src/lib/sidecar.ts`.
@@ -43,7 +60,7 @@ impl SidecarInfo {
     Self {
       status: "starting".into(),
       base: String::new(),
-      token: TOKEN.into(),
+      token: TOKEN.clone(),
       port: None,
       db,
       library,
@@ -57,6 +74,10 @@ impl SidecarInfo {
 struct SidecarState {
   info: Mutex<Option<SidecarInfo>>,
   child: Mutex<Option<Child>>,
+  /// Held while a sidecar is being replaced, so restarts cannot overlap.
+  lifecycle: Mutex<()>,
+  last_auto_restart: Mutex<Option<Instant>>,
+  closing: AtomicBool,
 }
 
 fn publish(app: &tauri::AppHandle, next: SidecarInfo) {
@@ -117,7 +138,7 @@ fn write_runtime(app: &tauri::AppHandle, host: &str, port: u16, pid: u32) {
   let payload = RuntimeFile {
     host,
     port,
-    token: TOKEN,
+    token: &TOKEN,
     pid,
   };
   match serde_json::to_string_pretty(&payload) {
@@ -157,8 +178,9 @@ fn remove_runtime_for(app: &tauri::AppHandle, pid: u32) {
   }
 }
 
-/// Dev runs the package straight from the repository. A bundled build points at
-/// `resource_dir()/sidecar`, and `FOVICA_SIDECAR_DIR` wins in both cases.
+/// A development build runs the package straight from the repository. A release
+/// build only knows the packed service beside it (`sidecar/tools/pack.py`), so
+/// it behaves the same on every computer. `FOVICA_SIDECAR_DIR` wins in both.
 fn resolve_sidecar_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
   if let Ok(value) = env::var("FOVICA_SIDECAR_DIR") {
     let candidate = PathBuf::from(value);
@@ -167,19 +189,22 @@ fn resolve_sidecar_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
     }
   }
 
-  let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-    .join("..")
-    .join("..")
-    .join("sidecar");
-  if dev.join("fovica").is_dir() {
-    return Some(dev);
+  #[cfg(debug_assertions)]
+  {
+    let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+      .join("..")
+      .join("..")
+      .join("sidecar");
+    if dev.join("fovica").is_dir() {
+      return Some(dev);
+    }
   }
 
   app
     .path()
     .resource_dir()
     .ok()
-    .map(|dir| dir.join("sidecar"))
+    .map(|dir| dir.join("service").join("sidecar"))
     .filter(|dir| dir.join("fovica").is_dir())
 }
 
@@ -190,12 +215,15 @@ fn resolve_corpus() -> Option<PathBuf> {
       return Some(candidate);
     }
   }
-  let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-    .join("..")
-    .join("..")
-    .join("corpus");
-  if dev.join("manifest.jsonl").is_file() {
-    return Some(dev);
+  #[cfg(debug_assertions)]
+  {
+    let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+      .join("..")
+      .join("..")
+      .join("corpus");
+    if dev.join("manifest.jsonl").is_file() {
+      return Some(dev);
+    }
   }
   None
 }
@@ -205,12 +233,85 @@ fn stop_child(app: &tauri::AppHandle) {
   let state = app.state::<SidecarState>();
   let child = state.child.lock().expect("sidecar child lock poisoned").take();
   if let Some(mut child) = child {
+    // Closing its stdin asks it to finish and leave.
+    drop(child.stdin.take());
+    let deadline = Instant::now() + STOP_GRACE;
+    while Instant::now() < deadline {
+      if !matches!(child.try_wait(), Ok(None)) {
+        return;
+      }
+      thread::sleep(Duration::from_millis(25));
+    }
     let _ = child.kill();
     let _ = child.wait();
   }
 }
 
+/// `FOVICA_PYTHON`, then the Python packed with the service, then the project's
+/// own environment, then PATH.
+fn resolve_python(sidecar_dir: &Path) -> PathBuf {
+  if let Ok(python) = env::var("FOVICA_PYTHON") {
+    return python.into();
+  }
+  let packed = sidecar_dir.join("../python/python.exe");
+  if packed.is_file() {
+    return packed;
+  }
+  let local = if cfg!(windows) { ".venv/Scripts/python.exe" } else { ".venv/bin/python" };
+  let local = sidecar_dir.join(local);
+  if local.is_file() { local } else { "python".into() }
+}
+
+/// The sidecar's output closed. If nobody asked it to stop, restart it once.
+fn on_sidecar_exit(app: &tauri::AppHandle, pid: u32, last_error: &str) {
+  remove_runtime_for(app, pid);
+  let state = app.state::<SidecarState>();
+  let child = {
+    let mut guard = state.child.lock().expect("sidecar child lock poisoned");
+    // A stop or a restart takes the child first, so a mismatch means intended.
+    if guard.as_ref().map(Child::id) == Some(pid) { guard.take() } else { None }
+  };
+  let Some(mut child) = child else {
+    return;
+  };
+  let _ = child.kill();
+  let _ = child.wait();
+  if state.closing.load(Ordering::SeqCst) {
+    return;
+  }
+
+  let was_ready = state
+    .info
+    .lock()
+    .expect("sidecar info lock poisoned")
+    .as_ref()
+    .is_some_and(|info| info.status == "ready");
+  if was_ready {
+    let mut last = state.last_auto_restart.lock().expect("restart lock poisoned");
+    if last.is_none_or(|at| at.elapsed() > AUTO_RESTART_WINDOW) {
+      *last = Some(Instant::now());
+      drop(last);
+      log::warn!(target: "fovica::sidecar", "sidecar stopped unexpectedly; restarting it once");
+      spawn_sidecar(app.clone());
+      return;
+    }
+  }
+  let summary = if was_ready { "It stopped twice." } else { "It could not start." };
+  update(app, |info| {
+    info.status = "failed".into();
+    info.base = String::new();
+    info.port = None;
+    info.pid = None;
+    info.error = Some(format!("{summary} {last_error}").trim().to_string());
+  });
+}
+
 fn spawn_sidecar(app: tauri::AppHandle) {
+  let state = app.state::<SidecarState>();
+  let _lifecycle = state.lifecycle.lock().expect("sidecar lifecycle lock poisoned");
+  if state.closing.load(Ordering::SeqCst) {
+    return;
+  }
   stop_child(&app);
 
   let (db, library) = match resolve_paths(&app) {
@@ -221,7 +322,7 @@ fn spawn_sidecar(app: tauri::AppHandle) {
         SidecarInfo {
           status: "failed".into(),
           base: String::new(),
-          token: TOKEN.into(),
+          token: TOKEN.clone(),
           port: None,
           db: String::new(),
           library: String::new(),
@@ -242,7 +343,7 @@ fn spawn_sidecar(app: tauri::AppHandle) {
       SidecarInfo {
         status: "failed".into(),
         base: String::new(),
-        token: TOKEN.into(),
+        token: TOKEN.clone(),
         port: None,
         db: db_label,
         library: library_label,
@@ -257,23 +358,29 @@ fn spawn_sidecar(app: tauri::AppHandle) {
 
   publish(&app, SidecarInfo::starting(db_label, library_label));
 
-  let python = env::var("FOVICA_PYTHON").unwrap_or_else(|_| "python".into());
+  let python = resolve_python(&sidecar_dir);
   let mut command = Command::new(&python);
   command
     .current_dir(&sidecar_dir)
     .env("PYTHONUNBUFFERED", "1")
+    // The environment, not an argument: command lines show in the process list.
+    .env("FOVICA_TOKEN", TOKEN.as_str())
+    // Output is read as UTF-8. Without this a name with an accent would end the
+    // reader below, which looks the same as the sidecar stopping.
+    .args(["-X", "utf8"])
     .arg("-m")
     .arg("fovica")
     .arg("--host")
     .arg("127.0.0.1")
     .arg("--port")
     .arg("0")
-    .arg("--token")
-    .arg(TOKEN)
     .arg("--db")
     .arg(&db)
     .arg("--library")
     .arg(&library)
+    // Held open for as long as the app lives. See `_stop_with_parent`.
+    .env("FOVICA_PARENT_PIPE", "1")
+    .stdin(Stdio::piped())
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());
 
@@ -302,7 +409,7 @@ fn spawn_sidecar(app: tauri::AppHandle) {
     Err(error) => {
       update(&app, |info| {
         info.status = "failed".into();
-        info.error = Some(format!("could not start {python}: {error}"));
+        info.error = Some(format!("could not start {}: {error}", python.display()));
       });
       return;
     }
@@ -317,9 +424,13 @@ fn spawn_sidecar(app: tauri::AppHandle) {
   }
   update(&app, |info| info.pid = Some(pid));
 
+  // The last thing it said before stopping, for the error the user sees.
+  let last_error = Arc::new(Mutex::new(String::new()));
+
   if let Some(stdout) = stdout {
     let app = app.clone();
     let sidecar_pid = pid;
+    let last_error = last_error.clone();
     thread::spawn(move || {
       for line in BufReader::new(stdout).lines().map_while(Result::ok) {
         let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else {
@@ -353,15 +464,8 @@ fn spawn_sidecar(app: tauri::AppHandle) {
           write_runtime(&app, &host, port, sidecar_pid);
         }
       }
-      // The pipe closed. If we never reached ready, say so instead of waiting
-      // forever on a "starting" spinner.
-      remove_runtime_for(&app, sidecar_pid);
-      update(&app, |info| {
-        if info.status == "starting" {
-          info.status = "failed".into();
-          info.error = Some("sidecar exited before reporting ready".into());
-        }
-      });
+      let said = last_error.lock().map(|text| text.clone()).unwrap_or_default();
+      on_sidecar_exit(&app, sidecar_pid, &said);
     });
   }
 
@@ -369,9 +473,31 @@ fn spawn_sidecar(app: tauri::AppHandle) {
     thread::spawn(move || {
       for line in BufReader::new(stderr).lines().map_while(Result::ok) {
         log::warn!(target: "fovica::sidecar", "{line}");
+        if !line.trim().is_empty() && !line.starts_with("INFO") {
+          if let Ok(mut text) = last_error.lock() {
+            *text = line.trim().chars().take(300).collect();
+          }
+        }
       }
     });
   }
+}
+
+/// How an agent starts the MCP server of the packed service, which has no
+/// `fovica-mcp` on PATH. `None` in a development build.
+#[tauri::command]
+fn mcp_command(app: tauri::AppHandle) -> Option<String> {
+  let python = resolve_sidecar_dir(&app)?.parent()?.join("python").join("python.exe");
+  if !python.is_file() {
+    return None;
+  }
+  // Tauri returns `\\?\C:\...`, which shells and many programs refuse.
+  let path = python.display().to_string();
+  let path = path
+    .strip_prefix(r"\\?\")
+    .filter(|rest| rest.as_bytes().get(1) == Some(&b':'))
+    .unwrap_or(&path);
+  Some(format!("\"{path}\" -m fovica.mcp.server"))
 }
 
 #[tauri::command]
@@ -392,10 +518,23 @@ fn sidecar_restart(app: tauri::AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   let app = tauri::Builder::default()
+    // First, so a second launch ends before it touches the library.
+    .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+      if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+      }
+    }))
     .manage(SidecarState::default())
-    .invoke_handler(tauri::generate_handler![sidecar_info, sidecar_restart])
-    .plugin(tauri_plugin_sql::Builder::default().build())
-    .plugin(tauri_plugin_shell::init())
+    .invoke_handler(tauri::generate_handler![
+      sidecar_info,
+      sidecar_restart,
+      mcp_command,
+      updates::update_state,
+      updates::choose_update_folder,
+      updates::install_update,
+    ])
     .plugin(tauri_plugin_dialog::init())
     .setup(|app| {
       if cfg!(debug_assertions) {
@@ -415,6 +554,7 @@ pub fn run() {
 
   app.run(|app_handle, event| {
     if let RunEvent::Exit = event {
+      app_handle.state::<SidecarState>().closing.store(true, Ordering::SeqCst);
       stop_child(app_handle);
     }
   });

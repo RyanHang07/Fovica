@@ -2,7 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { flushSync } from 'react-dom'
 import { FACET_DEFS, valueLabel } from './data/mock'
 import { useMapState } from './state/MapState'
-import { ReviewQueue } from './review/ReviewQueue'
+import { Reviewer, type ReviewScope, type ReviewState } from './review/Reviewer'
+import { openClaims } from './review/claims'
 import { CaptureInbox } from './capture/CaptureInbox'
 import { Settings } from './settings/Settings'
 import { AssetDetail } from './asset/AssetDetail'
@@ -18,26 +19,35 @@ import {
   ClustersPage,
   LibraryPage,
   isExpandedPage,
-  type LibrarySort,
   type LibraryStatus,
   type NavPage,
 } from './field/Pages'
+import { readLibrarySort, storeLibrarySort } from './lib/librarySort'
 import { assetKind, countKinds, shuffleRank, type KindFilter } from './field/kind'
 import { buildSearchIndex, searchAssets } from './field/search'
-import { fetchSimilar, type IngestResponse } from './data/client'
+import { fetchSimilar, writeBackup, type IngestResponse } from './data/client'
+import { stageEntrance, type Entrance } from './lib/entrance'
+import { UpdateToast } from './lib/UpdateToast'
+import { watchForUpdates } from './lib/updates'
+import { ConfirmDelete } from './lib/ConfirmDelete'
 import { useAssetAnalysis } from './data/hooks'
 import { isTauri } from './lib/platform'
-import { useSidecarInfo } from './lib/sidecar'
-import type { FacetName } from './types'
+import { restartSidecar, useSidecarInfo } from './lib/sidecar'
+import { loadClusterNames } from './lib/clusterNames'
+import type { Asset, FacetName } from './types'
 import './field/field.css'
 
 function describeImport(result: IngestResponse): string {
   const parts: string[] = []
   if (result.assets.length) parts.push(`${result.assets.length} imported`)
+  if (result.assets.some((asset) => !asset.checkedAt)) parts.push('waiting on Approve')
   if (result.duplicates.length) parts.push(`${result.duplicates.length} already here`)
   if (result.failed.length) parts.push(`${result.failed.length} failed`)
   return parts.join(' · ') || 'Nothing to import'
 }
+
+/** New contents start as the window settles (see the timings in field.css). */
+const ENTRANCE_AFTER_MS = 360
 
 /** Controls a press during a page transition is handed to once it ends. */
 const TRANSITION_CLICK_TARGETS =
@@ -49,7 +59,8 @@ const SEARCHABLE_PAGES = new Set<NavPage>(['search', 'library', 'clusters'])
 function Shell() {
   const {
     allAssets,
-    layout,
+    approvedAssets,
+    map,
     edges,
     regions,
     isFixture,
@@ -68,18 +79,20 @@ function Shell() {
     selectNode,
     hoverNode,
     renameRegion,
+    approveCapture,
+    libraryUnreachable,
+    askedQuery,
     setSettings,
-    acceptReview,
-    rejectReview,
-    acceptAll,
-    rejectAll,
+    localOnlyError,
+    judgeClaim,
     retryReview,
-    reviewVerdict,
+    saveDetails,
     tagEdits,
     editTags,
     editTagsMany,
-    lastTagChange,
-    undoTagChange,
+    deleteAssets,
+    lastChange,
+    undoChange,
     retryCapture,
     importPaths,
     captureUrl,
@@ -87,7 +100,7 @@ function Shell() {
 
   const [draft, setDraft] = useState(query)
   const [toast, setToast] = useState<string | null>(null)
-  // A toast that reports a tag change offers Undo, and stays long enough to use it.
+  // A toast that reports a saved change offers Undo, and stays long enough to use it.
   const [toastUndo, setToastUndo] = useState(false)
   const [selecting, setSelecting] = useState(false)
   const [selection, setSelection] = useState<ReadonlySet<string>>(() => new Set())
@@ -99,19 +112,25 @@ function Shell() {
   const [shuffleSeed, setShuffleSeed] = useState(0)
   const [resetKey, setResetKey] = useState(0)
   const [navPage, setNavPage] = useState<NavPage>('search')
-  const [librarySort, setLibrarySort] = useState<LibrarySort>('relevant')
+  const [librarySort, setLibrarySort] = useState(readLibrarySort)
   const [panelInset, setPanelInset] = useState(0)
   const [answerOpen, setAnswerOpen] = useState(true)
+  const [reviewId, setReviewId] = useState<string | null>(null)
+  const [reviewScope, setReviewScope] = useState<ReviewScope>('waiting')
   const panelSlotRef = useRef<HTMLDivElement>(null)
   // Read by handlers that run outside React's render (Escape, search typing).
   const navPageRef = useRef(navPage)
   const transitionRef = useRef<ViewTransition | null>(null)
+  const entranceRef = useRef<Entrance | null>(null)
   useLayoutEffect(() => {
     navPageRef.current = navPage
   }, [navPage])
 
   const expanded = isExpandedPage(navPage)
   const sidecar = useSidecarInfo()
+  useEffect(watchForUpdates, [])
+  const serviceDown =
+    sidecar.status === 'failed' || (sidecar.status === 'external' && libraryUnreachable)
 
   useEffect(() => {
     setDraft(query)
@@ -148,19 +167,21 @@ function Shell() {
   }, [])
 
   const undo = useCallback(() => {
-    void undoTagChange().then(({ problem, label }) => {
+    void undoChange().then(({ problem, label, assetId }) => {
+      // Reviewing goes back to the reference, so what was undone is in view.
+      if (assetId && !problem) setReviewId(assetId)
       if (problem) say(problem)
       else if (label) say(`Undone: ${label.charAt(0).toLowerCase()}${label.slice(1)}`)
     })
-  }, [undoTagChange, say])
+  }, [undoChange, say])
 
-  // Ctrl+Z (Cmd+Z) undoes the last tag change, unless a text box has its own
+  // Ctrl+Z (Cmd+Z) undoes the last saved change, unless a text box has its own
   // text to undo.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.altKey || event.shiftKey) return
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'z') return
-      if (!lastTagChange) return
+      if (!lastChange) return
       const target = event.target as HTMLElement | null
       const field = target?.closest('input, textarea, select, [contenteditable="true"]')
       if (field && !(field instanceof HTMLInputElement && field.role === 'combobox' && !field.value)) return
@@ -169,7 +190,7 @@ function Shell() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [lastTagChange, undo])
+  }, [lastChange, undo])
 
   // The scene centres the cloud in the space the window leaves free, so it
   // needs the window's real width rather than a copy of the CSS clamp.
@@ -197,9 +218,10 @@ function Shell() {
 
   /**
    * Change page. When the change crosses between the side window and a
-   * takeover page, the DOM swap runs inside a view transition so the browser
-   * morphs the window across the screen and the map into its corner. Content
-   * renders once in its final layout; nothing reflows per frame.
+   * takeover page, the DOM swap runs inside a view transition, in three steps:
+   * the old contents clear, the empty window changes size over a still map, and
+   * the new contents rise in one after another. Content renders once in its
+   * final layout; nothing reflows per frame.
    */
   const goToPage = useCallback(
     (page: NavPage) => {
@@ -218,8 +240,18 @@ function Shell() {
         apply()
         return
       }
-      const transition = document.startViewTransition(() => flushSync(apply))
+      entranceRef.current?.finish()
+      const transition = document.startViewTransition(() => {
+        flushSync(apply)
+        const panel = panelSlotRef.current?.querySelector<HTMLElement>('.fld-panel')
+        entranceRef.current = panel ? stageEntrance(panel, ENTRANCE_AFTER_MS) : null
+      })
       transitionRef.current = transition
+      // Read when it settles: the update above has run by then.
+      transition.ready.then(
+        () => entranceRef.current?.play(),
+        () => entranceRef.current?.finish(),
+      )
       void transition.finished.finally(() => {
         if (transitionRef.current === transition) transitionRef.current = null
       })
@@ -238,6 +270,7 @@ function Shell() {
       if (event.target !== document.documentElement) return
       const { clientX, clientY, ctrlKey, shiftKey, metaKey, altKey } = event
       transition.skipTransition()
+      entranceRef.current?.finish()
       void transition.finished
         .catch(() => {})
         .then(() => {
@@ -288,12 +321,77 @@ function Shell() {
     return () => window.removeEventListener('keydown', onKey)
   }, [menuOpen, detailAssetId, goToPage, selecting])
 
-  // The nav badge counts everything still actionable: open claims plus jobs
-  // that ran out of retries. Not-merged rows are informational, so they are
-  // excluded.
-  const pendingReview = reviewItems.filter(
-    (item) => item.state === 'pending' || item.category === 'failed',
-  ).length
+  // Approve walks the library in its own order: what waits (never approved, or
+  // a later run has questions), only the questions, or what is approved.
+  const claims = useMemo(() => openClaims(reviewItems, allAssets), [reviewItems, allAssets])
+  const failedReview = useMemo(() => reviewItems.filter((item) => item.category === 'failed'), [reviewItems])
+  const reviewState = useCallback(
+    (asset: Asset): ReviewState =>
+      !asset.checkedAt ? 'waiting' : claims.has(asset.id) ? 'unsure' : 'approved',
+    [claims],
+  )
+  const approvedCount = useMemo(
+    () => allAssets.filter((asset) => reviewState(asset) === 'approved').length,
+    [allAssets, reviewState],
+  )
+  const inScope = useCallback(
+    (asset: Asset) =>
+      reviewScope === 'unsure'
+        ? claims.has(asset.id)
+        : (reviewState(asset) === 'approved') === (reviewScope === 'approved'),
+    [claims, reviewScope, reviewState],
+  )
+  const reviewAsset = useMemo(() => {
+    const found = allAssets.find((asset) => asset.id === reviewId) ?? allAssets.find(inScope)
+    return found ? withTagEdits(found, tagEdits[found.id]) : null
+  }, [allAssets, inScope, reviewId, tagEdits])
+  // Stay on this one until the reader moves on, even once its last open tag
+  // is settled.
+  if (navPage === 'approve' && reviewAsset && reviewAsset.id !== reviewId) setReviewId(reviewAsset.id)
+  /** The next reference to look at after this one, going round at the end. */
+  const reviewAfter = useCallback(
+    (from: string | null, direction: -1 | 1 = 1): Asset | null => {
+      const count = allAssets.length
+      const start = allAssets.findIndex((asset) => asset.id === from)
+      for (let offset = 1; offset < count; offset += 1) {
+        const asset = allAssets[(start + direction * offset + count * 2) % count]
+        // Going back also shows what was just approved.
+        if (inScope(asset) || (direction < 0 && reviewScope === 'waiting')) return asset
+      }
+      return null
+    },
+    [allAssets, inScope, reviewScope],
+  )
+  const reviewNext = useMemo(() => reviewAfter(reviewAsset?.id ?? null), [reviewAfter, reviewAsset])
+  const reviewStep = useCallback(
+    (direction: -1 | 1) => {
+      const next = reviewAfter(reviewAsset?.id ?? null, direction)
+      if (next) setReviewId(next.id)
+      // Nothing left past one that no longer belongs here: say so.
+      else if (reviewAsset && !inScope(reviewAsset)) setReviewId(null)
+    },
+    [inScope, reviewAfter, reviewAsset],
+  )
+  const approveReference = useCallback(() => {
+    if (!reviewAsset) return
+    setReviewId(reviewNext?.id ?? null)
+    void saveDetails(reviewAsset.id, { checked: true }).then((problem) => {
+      if (!problem) {
+        say(`Approved ${reviewAsset.label}`, true)
+        return
+      }
+      say(problem)
+      setReviewId(reviewAsset.id)
+    })
+  }, [reviewAsset, reviewNext, saveDetails, say])
+  /** It stays on screen, now shown as waiting. */
+  const unapproveReference = useCallback(() => {
+    if (!reviewAsset) return
+    setReviewId(reviewAsset.id)
+    void saveDetails(reviewAsset.id, { checked: false }).then((problem) =>
+      problem ? say(problem) : say(`Unapproved ${reviewAsset.label}`, true),
+    )
+  }, [reviewAsset, saveDetails, say])
   const inboxCount = captures.filter(
     (item) => item.status === 'needs-review' || item.status === 'failed',
   ).length
@@ -308,17 +406,17 @@ function Shell() {
       : analysisQuery.data
   const [focusTagsKey, setFocusTagsKey] = useState(0)
 
-  const kindCounts = useMemo(() => countKinds(allAssets), [allAssets])
+  const kindCounts = useMemo(() => countKinds(approvedAssets), [approvedAssets])
 
   // Local search across names, summaries, regions and facet values: the query
   // is the intersection of the per-word inverted index, so matches surface in
   // the panel and the field at once.
-  const searchIndex = useMemo(() => buildSearchIndex(allAssets), [allAssets])
+  const searchIndex = useMemo(() => buildSearchIndex(approvedAssets), [approvedAssets])
   const matches = useMemo(() => {
-    const text = query.trim()
-    const found = text ? searchAssets(searchIndex, text) : allAssets
+    const text = askedQuery.trim()
+    const found = text ? searchAssets(searchIndex, text) : approvedAssets
     return found.filter((asset) => kind === 'all' || assetKind(asset) === kind)
-  }, [allAssets, searchIndex, kind, query])
+  }, [approvedAssets, searchIndex, kind, askedQuery])
 
   // Side window: a stable shuffle so the mosaic doesn't read as a ranking.
   const panelAssets = useMemo(
@@ -356,21 +454,34 @@ function Shell() {
     return filtered
   }, [libraryStatus, librarySort, matches, panelAssets])
 
-  const litIds = useMemo(() => new Set(result?.memberIds ?? []), [result])
+  // Approving would rebuild the map for every reference while it is out of
+  // sight, so it catches up on leaving that page.
+  const [shownMap, setShownMap] = useState(map)
+  if (navPage !== 'approve' && shownMap !== map) setShownMap(map)
+  const onMap = useMemo(() => new Set(shownMap.assets.map((asset) => asset.id)), [shownMap])
+  const litIds = useMemo(
+    () => new Set((result?.memberIds ?? []).filter((id) => onMap.has(id))),
+    [result, onMap],
+  )
+  const mapRegion = useMemo(() => {
+    const region = result?.winnerRegion ?? null
+    return shownMap.assets.some((asset) => asset.region === region && litIds.has(asset.id)) ? region : null
+  }, [result, shownMap, litIds])
 
   // The open reference steps through the list it was opened from, so tagging
   // a batch never means going back to the grid between items.
   const stepIds = useMemo(() => {
-    if (navPage === 'approve') return [...new Set(reviewItems.map((item) => item.assetId))]
+    if (navPage === 'approve') return allAssets.map((asset) => asset.id)
     if (navPage === 'library') return libraryAssets.map((asset) => asset.id)
     return panelAssets.map((asset) => asset.id)
-  }, [navPage, reviewItems, libraryAssets, panelAssets])
+  }, [navPage, allAssets, libraryAssets, panelAssets])
   const stepIndex = detailAssetId ? stepIds.indexOf(detailAssetId) : -1
   const stepTo = (offset: number) => {
     const id = stepIds[stepIndex + offset]
     if (!id) return
     setDetailAssetId(id)
     selectNode(id)
+    if (navPage === 'approve') setReviewId(id)
   }
 
   // Picking references for a batch change. Shift-click picks the run from the
@@ -413,6 +524,21 @@ function Shell() {
         .map((asset) => withTagEdits(asset, tagEdits[asset.id])),
     [allAssets, selection, tagEdits],
   )
+  /** Delete references and close what showed them. Undo is in the toast. */
+  const [deleting, setDeleting] = useState<string[] | null>(null)
+  const removeAssets = (ids: string[]) => {
+    const gone = new Set(ids)
+    const only = ids.length === 1 ? allAssets.find((asset) => asset.id === ids[0]) : undefined
+    if (reviewAsset && gone.has(reviewAsset.id)) setReviewId(reviewNext?.id ?? null)
+    if (detailAssetId && gone.has(detailAssetId)) setDetailAssetId(null)
+    if (selectedId && gone.has(selectedId)) selectNode(null)
+    setSelection((current) => new Set([...current].filter((id) => !gone.has(id))))
+    if (selectionAnchor.current && gone.has(selectionAnchor.current)) selectionAnchor.current = null
+    void deleteAssets(ids).then((problem) => {
+      if (problem) say(problem)
+      else say(only ? `Deleted ${only.label}` : `Deleted ${ids.length} references`, true)
+    })
+  }
   const reportBatch = useCallback(
     (
       facet: FacetName,
@@ -498,6 +624,19 @@ function Shell() {
       if (!SEARCHABLE_PAGES.has(navPageRef.current)) goToPage('search')
     },
     [draft, goToPage],
+  )
+
+  // Clicking a cluster runs its name as the query and shows the answer on
+  // Search, so the field, search box and visible page never disagree.
+  const askCluster = useCallback(
+    (name: string) => {
+      setDraft(name)
+      setDetailAssetId(null)
+      setAnswerOpen(true)
+      runQuery(name)
+      goToPage('search')
+    },
+    [goToPage, runQuery],
   )
 
   const browseFiles = async () => {
@@ -588,25 +727,13 @@ function Shell() {
     }
   }, [importPaths, captureUrl])
 
-  const exportBackup = () => {
-    const payload = {
-      app: 'Fovica',
-      exportedAt: new Date().toISOString(),
-      settings,
-      counts: {
-        references: allAssets.length,
-        review: reviewItems.length,
-        captures: captures.length,
-      },
-    }
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const anchor = document.createElement('a')
-    anchor.href = url
-    anchor.download = 'fovica-backup.json'
-    anchor.click()
-    URL.revokeObjectURL(url)
-    setToast('Backup exported')
+  /** Resolves to what happened, or null when no folder was picked. */
+  const exportBackup = async (): Promise<string | null> => {
+    const { open } = await import('@tauri-apps/plugin-dialog')
+    const directory = await open({ directory: true, title: 'Choose where to save the backup' })
+    if (typeof directory !== 'string') return null
+    const saved = await writeBackup(directory, { ...settings, clusterNames: loadClusterNames() })
+    return `Saved ${saved.assets} references and ${saved.files} files to ${saved.folder}`
   }
 
   const tiles = { selectedId, onSelect: selectItem, onHover: hoverNode }
@@ -615,12 +742,28 @@ function Shell() {
     result && !detailAsset && !expanded ? (
       <AnswerCard
         result={result}
-        assets={allAssets}
+        assets={approvedAssets}
         onOpen={selectItem}
         onRefine={refineAnswer}
+        onRename={renameRegion}
         onHide={() => setAnswerOpen(false)}
       />
     ) : null
+
+  // Everything still waits on Approve, so there is nothing else to show yet.
+  const allWaiting = !libraryLoading && allAssets.length > 0 && approvedAssets.length === 0
+  const waiting = (
+    <div className="fld-panel-empty fld-waiting">
+      <p>
+        {allAssets.length === 1 ? 'One reference is' : `${allAssets.length} references are`} waiting. Approve
+        them to fill your library.
+      </p>
+      <button type="button" onClick={() => goToPage('approve')}>
+        Approve
+      </button>
+    </div>
+  )
+  const waitingPage = allWaiting ? <section className="fld-page">{waiting}</section> : null
 
   const firstRunPage = libraryEmpty ? (
     <div className="fld-page fld-page--firstrun">
@@ -644,14 +787,16 @@ function Shell() {
       engineStatus={sidecar.status}
       engineError={sidecar.error}
     />
+  ) : allWaiting ? (
+    waiting
   ) : undefined
 
   const page =
     navPage === 'library' ? (
-      firstRunPage ?? (
+      firstRunPage ?? waitingPage ?? (
         <LibraryPage
           assets={libraryAssets}
-          total={allAssets.length}
+          total={approvedAssets.length}
           kind={kind}
           counts={kindCounts}
           onKind={setKind}
@@ -659,7 +804,10 @@ function Shell() {
           statusCounts={statusCounts}
           onStatus={setLibraryStatus}
           sort={librarySort}
-          onSort={setLibrarySort}
+          onSort={(sort) => {
+            setLibrarySort(sort)
+            storeLibrarySort(sort)
+          }}
           searchText={query}
           onClearSearch={clearSearch}
           selecting={selecting}
@@ -676,6 +824,7 @@ function Shell() {
                 selectionAnchor.current = null
               }}
               onDone={() => setSelectingMode(false)}
+              onDelete={() => setDeleting(selectedAssets.map((asset) => asset.id))}
               onAdd={(facet, value) =>
                 void editTagsMany([...selection], facet, { add: value }).then((outcome) =>
                   reportBatch(facet, { add: value }, outcome),
@@ -692,13 +841,12 @@ function Shell() {
         />
       )
     ) : navPage === 'clusters' ? (
-      firstRunPage ?? (
+      firstRunPage ?? waitingPage ?? (
         <ClustersPage
           regions={regions}
           assets={matches}
           litRegion={result?.winnerRegion ?? null}
-          onAsk={(name) => setDraft(name)}
-          onRename={renameRegion}
+          onAsk={askCluster}
           {...tiles}
         />
       )
@@ -713,46 +861,76 @@ function Shell() {
         onBrowse={browseFiles}
       />
     ) : navPage === 'approve' ? (
-      <ReviewQueue
-        items={reviewItems}
-        onAccept={(item) => void acceptReview(item).then((problem) => problem && setToast(problem))}
-        onReject={(item) => void rejectReview(item).then((problem) => problem && setToast(problem))}
-        onAcceptAll={(items) => void acceptAll(items).then((problem) => problem && setToast(problem))}
-        onRejectAll={(items) => void rejectAll(items).then((problem) => problem && setToast(problem))}
-        onEdit={(item, nextValue) => {
-          if (!item.facet) return
-          void editTags(item.assetId, item.facet, {
-            remove: item.value || undefined,
-            add: nextValue || undefined,
-          }).then((problem) =>
-            say(problem ?? (nextValue ? `${item.label} updated` : `${item.valueLabel} removed`), !problem),
-          )
-        }}
-        onRetry={retryReview}
-        onRetryAll={(items) => items.forEach(retryReview)}
-        onOpen={(assetId) => setDetailAssetId(assetId)}
-      />
+      firstRunPage ?? (
+        <Reviewer
+          asset={reviewAsset}
+          state={reviewAsset ? reviewState(reviewAsset) : 'waiting'}
+          claims={(reviewAsset && claims.get(reviewAsset.id)) || []}
+          upcoming={reviewNext}
+          approved={approvedCount}
+          total={allAssets.length}
+          scope={reviewScope}
+          unsureCount={claims.size}
+          onScope={(scope) => {
+            setReviewScope(scope)
+            setReviewId(null)
+          }}
+          failed={failedReview}
+          onRetry={(items) =>
+            void retryReview(items).then((problem) => say(problem ?? 'Queued for the next agent batch'))
+          }
+          onApprove={approveReference}
+          onUnapprove={unapproveReference}
+          onStep={reviewStep}
+          onUndo={undo}
+          undoLabel={lastChange?.label ?? null}
+          onSave={saveDetails}
+          onEditTags={(facet, change) =>
+            reviewAsset ? editTags(reviewAsset.id, facet, change) : Promise.resolve(null)
+          }
+          onJudge={judgeClaim}
+          onApproveCapture={() => {
+            if (reviewAsset) void approveCapture(reviewAsset.id).then((problem) => say(problem ?? 'Now used in answers'))
+          }}
+          onOpen={() => reviewAsset && setDetailAssetId(reviewAsset.id)}
+          onDelete={() => reviewAsset && setDeleting([reviewAsset.id])}
+          reducedMotion={settings.reducedMotion}
+        />
+      )
     ) : navPage === 'audit' ? (
       firstRunPage ?? (
         <AuditPage assets={allAssets} edges={edges} enrichment={enrichment} onSelect={selectItem} />
       )
     ) : navPage === 'settings' ? (
-      <Settings settings={settings} facets={FACET_DEFS} onChange={setSettings} onExport={exportBackup} />
+      <Settings
+        settings={settings}
+        facets={FACET_DEFS}
+        onChange={setSettings}
+        onExport={exportBackup}
+        localOnlyError={localOnlyError}
+      />
     ) : null
 
   return (
     <div
-      className={`fv-app fv-app--field${expanded ? ' is-expanded' : ''}${expanded && detailAsset ? ' is-reading' : ''}${libraryEmpty ? ' is-empty' : ''}`}
+      className={`fv-app fv-app--field${expanded ? ' is-expanded' : ''}${expanded && (detailAsset || (navPage === 'approve' && reviewAsset)) ? ' is-reading' : ''}${libraryEmpty || allWaiting ? ' is-empty' : ''}${settings.cornerMap ? '' : ' is-cornerless'}`}
     >
       <a className="fv-skip-link" href="#fovica-main">
         Skip to the field
       </a>
 
       <main className="fld-main" id="fovica-main">
+        {settings.ambient ? (
+          <div className="fld-ambient" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </div>
+        ) : null}
         <FieldCanvas
-          assets={allAssets}
-          layout={layout}
-          edges={edges}
+          assets={shownMap.assets}
+          layout={shownMap.layout}
+          edges={shownMap.edges}
           litIds={litIds}
           selectedId={selectedId}
           hoveredId={hoveredId}
@@ -764,7 +942,7 @@ function Shell() {
           resetKey={resetKey}
           compact={expanded}
           insetRight={panelInset}
-          queryRegion={result?.winnerRegion ?? null}
+          queryRegion={mapRegion}
         />
         <div className="fld-vignette" aria-hidden="true" />
         {isFixture ? (
@@ -788,7 +966,7 @@ function Shell() {
         <FieldPanel
           header={
             <Controller
-              total={allAssets.length}
+              total={approvedAssets.length}
               groups={regions.length}
               result={result}
               menuOpen={menuOpen}
@@ -796,7 +974,7 @@ function Shell() {
               navPage={navPage}
               onNavPage={goToPage}
               inboxCount={inboxCount}
-              reviewCount={pendingReview}
+              reviewCount={claims.size + failedReview.length}
               onImport={browseFiles}
               darkMode={settings.darkMode}
               onTheme={() => setSettings({ darkMode: !settings.darkMode })}
@@ -814,6 +992,7 @@ function Shell() {
               <AssetDetail
                 asset={detailAsset}
                 onClose={() => setDetailAssetId(null)}
+                onDelete={() => setDeleting([detailAsset.id])}
                 onFindSimilar={async () => {
                   setDetailAssetId(null)
                   selectNode(detailAsset.id)
@@ -824,28 +1003,20 @@ function Shell() {
                     setToast(`${detailAsset.label} selected. Its nearest edges explain the likeness.`)
                   }
                 }}
-                onReanalyze={() => setToast('Queued for the next agent batch')}
-                onAcceptConcept={(assetId, facet, value) => {
-                  void reviewVerdict({ assetId, facet, value, verdict: 'accepted' }).then((problem) =>
-                    setToast(problem ?? 'Concept accepted'),
+                onApproveCapture={() =>
+                  void approveCapture(detailAsset.id).then((problem) =>
+                    setToast(problem ?? 'Now used in answers'),
                   )
-                }}
-                onRejectConcept={(assetId, facet, value) => {
-                  void reviewVerdict({ assetId, facet, value, verdict: 'rejected' }).then((problem) =>
-                    setToast(problem ?? 'Concept rejected. It will not return.'),
-                  )
-                }}
-                onEditConcept={(assetId, facet, fromValue, toValue) => {
-                  void editTags(assetId, facet, { remove: fromValue, add: toValue }).then((problem) =>
-                    say(problem ?? 'Concept updated', !problem),
-                  )
-                }}
+                }
+                claims={claims.get(detailAsset.id) ?? []}
+                onJudge={judgeClaim}
+                onSave={saveDetails}
                 onEditTags={editTags}
                 onPrev={stepIndex > 0 ? () => stepTo(-1) : undefined}
                 onNext={stepIndex >= 0 && stepIndex < stepIds.length - 1 ? () => stepTo(1) : undefined}
                 position={stepIndex >= 0 ? `${stepIndex + 1} of ${stepIds.length}` : undefined}
                 focusTagsKey={focusTagsKey}
-                onUndoTags={() => undoTagChange().then(({ problem }) => problem)}
+                onUndoTags={() => undoChange().then(({ problem }) => problem)}
                 isFixture={isFixture}
                 analysis={detailAnalysis}
               />
@@ -856,7 +1027,7 @@ function Shell() {
           answerVisible={answerOpen}
           onAnswerReopen={() => setAnswerOpen(true)}
           assets={panelAssets}
-          total={allAssets.length}
+          total={approvedAssets.length}
           kind={kind}
           counts={kindCounts}
           onKind={setKind}
@@ -874,17 +1045,45 @@ function Shell() {
             Fit
           </button>
           <span className="fld-hud-hint">
-            {selectedId && !detailAssetId
-              ? 'T to tag · Double-click to focus · Drag to orbit'
-              : 'Drag to orbit · Scroll to zoom · Click a node · Double-click to focus'}
+            {selectedId && !onMap.has(selectedId)
+              ? 'Not on the map until you approve it'
+              : selectedId && !detailAssetId
+              ? 'T to tag · Drag to orbit · Right-drag to pan · Double-click to focus'
+              : 'Drag to orbit · Right-drag to pan · Scroll to zoom · Click a node'}
           </span>
         </div>
       ) : null}
 
+      {serviceDown ? (
+        <div className="fv-notice" role="alert" title={sidecar.error ?? undefined}>
+          <span>Fovica’s local service stopped. New changes can’t be saved.</span>
+          {isTauri() ? (
+            <button type="button" className="fv-toast-action" onClick={() => void restartSidecar()}>
+              Restart
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {deleting ? (
+        <ConfirmDelete
+          what={
+            deleting.length === 1
+              ? `“${allAssets.find((asset) => asset.id === deleting[0])?.label ?? 'this reference'}”`
+              : `${deleting.length} references`
+          }
+          many={deleting.length > 1}
+          onConfirm={() => removeAssets(deleting)}
+          onClose={() => setDeleting(null)}
+        />
+      ) : null}
+
+      <UpdateToast />
+
       {toast ? (
         <div className="fv-toast" role="status" aria-live="polite">
           <span>{toast}</span>
-          {toastUndo && lastTagChange ? (
+          {toastUndo && lastChange ? (
             <button type="button" className="fv-toast-action" onClick={undo} title="Ctrl+Z">
               Undo
             </button>

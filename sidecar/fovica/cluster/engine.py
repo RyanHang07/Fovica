@@ -9,8 +9,8 @@ STOPWORDS = {'a','an','and','are','around','as','at','be','by','for','from','has
 
 ALIASES = [
     ('wide','type_style','extended'),('font','format','type_specimen'),('typeface','format','type_specimen'),
-    ('web','format','website'),('webpage','format','website'),('hero','composition','hero'),
-    ('heroes','composition','hero'),('editorial','format','editorial_page'),('magazine','format','magazine_cover'),
+    ('web','format','website'),('webpage','format','website'),('hero','format','website'),
+    ('heroes','format','website'),('editorial','format','editorial_page'),('magazine','format','magazine_cover'),
     ('cover','format','book_cover'),('dither','technique','dithering'),('riso','technique','risograph'),
     ('screenprint','technique','screen_print'),('screen print','technique','screen_print'),
     ('serif','type_class','serif_old_style'),('sans','type_class','sans_grotesque'),('mono','type_class','monospace'),
@@ -124,6 +124,8 @@ class ClusterEngine:
         # facet defs
         for fd in self.facet_defs:
             for v in sorted(fd['values'], key=lambda x: -len(x.get('label', ''))):
+                if (fd['name'], v['value']) == ('composition', 'hero'):
+                    continue  # every website is one; the alias means websites
                 forms = {normalise(v.get('label', '')), normalise(v['value'].replace('_', ' '))}
                 for form in forms:
                     if phrase_in(n, form):

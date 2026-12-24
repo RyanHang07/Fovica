@@ -23,6 +23,39 @@ export interface SourceOrigin {
   collection: string
   uri?: string
   license?: string
+  /** A gallery platform (`awwwards`) or `direct` for a hand-entered URL. */
+  platform?: string | null
+  listingUrl?: string
+  listingTitle?: string
+  credit?: string
+  award?: string
+  discoveredBy?: string
+  discoveredAt?: string
+}
+
+/** robots.txt and terms evidence recorded with a URL capture. */
+export interface CaptureRobots {
+  allowed: boolean
+  reason?: string
+  rule?: string | null
+  crawl_delay?: number | null
+  checked_at?: string
+  override_reason?: string | null
+}
+
+export interface CaptureMeta {
+  tool?: string
+  version?: string
+  viewport?: { width: number; height: number }
+  pages_captured?: number
+  canonical_url?: string
+  captured_at?: string
+  robots?: CaptureRobots
+  /** Why this capture was allowed at all. Mandatory on every URL capture. */
+  terms_basis?: string
+  rights?: string
+  /** A page that looks broken is `suspect` until the reader approves it. */
+  quality?: { state?: string; reason?: string | null; approved?: boolean }
 }
 
 /** A deterministic measurement from a local extractor. Never an agent claim. */
@@ -41,7 +74,13 @@ export interface Asset {
   region: string
   regionName: string
   regionIndex: number
+  /** The title to show: the reader's own once they changed it. */
   label: string
+  /** The imported title, kept once the reader has changed it. */
+  originalLabel?: string | null
+  note?: string | null
+  /** When the reader last confirmed this reference. */
+  checkedAt?: string | null
   kind: AssetKind
   facets: FacetValues
   summary: string
@@ -50,6 +89,8 @@ export interface Asset {
   seed: number
   /** Local preview. Production resolves this to a sidecar file URL. */
   thumbnail: string
+  /** The full-size picture, for looking closely. */
+  picture?: string
   width?: number
   height?: number
   status?: 'new' | 'enriched' | 'review' | 'failed'
@@ -59,6 +100,14 @@ export interface Asset {
   parentId?: string
   pageIndex?: number
   pageCount?: number
+  /** `open-licence` for the seeded corpus, `third-party-site` for captures. */
+  rights?: 'open-licence' | 'third-party-site'
+  /** Capture identity: the URL alone dedupes, this hashes the capture too. */
+  versionHash?: string
+  supersedes?: string | null
+  supersededBy?: string | null
+  retiredAt?: string | null
+  capture?: CaptureMeta | null
   /** Measured facts (font family, palette, dHash, page text…). */
   facts?: AssetFact[]
 }
@@ -147,6 +196,15 @@ export interface EvidenceItem {
   assetId: string
   reason: string
   crop?: { x: number; y: number; w: number; h: number }
+  /** CLIP text-image similarity when embeddings answered the query. */
+  similarity?: number
+}
+
+/** How the sidecar answered: lexical always, embeddings when warm. */
+export interface ClusterMeta {
+  embedding?: 'idle' | 'loading' | 'ready' | 'failed' | 'off' | string
+  avg_similarity?: number
+  max_similarity?: number
 }
 
 export interface Alternative {
@@ -199,6 +257,7 @@ export interface ClusterResult {
   winnerRegion: string | null
   facetChips: FacetChip[]
   nearestValues?: FacetChip[]
+  meta?: ClusterMeta
 }
 
 export interface FacetValueDef {
@@ -234,8 +293,9 @@ export interface ReviewItem {
   valueLabel: string
   confidence: number
   evidence: string
-  state: 'pending' | 'accepted' | 'rejected' | 'failed'
-  promoted: boolean
+  state: 'pending' | 'failed'
+  /** Tags that make way if this one is added to a full facet. */
+  replaces: string[]
   factName?: string
   factValue?: string
   factValueLabel?: string
@@ -250,7 +310,6 @@ export interface ReviewCounts {
   conflict: number
   not_merged: number
   failed: number
-  actionable: number
   total: number
 }
 
@@ -259,6 +318,10 @@ export interface ReviewQueueResponse {
   counts: ReviewCounts
   /** Changes the sidecar refused, with its reason. Only mutations carry these. */
   errors?: ReviewChangeError[]
+  /** Rows to hand back to `restoreReview` to undo this change exactly. */
+  undo?: unknown[]
+  /** Every tag the touched references have now. */
+  facets?: Record<string, FacetValues>
 }
 
 export interface ReviewChangeError {
@@ -305,6 +368,10 @@ export interface AppSettings {
   /** Multiplier on the base-field edge alpha. 1 is the designed value;
       higher values make the unlit web easier to read over thumbnails. */
   edgeBrightness: number
+  /** Soft drifting light behind the map. */
+  ambient: boolean
+  /** The small live map in the corner while a page fills the window. */
+  cornerMap: boolean
 }
 
 /** Read-only view of the enrichment loop. The sidecar owns every number. */

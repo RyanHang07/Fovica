@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ArrowRight, Check, Copy, MagnifyingGlass, UploadSimple } from '@phosphor-icons/react'
+import { mcpCommand } from '../lib/sidecar'
 import './FirstRun.css'
 
 export interface FirstRunProps {
@@ -13,7 +14,7 @@ export interface FirstRunProps {
 
 /** The exact command a first run needs. It is the current OpenCode V2 syntax
     for a local stdio server; the shim reads the app's runtime.json itself. */
-export const ENRICH_COMMAND = 'opencode mcp add fovica --global -- fovica-mcp'
+const ENRICH_COMMAND = 'opencode mcp add fovica --global --'
 
 const ENGINE_COPY: Record<NonNullable<FirstRunProps['engineStatus']>, string> = {
   starting: 'The local engine is starting.',
@@ -141,6 +142,11 @@ export function FirstRun({
   engineStatus,
   engineError,
 }: FirstRunProps) {
+  const [packed, setPacked] = useState<string | null>(null)
+  useEffect(() => {
+    void mcpCommand().then(setPacked)
+  }, [])
+
   return (
     <section className={`first-run first-run--${variant}`} aria-labelledby="first-run-title">
       <header className="first-run-head">
@@ -187,13 +193,23 @@ export function FirstRun({
               and the answer work without it, with thinner evidence and a lower
               grade.
             </p>
-            <CopyCommand command={ENRICH_COMMAND} />
+            <CopyCommand command={`${ENRICH_COMMAND} ${packed ?? 'fovica-mcp'}`} />
+            <p className="first-run-note">
+              Turn off local-only mode in Settings first. Previews then go to the
+              model your agent uses.
+            </p>
             <p className="first-run-note">
               Set <code>&quot;codemode&quot;: false</code> on the{' '}
               <code>fovica</code> server so its three tools are listed directly.
               The shim reads this app&apos;s <code>runtime.json</code>, so keep
-              Fovica open. If <code>fovica-mcp</code> is not on your PATH, run
-              the command from the environment where this build installed it.
+              Fovica open.
+              {!packed && (
+                <>
+                  {' '}
+                  If <code>fovica-mcp</code> is not on your PATH, run the command
+                  from the environment where this build installed it.
+                </>
+              )}
             </p>
           </div>
         </li>

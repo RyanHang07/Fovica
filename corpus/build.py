@@ -5,12 +5,16 @@ This script is deliberately a fetcher, not an ingest pipeline. It downloads
 open-licence source files, creates deterministic display derivatives, and writes
 one manifest row per asset. The app's S1/S2 work will read the same rows later.
 
+The corpus holds web references only: type specimens and website screenshots.
+The image and PDF stages were retired on 2026-12-16 so the map stays a design
+reference library rather than a general image collection.
+
 Usage:
-    python corpus/build.py                 # all four stages
+    python corpus/build.py                 # both stages
     python corpus/build.py --stage fonts   # one stage
     python corpus/build.py --force         # re-download and re-render
 
-Requirements: requests, Pillow, fontTools, pypdfium2, playwright (URL stage).
+Requirements: requests, Pillow, fontTools, playwright (URL stage).
 """
 
 from __future__ import annotations
@@ -18,10 +22,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import math
 import os
 import re
-import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -35,19 +37,11 @@ try:
 except ImportError:  # pragma: no cover - explicit message is more useful
     TTFont = None
 
-try:
-    import pypdfium2 as pdfium
-except ImportError:  # pragma: no cover
-    pdfium = None
-
-
 ROOT = Path(__file__).resolve().parents[1]
 CORPUS = ROOT / "corpus"
 FILES = CORPUS / "files"
 SOURCES_PATH = CORPUS / "sources.json"
 MANIFEST_PATH = CORPUS / "manifest.jsonl"
-AIC_METADATA_PATH = CORPUS / "sources" / "aic_metadata.json"
-COMMONS_METADATA_PATH = CORPUS / "sources" / "commons_metadata.json"
 
 USER_AGENT = "FovicaCorpus/0.1 (local research; open-licence corpus)"
 HEADERS = {"User-Agent": USER_AGENT}
@@ -57,9 +51,7 @@ INK = (30, 27, 23)
 RUST = (166, 67, 43)
 
 STAGE_ORDER = {
-    "image": 10,
     "font_specimen": 20,
-    "pdf_page": 30,
     "website_screenshot": 40,
 }
 
@@ -135,11 +127,6 @@ def http_get(url: str, *, timeout: int = 120, retries: int = 3) -> bytes:
 def ensure_font_tools() -> None:
     if TTFont is None:
         raise SystemExit("fontTools is required: python -m pip install fonttools")
-
-
-def ensure_pdf_tools() -> None:
-    if pdfium is None:
-        raise SystemExit("pypdfium2 is required: python -m pip install pypdfium2")
 
 
 def system_font(size: int, *, mono: bool = False) -> ImageFont.ImageFont:
@@ -539,248 +526,6 @@ def fetch_fonts(sources: dict, rows: dict[str, dict], force: bool = False) -> No
         tt.close()
 
 
-def fetch_aic_images(sources: dict, rows: dict[str, dict], force: bool = False) -> None:
-    metadata = {item["id"]: item for item in load_json(AIC_METADATA_PATH)}
-    out_dir = FILES / "images" / "aic"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    entries = sources["aic_images"]
-
-    for index, entry in enumerate(entries, 1):
-        artwork_id = entry["id"]
-        meta = metadata.get(artwork_id)
-        if not meta:
-            print(f"[images {index:02d}] MISSING metadata for AIC {artwork_id}")
-            continue
-        if not meta.get("is_public_domain") or not meta.get("image_id"):
-            print(f"[images {index:02d}] SKIP AIC {artwork_id}: not public-domain image")
-            continue
-
-        out_path = out_dir / f"{artwork_id}.jpg"
-        if force or not out_path.exists() or out_path.stat().st_size < 1000:
-            print(f"[images {index:02d}] download AIC {artwork_id}: {meta.get('title', '')[:50]}")
-            try:
-                info = json.loads(
-                    http_get(
-                        f"https://www.artic.edu/iiif/2/{meta['image_id']}/info.json",
-                        timeout=60,
-                    )
-                )
-                # AIC's Cantaloupe refuses upscales. Low-resolution catalogue
-                # images must be requested at 100%, never at a fixed 1200px.
-                target_width = min(1200, int(info["width"]))
-                url = (
-                    "https://www.artic.edu/iiif/2/"
-                    f"{meta['image_id']}/full/{target_width},/0/default.jpg"
-                )
-                data = http_get(url, timeout=120)
-                write_bytes(out_path, data)
-            except Exception as exc:
-                print(f"[images {index:02d}] FAILED AIC {artwork_id}: {exc}")
-                continue
-        else:
-            print(f"[images {index:02d}] reuse AIC {artwork_id}")
-
-        with Image.open(out_path) as image:
-            stored_width, stored_height = image.size
-        digest = sha256_bytes(out_path.read_bytes())
-        creator = clean_text(meta.get("artist_title")) or clean_text(
-            (meta.get("artist_display") or "").split("\n")[0]
-        ) or "Unknown"
-        title = clean_text(meta.get("title")) or f"AIC {artwork_id}"
-        date = clean_text(meta.get("date_display"))
-        medium = clean_text(meta.get("medium_display"))
-        notes_parts = ["Art Institute of Chicago", title]
-        if date:
-            notes_parts.append(date)
-        if medium:
-            notes_parts.append(medium)
-        facts = {
-            "source": "Art Institute of Chicago",
-            "artwork_id": artwork_id,
-            "title": title,
-            "artist": creator,
-            "artist_display": clean_text(meta.get("artist_display")),
-            "date": date,
-            "medium": medium,
-            "classification": clean_text(meta.get("classification_title")),
-            "department": clean_text(meta.get("department_title")),
-            "style": clean_text(meta.get("style_title")),
-            "terms": meta.get("term_titles") or [],
-            "image_id": meta["image_id"],
-            "is_public_domain": True,
-            "stored_width": stored_width,
-            "stored_height": stored_height,
-        }
-        rows[f"image/aic/{artwork_id}"] = {
-            "key": f"image/aic/{artwork_id}",
-            "id": asset_id(digest),
-            "path": rel(out_path),
-            "kind": "image",
-            "source_url": f"https://www.artic.edu/artworks/{artwork_id}",
-            "creator": creator,
-            "license": "Public domain",
-            "collected_at": now_iso(),
-            "notes": " · ".join(notes_parts),
-            "title": title,
-            "sha256": digest,
-            "facts": facts,
-            "demo_tags": entry.get("tags", []),
-        }
-
-
-def fetch_commons_images(sources: dict, rows: dict[str, dict], force: bool = False) -> None:
-    metadata = {item["key"]: item for item in load_json(COMMONS_METADATA_PATH)}
-    out_dir = FILES / "images" / "commons"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    entries = sources["commons_images"]
-
-    for index, entry in enumerate(entries, 1):
-        key = entry["key"]
-        meta = metadata.get(key)
-        if not meta:
-            print(f"[images {index:02d}] MISSING Wikimedia metadata for {key}")
-            continue
-        original_width = int(meta.get("width") or 0)
-        original_height = int(meta.get("height") or 0)
-        is_tiny = max(original_width, original_height) < 600
-        suffix = ".png" if meta.get("mime") == "image/png" else ".jpg"
-        out_path = out_dir / f"{key}{suffix}"
-
-        if force or not out_path.exists() or out_path.stat().st_size < 1000:
-            print(f"[images {index:02d}] download Wikimedia {key}")
-            url = meta.get("thumb_url") or meta.get("file_url")
-            if url and url.startswith("//"):
-                url = "https:" + url
-            data = http_get(url, timeout=180)
-            if is_tiny and suffix == ".png":
-                # The CC0 NES dithering example is 176x200. Keep it pixel-sharp
-                # as a 4x nearest-neighbour display copy; the original remains
-                # linked from the manifest.
-                with Image.open(__import__("io").BytesIO(data)) as image:
-                    enlarged = image.convert("RGB").resize(
-                        (original_width * 4, original_height * 4),
-                        Image.Resampling.NEAREST,
-                    )
-                    buffer = __import__("io").BytesIO()
-                    enlarged.save(buffer, format="PNG", optimize=True)
-                    data = buffer.getvalue()
-            write_bytes(out_path, data)
-        else:
-            print(f"[images {index:02d}] reuse Wikimedia {key}")
-
-        with Image.open(out_path) as image:
-            stored_width, stored_height = image.size
-        digest = sha256_bytes(out_path.read_bytes())
-        creator = clean_text(meta.get("artist")) or "Wikimedia Commons contributor"
-        title = clean_text(meta.get("title")).removeprefix("File:")
-        license_name = clean_text(meta.get("license"))
-        description = clean_text(meta.get("description"))
-        facts = {
-            "source": "Wikimedia Commons",
-            "wikimedia_title": meta.get("title"),
-            "original_width": original_width,
-            "original_height": original_height,
-            "stored_width": stored_width,
-            "stored_height": stored_height,
-            "license": license_name,
-            "usage_terms": clean_text(meta.get("usage_terms")),
-            "artist": creator,
-            "date": clean_text(meta.get("date")),
-            "description": description,
-            "file_url": meta.get("file_url"),
-        }
-        rows[f"image/wikimedia/{key}"] = {
-            "key": f"image/wikimedia/{key}",
-            "id": asset_id(digest),
-            "path": rel(out_path),
-            "kind": "image",
-            "source_url": meta.get("page_url"),
-            "creator": creator,
-            "license": license_name or "See source",
-            "collected_at": now_iso(),
-            "notes": f"Wikimedia Commons · {title}. {description[:180]}".strip(),
-            "title": title,
-            "sha256": digest,
-            "facts": facts,
-            "demo_tags": entry.get("tags", []),
-        }
-
-
-def pdf_url(identifier: str) -> str:
-    return f"https://archive.org/download/{identifier}/{identifier}.pdf"
-
-
-def fetch_pdfs(sources: dict, rows: dict[str, dict], force: bool = False) -> None:
-    ensure_pdf_tools()
-    src_dir = FILES / "pdfs" / "src"
-    page_dir = FILES / "pdfs" / "pages"
-    src_dir.mkdir(parents=True, exist_ok=True)
-    page_dir.mkdir(parents=True, exist_ok=True)
-    entries = sources["pdfs"]
-
-    counter = 0
-    for entry in entries:
-        key = entry["key"]
-        identifier = entry["identifier"]
-        pdf_path = src_dir / f"{key}.pdf"
-        if force or not pdf_path.exists() or pdf_path.stat().st_size < 100000:
-            print(f"[pdfs] download {key}: {entry['title']}")
-            data = http_get(pdf_url(identifier), timeout=600)
-            write_bytes(pdf_path, data)
-        else:
-            print(f"[pdfs] reuse {key}")
-
-        pdf = pdfium.PdfDocument(str(pdf_path))
-        page_count = len(pdf)
-        for page_number in entry["pages"]:
-            counter += 1
-            page = pdf[page_number - 1]
-            page_width_pt, page_height_pt = page.get_size()
-            rendered = page.render(scale=150 / 72).to_pil().convert("RGB")
-            out_path = page_dir / f"{key}_p{page_number:03d}.jpg"
-            rendered.save(out_path, format="JPEG", quality=90, optimize=True)
-            digest = sha256_bytes(out_path.read_bytes())
-            stored_width, stored_height = rendered.size
-            tags = ["editorial"]
-            if page_number in entry.get("didone_pages", []):
-                tags.append("didone_editorial")
-            facts = {
-                "source": "Internet Archive",
-                "identifier": identifier,
-                "source_pdf": pdf_url(identifier),
-                "publication": entry["publication"],
-                "title": entry["title"],
-                "page_number": page_number,
-                "page_count": page_count,
-                "page_width_pt": round(page_width_pt, 2),
-                "page_height_pt": round(page_height_pt, 2),
-                "dpi": 150,
-                "stored_width": stored_width,
-                "stored_height": stored_height,
-                "date": entry.get("date"),
-            }
-            rows[f"pdf/{key}/p{page_number:03d}"] = {
-                "key": f"pdf/{key}/p{page_number:03d}",
-                "id": asset_id(digest),
-                "path": rel(out_path),
-                "kind": "pdf_page",
-                "source_url": f"https://archive.org/details/{identifier}",
-                "creator": entry["creator"],
-                "license": entry["license"],
-                "collected_at": now_iso(),
-                "notes": (
-                    f"PDF page {page_number} of {page_count} · "
-                    f"{entry['title']} · {entry['publication']}"
-                ),
-                "title": f"{entry['publication']} — page {page_number}",
-                "sha256": digest,
-                "facts": facts,
-                "demo_tags": tags,
-            }
-        pdf.close()
-    print(f"[pdfs] rendered {counter} pages")
-
-
 def find_chromium() -> Path | None:
     roots = []
     if os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
@@ -915,7 +660,7 @@ def main() -> int:
     parser.add_argument(
         "--stage",
         default="all",
-        help="all, or comma-separated: images,fonts,pdfs,urls",
+        help="all, or comma-separated: fonts,urls",
     )
     parser.add_argument("--force", action="store_true", help="re-download and re-render")
     args = parser.parse_args()
@@ -925,21 +670,16 @@ def main() -> int:
     sources = load_json(SOURCES_PATH)
     rows = load_manifest()
     stages = (
-        {"images", "fonts", "pdfs", "urls"}
+        {"fonts", "urls"}
         if args.stage == "all"
         else {s.strip() for s in args.stage.split(",") if s.strip()}
     )
-    unknown = stages - {"images", "fonts", "pdfs", "urls"}
+    unknown = stages - {"fonts", "urls"}
     if unknown:
         raise SystemExit(f"unknown stage(s): {', '.join(sorted(unknown))}")
 
-    if "images" in stages:
-        fetch_aic_images(sources, rows, force=args.force)
-        fetch_commons_images(sources, rows, force=args.force)
     if "fonts" in stages:
         fetch_fonts(sources, rows, force=args.force)
-    if "pdfs" in stages:
-        fetch_pdfs(sources, rows, force=args.force)
     if "urls" in stages:
         fetch_urls(sources, rows, force=args.force)
 

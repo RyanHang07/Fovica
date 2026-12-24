@@ -90,6 +90,10 @@ class Unavailable(Exception):
     """The sidecar is not running, or runtime.json is gone."""
 
 
+class LocalOnly(Exception):
+    """The user keeps previews on this machine."""
+
+
 def runtime_path() -> Path:
     override = os.environ.get("FOVICA_RUNTIME")
     if override:
@@ -100,6 +104,33 @@ def runtime_path() -> Path:
     return Path.home() / ".config" / "fovica" / "runtime.json"
 
 
+def process_alive(pid: int) -> bool:
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            pass
+        return True
+    # os.kill would end the process on Windows, whatever the signal.
+    import ctypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+    kernel32.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    handle = kernel32.OpenProcess(0x1000, 0, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return ctypes.get_last_error() == 5  # Access denied: it exists.
+    try:
+        code = ctypes.c_uint32()
+        return bool(kernel32.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == 259
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 def read_runtime() -> dict:
     path = runtime_path()
     try:
@@ -108,6 +139,9 @@ def read_runtime() -> dict:
         raise Unavailable(f"cannot read {path}: {exc}") from exc
     if not payload.get("port"):
         raise Unavailable("runtime.json has no port")
+    if payload.get("pid") and not process_alive(int(payload["pid"])):
+        # Never send the token to whatever took over the port since.
+        raise Unavailable("runtime.json is left over from a closed app")
     return payload
 
 
@@ -131,6 +165,8 @@ def post(path: str, payload: dict, timeout: float = 60.0) -> dict:
             return json.loads(response.read().decode("utf-8"))
     except error.HTTPError as exc:
         detail = exc.read().decode("utf-8", "replace")
+        if exc.code == 403 and "local_only" in detail:
+            raise LocalOnly() from exc
         raise RuntimeError(f"sidecar returned {exc.code}: {detail}") from exc
     except (error.URLError, OSError, TimeoutError) as exc:
         raise Unavailable(f"sidecar unreachable: {exc}") from exc
@@ -214,6 +250,17 @@ def call_tool(name: str, arguments: dict) -> dict:
                 _text(
                     "FOVICA_UNAVAILABLE: open the Fovica desktop app, then tell the "
                     f"user the enrichment loop is stopped. ({exc})"
+                )
+            ],
+            is_error=True,
+        )
+    except LocalOnly:
+        return _result(
+            [
+                _text(
+                    "FOVICA_LOCAL_ONLY: Local-only mode is on in Fovica, so no "
+                    "previews are handed out. Stop here and tell the user; only "
+                    "they should turn it off, in Settings."
                 )
             ],
             is_error=True,

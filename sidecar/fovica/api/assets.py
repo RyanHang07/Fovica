@@ -1,9 +1,15 @@
 """Assets endpoints."""
+import glob
 import os
 import json
 import mimetypes
-from fastapi import APIRouter, Request, HTTPException
+import re
+from datetime import datetime, timezone
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+
+from ..db.connection import write_lock
 
 router = APIRouter()
 
@@ -20,73 +26,97 @@ THUMBNAIL_HEADERS = {"Vary": "Origin", "Cache-Control": "private, max-age=3600"}
 
 
 @router.get("/assets")
-def list_assets(request: Request, limit: int = 1000, offset: int = 0):
+def list_assets(
+    request: Request,
+    limit: int = Query(1000, ge=1, le=10_000),
+    offset: int = Query(0, ge=0, le=10_000_000),
+    include_hidden: bool = False,
+):
     conn = request.app.state.db
     from ..db.repo import AssetRepo
 
-    rows = conn.execute(
-        "SELECT id, asset_index, region, region_name, region_index, label, kind, facets_json, "
-        "summary, seed, thumbnail, width, height, status, confidence, document_sha, "
-        "parent_id, page_index, page_count FROM assets "
-        "ORDER BY asset_index LIMIT ? OFFSET ?",
-        (limit, offset),
-    ).fetchall()
-    cols = ["id", "asset_index", "region", "region_name", "region_index", "label", "kind",
-            "facets_json", "summary", "seed", "thumbnail", "width", "height", "status", "confidence",
-            "document_sha", "parent_id", "page_index", "page_count"]
-    items = []
-    for r in rows:
-        d = dict(zip(cols, r))
-        d["index"] = d.pop("asset_index")
-        d["facets"] = __import__("json").loads(d.pop("facets_json"))
-        d["sources"] = []
-        d["sourceCount"] = 0
-        # fetch sources
-        srcs = conn.execute(
-            "SELECT name, host, collection, uri, license FROM asset_sources WHERE asset_id=?",
-            (d["id"],),
-        ).fetchall()
-        d["sources"] = [{"name": s[0], "host": s[1], "collection": s[2], "uri": s[3], "license": s[4]} for s in srcs]
-        d["sourceCount"] = len(d["sources"])
-        if d.get("thumbnail"):
-            d["thumbnail"] = f"/api/v1/thumbnails/{d['id']}"
-        items.append(d)
-    facts_by_asset = AssetRepo(conn).facts_for_many([item["id"] for item in items])
+    repo = AssetRepo(conn)
+    items = repo.list_all(limit, offset, include_hidden=include_hidden)
+    for item in items:
+        if item.get("thumbnail"):
+            item["thumbnail"] = f"/api/v1/thumbnails/{item['id']}"
+    facts_by_asset = repo.facts_for_many([item["id"] for item in items])
     for item in items:
         item["facts"] = facts_by_asset.get(item["id"], [])
-    total = conn.execute("SELECT COUNT(*) FROM assets").fetchone()[0]
-    return {"items": items, "total": total}
+    return {
+        "items": items,
+        "total": repo.count(visible_only=not include_hidden),
+    }
 
 
 @router.get("/assets/{asset_id}")
 def get_asset(asset_id: str, request: Request):
     conn = request.app.state.db
-    row = conn.execute(
-        "SELECT id, asset_index, region, region_name, region_index, label, kind, facets_json, "
-        "summary, seed, thumbnail, width, height, status, confidence, document_sha, "
-        "parent_id, page_index, page_count FROM assets WHERE id=?",
-        (asset_id,),
-    ).fetchone()
-    if not row:
-        raise HTTPException(status_code=404, detail="not found")
-    cols = ["id", "asset_index", "region", "region_name", "region_index", "label", "kind",
-            "facets_json", "summary", "seed", "thumbnail", "width", "height", "status", "confidence",
-            "document_sha", "parent_id", "page_index", "page_count"]
-    d = dict(zip(cols, row))
-    d["index"] = d.pop("asset_index")
-    d["facets"] = __import__("json").loads(d.pop("facets_json"))
-    srcs = conn.execute(
-        "SELECT name, host, collection, uri, license FROM asset_sources WHERE asset_id=?",
-        (asset_id,),
-    ).fetchall()
-    d["sources"] = [{"name": s[0], "host": s[1], "collection": s[2], "uri": s[3], "license": s[4]} for s in srcs]
-    d["sourceCount"] = len(d["sources"])
-    if d.get("thumbnail"):
-        d["thumbnail"] = f"/api/v1/thumbnails/{asset_id}"
     from ..db.repo import AssetRepo
 
-    d["facts"] = AssetRepo(conn).facts_for(asset_id)
-    return d
+    repo = AssetRepo(conn)
+    asset = repo.get(asset_id)
+    if not asset:
+        raise HTTPException(status_code=404, detail="not found")
+    if asset.get("thumbnail"):
+        asset["thumbnail"] = f"/api/v1/thumbnails/{asset_id}"
+    asset["facts"] = repo.facts_for(asset_id)
+    return asset
+
+
+class AssetDetails(BaseModel):
+    label: str | None = Field(default=None, max_length=200)
+    note: str | None = Field(default=None, max_length=5000)
+    checked: bool | None = None
+
+
+@router.patch("/assets/{asset_id}")
+def edit_asset(asset_id: str, request: Request, body: AssetDetails):
+    """Save what the user wrote or confirmed. Only the fields sent change."""
+    from ..db.repo import AssetRepo
+
+    conn = request.app.state.db
+    repo = AssetRepo(conn)
+    with write_lock(conn):
+        found = repo.edit_details(
+            asset_id,
+            body.model_dump(exclude_unset=True),
+            datetime.now(timezone.utc).isoformat(),
+        )
+    if not found:
+        raise HTTPException(status_code=404, detail="not found")
+    return get_asset(asset_id, request)
+
+
+class Deletion(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=10_000)
+    deleted: bool = True
+
+
+@router.post("/assets/delete")
+def delete_assets(request: Request, body: Deletion):
+    """Take references out of the library, or bring them back.
+
+    The rows and files stay, so Undo restores tags, title and note too.
+    """
+    from ..db.repo import AssetRepo
+    from ..layout import schedule_recompute
+    from ..seed import sync_region_defs
+
+    conn = request.app.state.db
+    repo = AssetRepo(conn)
+    when = datetime.now(timezone.utc).isoformat()
+    with write_lock(conn):
+        changed = [
+            asset_id
+            for asset_id in dict.fromkeys(body.ids)
+            if (repo.retire(asset_id, when) if body.deleted else repo.restore(asset_id))
+        ]
+        if changed:
+            sync_region_defs(conn)
+    if changed:
+        schedule_recompute(request.app.state.cfg.db_path)
+    return {"ids": changed}
 
 
 @router.get("/assets/{asset_id}/analysis")
@@ -126,6 +156,23 @@ def asset_analysis(asset_id: str, request: Request):
             for h in hypotheses
         ],
     }
+
+
+@router.post("/assets/{asset_id}/approve-capture")
+def approve_capture(asset_id: str, request: Request):
+    """The user looked at a suspect capture and wants it in answers."""
+    conn = request.app.state.db
+    with write_lock(conn):
+        row = conn.execute("SELECT capture_meta FROM assets WHERE id=?", (asset_id,)).fetchone()
+        meta = json.loads(row[0]) if row and row[0] else None
+        if not meta or not isinstance(meta.get("quality"), dict):
+            raise HTTPException(status_code=404, detail="no such capture")
+        meta["quality"]["approved"] = True
+        conn.execute(
+            "UPDATE assets SET capture_meta=? WHERE id=?",
+            (json.dumps(meta, sort_keys=True), asset_id),
+        )
+    return {"id": asset_id, "approved": True}
 
 
 @router.get("/layout")
@@ -173,15 +220,72 @@ def thumbnail(asset_id: str, request: Request):
     media_type = mimetypes.guess_type(path)[0] or "application/octet-stream"
     return FileResponse(path, media_type=media_type, headers=THUMBNAIL_HEADERS)
 
-@router.get('/similar')
-def similar(request: Request, q: str = '', limit: int = 20):
-    from ..embeddings import embed_text, cosine_similarity
 
+def _full_picture(library: str, thumbnail_path: str | None) -> str | None:
+    """The full-size picture a thumbnail was made from, when it is kept.
+
+    The thumbnail carries the key of its own capture, so a re-captured page
+    never shows the older picture.
+    """
+    found = re.match(r"([0-9a-f]{64})_", re.split(r"[\\/]", thumbnail_path or "")[-1])
+    if not found:
+        return None
+    sha = found.group(1)
+    candidates = [
+        os.path.join(library, "rendered", "web", sha, "viewport.png"),
+        *sorted(glob.glob(os.path.join(glob.escape(library), "originals", sha[:2], f"{sha}.*"))),
+    ]
+    for path in candidates:
+        media_type = mimetypes.guess_type(path)[0] or ""
+        # Browsers cannot draw a TIFF; its thumbnail serves instead.
+        if media_type.startswith("image/") and media_type != "image/tiff" and os.path.isfile(path):
+            return path
+    return None
+
+
+@router.get("/thumbnails/{asset_id}/full")
+def picture(asset_id: str, request: Request):
+    """The sharpest picture on disk, for looking closely. Falls back to the
+    thumbnail, so every reference that has a tile has this too. It sits under
+    /thumbnails/ because image tags cannot send the token."""
+    row = request.app.state.db.execute(
+        "SELECT thumbnail FROM assets WHERE id=?", (asset_id,)
+    ).fetchone()
+    path = _full_picture(request.app.state.cfg.library_path, row[0]) if row else None
+    if not path:
+        return thumbnail(asset_id, request)
+    return FileResponse(
+        path,
+        media_type=mimetypes.guess_type(path)[0],
+        headers=THUMBNAIL_HEADERS,
+    )
+
+
+@router.get('/similar')
+def similar(
+    request: Request,
+    q: str = Query('', max_length=500),
+    limit: int = Query(20, ge=1, le=1000),
+    approved_only: bool = False,
+):
+    from ..embeddings import (
+        cosine_similarity,
+        embed_text,
+        embedding_status,
+        is_ready,
+        start_warmup,
+    )
+
+    if os.environ.get("FOVICA_WARM_EMBEDDINGS") == "1" and not is_ready():
+        start_warmup()
+    status = embedding_status()
     conn = request.app.state.db
-    query_emb = embed_text(q) if q else None
+    query_emb = embed_text(q) if (q and status["ready"]) else None
     rows = conn.execute(
         'SELECT id, asset_index, region, region_name, region_index, label, kind, facets_json, '
-        'summary, seed, thumbnail, width, height, status, confidence, embedding FROM assets'
+        'summary, seed, thumbnail, width, height, status, confidence, embedding FROM assets '
+        'WHERE superseded_by IS NULL AND retired_at IS NULL'
+        + (' AND checked_at IS NOT NULL' if approved_only else '')
     ).fetchall()
     cols = ['id', 'asset_index', 'region', 'region_name', 'region_index', 'label', 'kind',
             'facets_json', 'summary', 'seed', 'thumbnail', 'width', 'height', 'status', 'confidence', 'embedding']
@@ -200,4 +304,8 @@ def similar(request: Request, q: str = '', limit: int = 20):
         d.pop('embedding', None)
         results.append(d)
     results.sort(key=lambda x: -x.get('similarity', 0))
-    return {'items': results[:limit], 'total': len(results)}
+    return {
+        'items': results[:limit],
+        'total': len(results),
+        'embedding': status['state'],
+    }

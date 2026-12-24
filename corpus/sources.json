@@ -1,10 +1,8 @@
 {
   "version": "0.1",
-  "description": "Curated Phase 0 corpus. Files are fetched by corpus/build.py; this manifest records what exists and why. Every source is open-licence or public domain. AIC metadata is cached in sources/aic_metadata.json and Wikimedia metadata in sources/commons_metadata.json.",
+  "description": "Curated corpus: web references only. Files are fetched by corpus/build.py; this manifest records what exists and why. Every source is open-licence or public domain. The image and PDF sources were retired on 2026-12-16; the map is a design reference library, not a general image collection.",
   "counts": {
-    "images": 40,
     "font_specimens": 40,
-    "pdf_pages": 20,
     "website_screenshots": 20
   },
   "fonts": [
@@ -367,96 +365,6 @@
       "layout": "display",
       "axes": {},
       "tags": ["display", "grotesque"]
-    }
-  ],
-  "aic_images": [
-    { "id": 111986, "tags": ["poster", "lithograph", "art-nouveau"] },
-    { "id": 82287, "tags": ["poster", "lithograph", "red", "art-nouveau"] },
-    { "id": 13598, "tags": ["poster", "lithograph", "red"] },
-    { "id": 13606, "tags": ["poster", "lithograph", "red", "art-nouveau"] },
-    { "id": 88629, "tags": ["poster", "lithograph", "red", "art-nouveau"] },
-    { "id": 13602, "tags": ["poster", "lithograph", "yellow"] },
-    { "id": 63620, "tags": ["poster", "lithograph", "red"] },
-    { "id": 7945, "tags": ["poster", "lithograph", "monochrome"] },
-    { "id": 67181, "tags": ["poster", "lithograph", "red"] },
-    { "id": 67166, "tags": ["poster", "lithograph", "black"] },
-    { "id": 105719, "tags": ["poster", "lithograph", "red"] },
-    { "id": 4500, "tags": ["book-cover", "pattern"] },
-    { "id": 25287, "tags": ["book-cover", "pattern"] },
-    { "id": 121955, "tags": ["book-cover", "pattern"] },
-    { "id": 88255, "tags": ["book-cover", "red"] },
-    { "id": 12227, "tags": ["book-page", "illustration"] },
-    { "id": 8617, "tags": ["cover", "pattern"] },
-    { "id": 77617, "tags": ["lithograph", "monochrome"] },
-    { "id": 110715, "tags": ["lithograph", "illustration"] },
-    { "id": 79756, "tags": ["lithograph", "monochrome"] },
-    { "id": 79755, "tags": ["lithograph", "monochrome"] },
-    { "id": 79760, "tags": ["lithograph", "monochrome"] },
-    { "id": 9484, "tags": ["lithograph", "monochrome"] },
-    { "id": 10933, "tags": ["lithograph", "monochrome"] },
-    { "id": 11106, "tags": ["lithograph", "monochrome"] },
-    { "id": 766, "tags": ["pattern", "textile"] },
-    { "id": 1890, "tags": ["pattern", "textile", "red"] },
-    { "id": 1908, "tags": ["pattern", "textile", "green"] },
-    { "id": 1871, "tags": ["pattern", "textile", "red"] },
-    { "id": 1885, "tags": ["pattern", "textile", "red"] },
-    { "id": 215528, "tags": ["photograph", "advertising", "halftone"] },
-    { "id": 143683, "tags": ["advertising", "red", "pattern"] },
-    { "id": 31707, "tags": ["photograph", "portrait", "monochrome"] },
-    { "id": 160160, "tags": ["photograph", "textile", "pattern"] },
-    { "id": 197668, "tags": ["photograph", "stereograph", "orange"] }
-  ],
-  "commons_images": [
-    { "key": "wikimedia_boston_herald", "tags": ["poster", "halftone", "editorial", "red"] },
-    { "key": "wikimedia_psycho", "tags": ["poster", "halftone", "monochrome"] },
-    { "key": "wikimedia_halftone_screen", "tags": ["halftone", "process"] },
-    { "key": "wikimedia_riso_posters", "tags": ["risograph", "poster", "process"] },
-    { "key": "wikimedia_parrot_dither", "tags": ["dithering", "pixel-art", "process"] }
-  ],
-  "pdfs": [
-    {
-      "key": "harpers_1852",
-      "identifier": "sim_harpers-magazine_1852-04_4_23",
-      "title": "Harper's New Monthly Magazine, April 1852",
-      "publication": "Harper's New Monthly Magazine",
-      "creator": "Harper & Brothers",
-      "date": "1852-04",
-      "license": "Public domain",
-      "pages": [2, 7, 24, 135, 144],
-      "didone_pages": [2, 24]
-    },
-    {
-      "key": "harpers_weekly_1857",
-      "identifier": "sim_harpers-weekly_1857-03-07_1_10",
-      "title": "Harper's Weekly, 7 March 1857",
-      "publication": "Harper's Weekly",
-      "creator": "Harper & Brothers",
-      "date": "1857-03-07",
-      "license": "Public domain",
-      "pages": [4, 8, 12, 13, 16],
-      "didone_pages": [4, 12, 16]
-    },
-    {
-      "key": "poster_1896",
-      "identifier": "poster115clem",
-      "title": "The Poster, 1896",
-      "publication": "The Poster",
-      "creator": "The Poster",
-      "date": "1896",
-      "license": "Public domain",
-      "pages": [23, 31, 39, 45, 59],
-      "didone_pages": [31, 39]
-    },
-    {
-      "key": "century_1870",
-      "identifier": "centuryillustra00projgoog",
-      "title": "The Century Illustrated Monthly Magazine, 1870",
-      "publication": "The Century Illustrated Monthly Magazine",
-      "creator": "The Century Company",
-      "date": "1870",
-      "license": "Public domain",
-      "pages": [49, 137, 233, 273, 313],
-      "didone_pages": [137, 233, 273, 313]
     }
   ],
   "urls": [

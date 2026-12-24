@@ -153,7 +153,7 @@ export function Controller({
                   {(
                     [
                       { id: 'upload', label: 'Inbox', count: inboxCount },
-                      { id: 'approve', label: 'Review', count: reviewCount },
+                      { id: 'approve', label: 'Approve', count: reviewCount },
                       { id: 'settings', label: 'Settings', count: 0 },
                     ] as Array<{ id: NavPage; label: string; count: number }>
                   ).map((item) => (

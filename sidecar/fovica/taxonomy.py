@@ -6,6 +6,8 @@ empty list, so the field can say the evidence is thin instead of guessing.
 """
 from __future__ import annotations
 
+from . import colors
+
 FACET_NAMES = (
     "format",
     "composition",
@@ -144,7 +146,6 @@ def facets_for(entry: dict) -> dict[str, list[str]]:
         add("format", "editorial_page")
     elif kind == "website_screenshot":
         add("format", "website")
-        add("composition", "hero")
 
     for tag in tags:
         facet_value = TAG_FACETS.get(tag)
@@ -177,3 +178,266 @@ def region_counts(entries: list[dict]) -> dict[str, int]:
         region_id, _name = region_for(kind, entry.get("demo_tags") or [])
         counts[region_id] += 1
     return counts
+
+
+# -- Deterministic capture classification (Decision 1 option a) -------------
+# URL captures have no curator tags. Their facets and region are derived only
+# from measured facts (palette LAB/share, H1 computed style, capture kind), and
+# every derived value records the fact that produced it. Values stay inside the
+# closed facet dictionary; a measurement that is absent leaves its facet empty.
+
+CAPTURE_REGIONS: list[tuple[str, str]] = [
+    ("capture_light", "Light captures"),
+    ("capture_mid", "Mid-tone captures"),
+    ("capture_dark", "Dark captures"),
+    ("capture_warm", "Warm captures"),
+    ("capture_cool", "Cool captures"),
+    ("capture_rose", "Rose captures"),
+]
+CAPTURE_REGION_INDEX = {
+    region_id: 10 + index for index, (region_id, _name) in enumerate(CAPTURE_REGIONS)
+}
+CAPTURE_REGION_NAME = dict(CAPTURE_REGIONS)
+
+# The share a hue needs before it can name the group.
+_CHROMATIC_FAMILY_MIN = 0.08
+
+
+def _fact_ordinals(facts: list[dict], name: str) -> dict[int, str]:
+    found: dict[int, str] = {}
+    for fact in facts:
+        if fact.get("name") != name:
+            continue
+        try:
+            ordinal = int(fact.get("ordinal") or 0)
+        except (TypeError, ValueError):
+            ordinal = 0
+        value = fact.get("value")
+        if value not in (None, ""):
+            found[ordinal] = str(value)
+    return found
+
+
+def _palette_entries(facts: list[dict]) -> list[dict]:
+    """Pair palette_lab, palette_share and palette_hex by ordinal."""
+    labs = _fact_ordinals(facts, "palette_lab")
+    shares = _fact_ordinals(facts, "palette_share")
+    hexes = _fact_ordinals(facts, "palette_hex")
+    entries: list[dict] = []
+    for ordinal in sorted(labs):
+        parts = labs[ordinal].split()
+        if len(parts) != 3:
+            continue
+        try:
+            lightness, a, b = (float(part) for part in parts)
+            share = float(shares.get(ordinal, 0.0))
+        except (TypeError, ValueError):
+            continue
+        entries.append(
+            {
+                "ordinal": ordinal,
+                "L": lightness,
+                "a": a,
+                "b": b,
+                "share": max(0.0, share),
+                "hex": hexes.get(ordinal),
+            }
+        )
+    total = sum(entry["share"] for entry in entries)
+    if total > 0:
+        for entry in entries:
+            entry["share"] = entry["share"] / total
+    elif entries:
+        for entry in entries:
+            entry["share"] = 1.0 / len(entries)
+    return entries
+
+
+def _css_px(value) -> float | None:
+    if value is None:
+        return None
+    text = str(value).strip().lower()
+    if not text or text == "normal":
+        return None
+    if text.endswith("px"):
+        text = text[:-2]
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def _num(value) -> float | None:
+    if value is None:
+        return None
+    text = str(value).strip().lower()
+    if text.endswith("px"):
+        text = text[:-2]
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def derive_capture(facts: list[dict], capture: dict | None = None) -> dict:
+    """Derive facets and a region for one URL capture from measured facts.
+
+    Returns `{facets, region, region_name, region_index, basis, provenance}`.
+    `provenance` holds fact rows with source `derived:<basis>`; `basis` is a
+    short audit-friendly map of the measured signals used.
+    """
+    facets: dict[str, list[str]] = {name: [] for name in FACET_NAMES}
+    provenance: list[dict] = []
+    basis: dict[str, str] = {}
+    capture = capture or {}
+
+    def add_facet(facet: str, value: str, basis_key: str) -> None:
+        if value in facets[facet]:
+            return
+        facets[facet].append(value)
+        provenance.append(
+            {
+                "name": "derived_facet",
+                "value": f"{facet}={value}",
+                "source": f"derived:{basis_key}",
+                "unit": None,
+                "confidence": 1.0,
+                "version": 1,
+                "ordinal": len(provenance),
+            }
+        )
+
+    # Every capture is the top of a page, so "hero" would tell nothing apart.
+    add_facet("format", "website", "kind")
+    basis["format"] = "asset kind is website_screenshot"
+
+    entries = _palette_entries(facts)
+    if entries:
+        measured = colors.from_facts(facts) or colors.from_palette(entries)
+        shares = {family: share for family, (share, _chroma) in measured["shares"].items()}
+        weighted_l = sum(entry["L"] * entry["share"] for entry in entries)
+        chroma_share = 1.0 - shares.get(colors.NEUTRAL, 0.0)
+        chromatic = [
+            (family, share)
+            for family, share in shares.items()
+            if family != colors.NEUTRAL and share >= _CHROMATIC_FAMILY_MIN
+        ]
+
+        chosen_hues = colors.hues(measured)
+        for family in chosen_hues:
+            add_facet("hue", family, "pixels")
+        basis["hue"] = ", ".join(
+            f"{family} {shares.get(family, 0.0):.2f}" for family in chosen_hues
+        )
+
+        # Color treatment: what the pixels prove, then the value range.
+        treatments = [
+            (value, f"chroma {measured['chroma']:.2f}, hues {', '.join(chosen_hues)}")
+            for value in colors.measured_treatments(measured)
+        ]
+        if len(chosen_hues) == 3:
+            treatments.append(("limited", "three hue families"))
+        lightness_values = [entry["L"] for entry in entries if entry["share"] > 0]
+        lightness_range = (
+            max(lightness_values) - min(lightness_values) if lightness_values else 0.0
+        )
+        if len(treatments) < 2:
+            if lightness_range >= 75.0:
+                treatments.append(("high_contrast", f"palette L range {lightness_range:.1f}"))
+            elif lightness_range <= 20.0 and len(lightness_values) > 1:
+                treatments.append(("low_contrast", f"palette L range {lightness_range:.1f}"))
+        for value, reason in treatments[:2]:
+            add_facet("color_treatment", value, "pixels")
+            basis[f"color_treatment:{value}"] = reason
+
+        # Region: measured palette temperature / lightness group.
+        if chroma_share < 0.15 or not chromatic:
+            if weighted_l >= 65.0:
+                region_id = "capture_light"
+            elif weighted_l >= 35.0:
+                region_id = "capture_mid"
+            else:
+                region_id = "capture_dark"
+            region_reason = (
+                f"near-neutral palette: chromatic share {chroma_share:.2f}, "
+                f"weighted L {weighted_l:.1f}"
+            )
+        else:
+            top_hue, top_share = max(chromatic, key=lambda item: (item[1], item[0]))
+            if top_hue in ("red", "orange", "yellow", "brown"):
+                region_id = "capture_warm"
+            elif top_hue in ("green", "blue"):
+                region_id = "capture_cool"
+            else:
+                region_id = "capture_rose"
+            region_reason = f"dominant hue {top_hue} ({top_share:.2f})"
+    else:
+        # No measured palette: keep the row in Library rather than guessing.
+        region_id = "library"
+        region_reason = "no measured palette facts"
+        provenance.append(
+            {
+                "name": "region_basis",
+                "value": f"{region_id}: {region_reason}",
+                "source": "derived:palette_lab",
+                "unit": None,
+                "confidence": 1.0,
+                "version": 1,
+                "ordinal": len(provenance),
+            }
+        )
+        basis["region"] = region_reason
+        return {
+            "facets": facets,
+            "region": region_id,
+            "region_name": "Library",
+            "region_index": 0,
+            "basis": basis,
+            "provenance": provenance,
+        }
+
+    # H1 typography: weight and tracking ratios are measured computed styles.
+    weight = _num(_fact_ordinals(facts, "h1_font_weight").get(0))
+    if weight is not None and weight > 0:
+        if weight >= 800:
+            add_facet("type_style", "black", "h1_font_weight")
+            basis["type_style:black"] = f"h1 weight {weight:g}"
+        elif weight >= 600:
+            add_facet("type_style", "bold", "h1_font_weight")
+            basis["type_style:bold"] = f"h1 weight {weight:g}"
+        elif weight <= 300:
+            add_facet("type_style", "light", "h1_font_weight")
+            basis["type_style:light"] = f"h1 weight {weight:g}"
+    tracking = _css_px(_fact_ordinals(facts, "h1_letter_spacing").get(0))
+    size = _css_px(_fact_ordinals(facts, "h1_font_size").get(0))
+    if tracking is not None and size and size > 0:
+        ratio = tracking / size
+        if ratio <= -0.02:
+            add_facet("type_style", "condensed", "h1_letter_spacing")
+            basis["type_style:condensed"] = f"tracking ratio {ratio:.3f}"
+        elif ratio >= 0.05:
+            add_facet("type_style", "extended", "h1_letter_spacing")
+            basis["type_style:extended"] = f"tracking ratio {ratio:.3f}"
+
+    region_name = CAPTURE_REGION_NAME.get(region_id, "Library")
+    region_index = CAPTURE_REGION_INDEX.get(region_id, 0)
+    provenance.append(
+        {
+            "name": "region_basis",
+            "value": f"{region_id}: {region_reason}",
+            "source": "derived:palette_lab",
+            "unit": None,
+            "confidence": 1.0,
+            "version": 1,
+            "ordinal": len(provenance),
+        }
+    )
+    basis["region"] = region_reason
+    return {
+        "facets": facets,
+        "region": region_id,
+        "region_name": region_name,
+        "region_index": region_index,
+        "basis": basis,
+        "provenance": provenance,
+    }

@@ -29,7 +29,7 @@ The script exits `0` only when every gate line passes.
 
 | Metric | Meaning |
 |---|---|
-| `first_good_rank` | 1-based position of the first evidence row carrying a `demo_tags` label for the query; 99 if absent. Queries labelled `nothing` are excluded from the mean. |
+| `first_good_rank` | 1-based position of the first evidence row carrying a `demo_tags` label (`goodTagsAny`) or a labelled facet (`goodFacetsAny`) for the query; 99 if absent. Queries labelled `nothing` are excluded from the mean. |
 | `state_correct` | The sidecar grade bucket matches `labels.json`. |
 | `field_stable` | The same query twice returns the same grade, member set, evidence order, near misses and winner region, and the persisted layout digest does not change. |
 | `dead_end` | True only when the response has no evidence, no lit members and no near misses. A `nothing` card with nearest references is not a dead end. |
@@ -43,23 +43,26 @@ client engine and the sidecar route must not drift.
 ## Labels
 
 [`labels.json`](labels.json) is the committed expectation table. Labels come
-from the corpus `demo_tags` and the coverage table in `corpus/README.md`; they
-are not tuned to the current output.
+from the corpus `demo_tags` and the coverage table in `corpus/README.md`, and
+for captured sites from deterministic facets derived from measured facts
+(palette LAB/share, computed H1 style, capture kind). They are not tuned to the
+current answer ordering.
 
 `first_good_rank` is measured against evidence, not the full lit set, because
 the answer card shows six evidence rows. That is the row a reader sees first.
 
 ## Data notes
 
-- Queries run with `use_embeddings=false`. The current route only annotates a
-  similarity and never reorders evidence; the app engine never used CLIP, so
-  both sides are scored on the same signals. This also avoids downloading a CLIP
-  text model during the gate.
+- Queries run with `use_embeddings=false`. The sidecar warms CLIP in the
+  background and only annotates similarity once ready; it never reorders
+  evidence, and the app engine never used CLIP, so both sides are scored on the
+  same signals. Disabling embeddings also avoids downloading a CLIP text model
+  during the gate.
 - Seed rows store `local/corpus` sources. Both engines recover the host from
   `sources[0].uri` and keep an Internet Archive item id as its own publication,
   so four publications count as four origins instead of one.
-- The corpus has 40 CLIP image vectors (one per image). Font, PDF and web rows
-  are intentionally unembedded.
+- The real library has 250 CLIP image vectors (one per live asset); captured
+  sites derive their facets at startup/ingest with provenance facts.
 - The timed human pass in the build plan is still manual and is not part of
   this script.
 

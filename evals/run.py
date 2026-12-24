@@ -29,6 +29,12 @@ PASS_STATE = 10
 STAT_KEYS = ("references", "origins", "partial", "nearest")
 
 
+def sidecar_python() -> str:
+    """The sidecar's own environment, or this Python where it isn't set up."""
+    local = ROOT / "sidecar" / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    return str(local) if local.is_file() else sys.executable
+
+
 def default_db() -> Path:
     appdata = os.environ.get("APPDATA")
     if not appdata:
@@ -65,7 +71,7 @@ class Sidecar:
 
     def __enter__(self) -> "Sidecar":
         cmd = [
-            sys.executable,
+            sidecar_python(),
             "-m",
             "fovica",
             "--host",
@@ -165,11 +171,24 @@ def layout_digest(layout: dict) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def first_good_rank(evidence_ids: list[str], tags: dict[str, set[str]], good: set[str]):
-    if not good:
+def first_good_rank(
+    evidence_ids: list[str],
+    tags: dict[str, set[str]],
+    good: set[str],
+    facets_by_id: dict[str, dict[str, list[str]]] | None = None,
+    good_facets: list[dict] | None = None,
+):
+    if not good and not good_facets:
         return None
+    good_facets = good_facets or []
     for index, asset_id in enumerate(evidence_ids):
         if tags.get(asset_id, set()) & good:
+            return index + 1
+        facets = (facets_by_id or {}).get(asset_id) or {}
+        if any(
+            rule.get("value") in (facets.get(rule.get("facet")) or [])
+            for rule in good_facets
+        ):
             return index + 1
     return 99
 
@@ -290,9 +309,10 @@ def write_report(
             "## Reading the metrics",
             "",
             "- `first_good_rank` is the 1-based position of the first evidence row",
-            "  carrying a `demo_tags` label for the query; 99 means none of the six",
-            "  evidence rows carried it. Queries labelled `nothing` have no good",
-            "  row and are excluded from the mean.",
+            "  carrying a labelled `demo_tags` value or a labelled derived facet",
+            "  for the query; 99 means none of the six evidence rows carried it.",
+            "  Queries labelled `nothing` have no good row and are excluded from",
+            "  the mean.",
             "- `state_correct` compares the sidecar grade bucket with the committed",
             "  expectation in `evals/labels.json`.",
             "- `field_stable` asks the same query twice and compares grade, member",
@@ -307,7 +327,11 @@ def write_report(
             "",
         ]
     )
-    (EVALS / "report.md").write_text("\n".join(lines), encoding="utf-8")
+    # The report is committed, so it must not name this computer's folders.
+    text = "\n".join(lines).replace(str(ROOT) + os.sep, "")
+    if os.environ.get("APPDATA"):
+        text = text.replace(os.environ["APPDATA"], "%APPDATA%")
+    (EVALS / "report.md").write_text(text, encoding="utf-8")
 
 
 def main() -> int:
@@ -339,23 +363,13 @@ def main() -> int:
         if line.strip()
     ]
     tags = {entry["id"]: set(entry.get("demo_tags") or []) for entry in manifest}
-    local = sqlite3.connect(f"file:{eval_db.as_posix()}?mode=ro", uri=True)
-    try:
-        embeddings = local.execute(
-            "SELECT COUNT(*) FROM assets WHERE embedding IS NOT NULL"
-        ).fetchone()[0]
-        regions = [
-            {"id": row[0], "name": row[1], "count": row[2]}
-            for row in local.execute("SELECT id, name, count FROM region_defs").fetchall()
-        ]
-    finally:
-        local.close()
 
     token = "eval-token"
     with Sidecar(eval_db, library, corpus, token) as sidecar:
         payload = sidecar.api("/api/v1/assets?limit=1000")
         assets = payload["items"]
         labels_by_id = {asset["id"]: asset["label"] for asset in assets}
+        facets_by_id = {asset["id"]: asset.get("facets") or {} for asset in assets}
         layout_before = layout_digest(sidecar.api("/api/v1/layout"))
 
         first = [
@@ -369,13 +383,44 @@ def main() -> int:
         layout_after = layout_digest(sidecar.api("/api/v1/layout"))
         layout_unchanged = layout_before == layout_after
 
-    client = run_client(assets, queries, regions, args.workspace)
+    # Read the migrated copy after the sidecar has run its startup backfill and
+    # region sync, so the client engine sees the same live regions as the API.
+    local = sqlite3.connect(f"file:{eval_db.as_posix()}?mode=ro", uri=True)
+    try:
+        embeddings = local.execute(
+            "SELECT COUNT(*) FROM assets WHERE embedding IS NOT NULL"
+        ).fetchone()[0]
+        regions = [
+            {"id": row[0], "name": row[1], "count": row[2]}
+            for row in local.execute("SELECT id, name, count FROM region_defs").fetchall()
+        ]
+        # The app leaves captures that look broken out of answers until the
+        # reader approves them, so its engine never sees these rows.
+        suspect = {
+            row[0]
+            for row in local.execute(
+                "SELECT id FROM assets WHERE json_extract(capture_meta, '$.quality.state')"
+                " = 'suspect' AND coalesce("
+                "json_extract(capture_meta, '$.quality.approved'), 0) = 0"
+            )
+        }
+    finally:
+        local.close()
+
+    answerable = [asset for asset in assets if asset["id"] not in suspect]
+    client = run_client(answerable, queries, regions, args.workspace)
     rows: list[dict] = []
     for index, (label, result, again) in enumerate(zip(labels, first, second), start=1):
         canonical = canon(result)
         expected = label["expect"]
         good = set(label.get("goodTagsAny") or [])
-        rank = first_good_rank(canonical["evidenceIds"], tags, good)
+        rank = first_good_rank(
+            canonical["evidenceIds"],
+            tags,
+            good,
+            facets_by_id=facets_by_id,
+            good_facets=label.get("goodFacetsAny") or [],
+        )
         first_good = "—"
         if rank and rank <= 6:
             first_good = labels_by_id.get(canonical["evidenceIds"][rank - 1], "—")

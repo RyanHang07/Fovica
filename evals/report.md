@@ -1,9 +1,9 @@
 # Fovica eval — map and answer gate
 
-- Run: 2026-12-13 14:53
+- Run: 2026-12-23 10:05
 - Database: `%APPDATA%\com.fovica.app\fovica.db` (copy; the development library is untouched)
-- Corpus tags: `<repo>\corpus\manifest.jsonl`
-- Assets: 120 · CLIP vectors: 40
+- Corpus tags: `corpus\manifest.jsonl`
+- Assets: 244 · CLIP vectors: 274
 - Sidecar queries ran with `use_embeddings=false`: the route only adds a
   similarity annotation today and does not reorder evidence. The app engine
   never used embeddings, so both sides are scored on the same signals.
@@ -13,7 +13,7 @@
 | metric | result | pass |
 |---|---|---|
 | mean `first_good_rank` | 1.00 (n=11) | yes |
-| `state_correct` | 12/12 | yes |
+| `state_correct` | 10/12 | yes |
 | `field_stable` | 12/12 | yes |
 | `dead_end` | 0 | yes |
 | client parity | 12/12 | yes |
@@ -25,25 +25,26 @@
 
 | # | query | expected | actual | rank | stable | dead end | parity | first good |
 |---:|---|---|---|---:|---|---|---|---|
-| 1 | dithering | thin | thin | 1 | yes | no | yes | Parrot NES realistic example dithered.png |
-| 2 | red | emerging | emerging | 1 | yes | no | yes | Man of Sorrows |
-| 3 | wide font | thin | thin | 1 | yes | no | yes | Anek Latin |
-| 4 | halftone | emerging | emerging | 1 | yes | no | yes | Street Advertising |
-| 5 | website heroes | thin | thin | 1 | yes | no | yes | Astral |
-| 6 | editorial spreads | strong | strong | 1 | yes | no | yes | The Century Illustrated Monthly Magazine — page 49 |
-| 7 | didone | strong | strong | 1 | yes | no | yes | Abril Fatface |
-| 8 | grotesque | thin | thin | 1 | yes | no | yes | Anybody |
-| 9 | didone editorial | strong | strong | 1 | yes | no | yes | The Century Illustrated Monthly Magazine — page 137 |
-| 10 | didone poster | thin-conjunction | thin-conjunction | 1 | yes | no | yes | Man of Sorrows |
-| 11 | editorial | strong | strong | 1 | yes | no | yes | The Century Illustrated Monthly Magazine — page 49 |
+| 1 | didone | thin | strong | 1 | yes | no | yes | Abril Fatface |
+| 2 | wide font | thin | thin | 1 | yes | no | yes | Anek Latin |
+| 3 | grotesque | thin | strong | 1 | yes | no | yes | Anybody |
+| 4 | website heroes | strong | strong | 1 | yes | no | yes | Astral |
+| 5 | didone poster | thin-conjunction | thin-conjunction | 1 | yes | no | yes | Abril Fatface |
+| 6 | website | strong | strong | 1 | yes | no | yes | Astral |
+| 7 | red | strong | strong | 1 | yes | no | yes | Parallelism |
+| 8 | monochrome | strong | strong | 1 | yes | no | yes | Abril Fatface |
+| 9 | condensed | strong | strong | 1 | yes | no | yes | Anton |
+| 10 | bold | strong | strong | 1 | yes | no | yes | Anek Latin |
+| 11 | neutral | strong | strong | 1 | yes | no | yes | Abril Fatface |
 | 12 | diagonal gradient mesh | nothing | nothing | — | yes | no | yes | — |
 
 ## Reading the metrics
 
 - `first_good_rank` is the 1-based position of the first evidence row
-  carrying a `demo_tags` label for the query; 99 means none of the six
-  evidence rows carried it. Queries labelled `nothing` have no good
-  row and are excluded from the mean.
+  carrying a labelled `demo_tags` value or a labelled derived facet
+  for the query; 99 means none of the six evidence rows carried it.
+  Queries labelled `nothing` have no good row and are excluded from
+  the mean.
 - `state_correct` compares the sidecar grade bucket with the committed
   expectation in `evals/labels.json`.
 - `field_stable` asks the same query twice and compares grade, member

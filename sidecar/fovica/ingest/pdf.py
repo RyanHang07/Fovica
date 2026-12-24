@@ -84,4 +84,5 @@ def ingest_pdf(path: str, library: str, dpi: int = 150) -> list[dict]:
             "summary": f"Page {i+1} of {page_count}, {img.width}x{img.height}",
         })
 
+    pdf.close()
     return results, meta, doc_id

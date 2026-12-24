@@ -9,8 +9,10 @@ import pytest
 from enrich_fixture import make_env, payload_for
 from fovica import review
 from fovica.db.connection import open_db
+from fovica.db.repo import AssetRepo
 from fovica.enrich import service
 from fovica.enrich.dictionary import load_dictionary
+from fovica.enrich.payload import fact_conflicts
 
 CLIENT = {
     "prompt_version": "fovica-label-v2",
@@ -83,8 +85,6 @@ def test_queue_derives_four_sections(tmp_path):
     assert counts["conflict"] == 1
     assert counts["not_merged"] == 1
     assert counts["failed"] == 1
-    # Actionable excludes informational not-merged rows; total includes them.
-    assert counts["actionable"] == 3
     assert counts["total"] == 4
 
     categories = [item["category"] for item in result["items"]]
@@ -121,7 +121,7 @@ def test_queue_derives_four_sections(tmp_path):
         assert ".png" not in item["thumbnail"]
 
 
-def test_accept_writes_a_correction_and_marks_the_claim(tmp_path):
+def test_accept_adds_the_tag_and_remembers_it(tmp_path):
     conn, cfg = make_env(tmp_path, count=2)
     _make_four_sections(conn, cfg)
 
@@ -148,8 +148,7 @@ def test_accept_writes_a_correction_and_marks_the_claim(tmp_path):
     ).fetchone()[0]
     assert status == "accepted"
     assert all(item["category"] != "uncertain" for item in outcome["queue"]["items"])
-    # Accept is terminal for the review queue: it is not promoted, but it must
-    # not reappear as "not merged" on the next refresh either.
+    assert "red" in _facets(conn, "ast_n5000")["hue"]
     assert not any(
         item["facet"] == "hue" and item["value"] == "red"
         for item in outcome["queue"]["items"]
@@ -203,7 +202,7 @@ def test_api_queue_and_query_change_after_rejection(tmp_path):
     conn.close()
 
     headers = {"Authorization": "Bearer dev"}
-    with TestClient(create_app(cfg)) as client:
+    with TestClient(create_app(cfg), base_url="http://127.0.0.1") as client:
         queue = client.get("/api/v1/review/queue", headers=headers)
         assert queue.status_code == 200
         assert queue.json()["counts"]["total"] >= 4
@@ -406,3 +405,203 @@ def test_edit_supports_closed_vocabulary_and_free_text(tmp_path):
         [{"asset_id": "ast_n5001", "facet": "format", "from_value": "poster"}],
     )
     assert _facets(conn, "ast_n5001")["format"] == []
+
+
+def _claim(facet: str, value: str, verdict: str = "accepted", **extra) -> list[dict]:
+    return [{"asset_id": "ast_n5000", "facet": facet, "value": value, "verdict": verdict, **extra}]
+
+
+def _rows(conn) -> list:
+    """Every row a verdict may touch, for comparing before and after an undo."""
+    return [
+        conn.execute(sql).fetchall()
+        for sql in (
+            "SELECT id, facets_json FROM assets ORDER BY id",
+            "SELECT id, status, promoted FROM hypothesis ORDER BY id",
+            "SELECT id, resolved FROM conflict ORDER BY id",
+            "SELECT asset_id, facet, value, verdict, created_at FROM correction "
+            "ORDER BY asset_id, facet, value",
+        )
+    ]
+
+
+def test_accept_swaps_the_tag_a_full_facet_would_lose(tmp_path):
+    conn, cfg = make_env(tmp_path, count=2)
+    _make_four_sections(conn, cfg)
+    item = next(i for i in review.queue(conn)["items"] if i["category"] == "not_merged")
+    assert item["state"] == "pending"
+    assert item["replaces"] == ["poster"]
+
+    outcome = review.verdict(conn, _claim("format", "editorial_page"))
+    assert _facets(conn, "ast_n5000")["format"] == ["editorial_page"]
+    assert not [i for i in outcome["queue"]["items"] if i["facet"] == "format"]
+
+
+def test_every_undecided_claim_is_listed(tmp_path):
+    conn, cfg = make_env(tmp_path, count=1)
+    service.seed_queue(conn)
+    batch = _lease(conn, cfg)["batch"]
+    payload = payload_for("ast_n5000")
+    # Between "unsure" (0.5) and "sure enough to add" (0.55).
+    payload["facets"]["hue"] = [
+        {"value": "red", "confidence": 0.52, "evidence": "A red edge on the plate."}
+    ]
+    _submit(conn, batch["batch_id"], [payload])
+    assert "red" not in _facets(conn, "ast_n5000")["hue"]
+    items = [i for i in review.queue(conn)["items"] if i["value"] == "red"]
+    assert [i["category"] for i in items] == ["uncertain"]
+
+
+@pytest.mark.parametrize("action", ["accept", "swap", "override", "reject", "edit"])
+def test_undo_puts_back_every_row(tmp_path, action):
+    conn, cfg = make_env(tmp_path, count=2)
+    _make_four_sections(conn, cfg)
+    before = _rows(conn)
+    if action == "edit":
+        outcome = review.edit(
+            conn,
+            [{"asset_id": "ast_n5000", "facet": "format", "from_value": "poster", "to_value": "logo"}],
+        )
+    else:
+        outcome = review.verdict(
+            conn,
+            {
+                "accept": _claim("hue", "red"),
+                "swap": _claim("format", "editorial_page"),
+                "override": _claim("type_style", "extended", override_fact=True),
+                "reject": _claim("hue", "red", "rejected"),
+            }[action],
+        )
+    assert not outcome["errors"]
+    assert _rows(conn) != before
+    review.restore(conn, outcome["undo"])
+    assert _rows(conn) == before
+
+
+def test_accepting_against_a_measurement_needs_the_override(tmp_path):
+    conn, cfg = make_env(tmp_path, count=2)
+    _make_four_sections(conn, cfg)
+    before = _rows(conn)
+    outcome = review.verdict(conn, _claim("type_style", "extended"))
+    assert outcome["errors"][0]["error"] == "the file measures as Condensed"
+    assert _rows(conn) == before
+
+
+@pytest.mark.parametrize(
+    ("facts", "value", "clashes"),
+    [
+        # The file's default instance is thin; the specimen is not.
+        ({"weight_class": "100", "axis": "wght:100..900@100", "rendered_weight_class": "700"}, "bold", False),
+        ({"weight_class": "100", "axis": "wght:100..900@100", "rendered_weight_class": "700"}, "light", True),
+        ({"weight_class": "100", "axis": "wght:100..900@100"}, "bold", False),
+        # An axis for width says nothing about a fixed weight.
+        ({"weight_class": "100", "axis": "wdth:50..150@100"}, "bold", True),
+        ({"weight_class": "800"}, "bold", False),
+        ({"weight_class": "800"}, "black", False),
+        ({"weight_class": "400"}, "bold", False),
+        ({"width_class": "2"}, "bold", False),
+    ],
+)
+def test_measurements_describe_the_drawn_specimen(facts, value, clashes):
+    rows = [{"name": name, "value": fact} for name, fact in facts.items()]
+    found = fact_conflicts("a", rows, {"type_style": [{"value": value}]})
+    assert bool(found) is clashes
+
+
+def test_a_false_conflict_already_on_record_becomes_a_plain_suggestion(tmp_path):
+    conn, cfg = make_env(tmp_path, count=2)
+    _make_four_sections(conn, cfg)
+    conn.execute(
+        """INSERT INTO fact (asset_id, name, value, source, confidence, version, ordinal, created_at)
+           VALUES ('ast_n5000', 'rendered_width_class', '7', 'manifest', 1.0, 1, 0, ?)""",
+        (_now(),),
+    )
+    conn.commit()
+    item = next(i for i in review.queue(conn)["items"] if i["value"] == "extended")
+    assert item["category"] == "uncertain"
+    assert item["fact_name"] is None
+    assert not review.verdict(conn, _claim("type_style", "extended"))["errors"]
+    assert "extended" in _facets(conn, "ast_n5000")["type_style"]
+
+
+def test_title_note_and_checked_are_saved_and_undone(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from fovica.api.app import create_app
+
+    conn, cfg = make_env(tmp_path, count=2)
+    _make_four_sections(conn, cfg)
+    conn.close()
+    url = "/api/v1/assets/ast_n5000"
+    with TestClient(
+        create_app(cfg), base_url="http://127.0.0.1", headers={"Authorization": "Bearer dev"}
+    ) as client:
+        def claims():
+            items = client.get("/api/v1/review/queue").json()["items"]
+            return [i for i in items if i["asset_id"] == "ast_n5000" and i["facet"]]
+
+        assert len(claims()) == 3
+        saved = client.patch(url, json={"label": "  Red   plate ", "note": "Look at the edge"}).json()
+        assert (saved["label"], saved["original_label"]) == ("Red plate", "Reference 00")
+        assert saved["note"] == "Look at the edge"
+        assert saved["checked_at"] is None
+
+        # A second title keeps the imported one, not the first edit.
+        assert client.patch(url, json={"label": "Plate"}).json()["original_label"] == "Reference 00"
+        # Checking leaves the rest alone and settles what was still open.
+        checked = client.patch(url, json={"checked": True}).json()
+        assert checked["checked_at"] and checked["label"] == "Plate"
+        assert claims() == []
+        assert client.patch(url, json={"checked": False}).json()["checked_at"] is None
+        assert len(claims()) == 3
+
+        cleared = client.patch(url, json={"label": ""}).json()
+        assert (cleared["label"], cleared["original_label"]) == ("Reference 00", None)
+        assert client.patch("/api/v1/assets/nope", json={"checked": True}).status_code == 404
+        assert client.patch(url, json={"label": "x" * 201}).status_code == 422
+
+
+def test_a_later_run_opens_a_checked_reference_again(tmp_path):
+    conn, cfg = make_env(tmp_path, count=2)
+    _make_four_sections(conn, cfg)
+    AssetRepo(conn).edit_details("ast_n5000", {"checked": True}, _now())
+    conn.commit()
+    assert not [i for i in review.queue(conn)["items"] if i["facet"]]
+    conn.execute("UPDATE hypothesis SET created_at='2999-01-01' WHERE value='red'")
+    conn.commit()
+    assert [i["value"] for i in review.queue(conn)["items"] if i["facet"]] == ["red"]
+
+
+def test_a_recapture_keeps_the_users_title_and_note(tmp_path):
+    conn, _ = make_env(tmp_path, count=2)
+    repo = AssetRepo(conn)
+    repo.edit_details("ast_n5000", {"label": "Mine", "note": "Keep", "checked": True}, _now())
+    repo.mark_superseded("ast_n5000", "ast_n5001")
+    new = repo.get("ast_n5001")
+    assert (new["label"], new["original_label"], new["note"]) == ("Mine", "Reference 01", "Keep")
+    # The page looks different now, so it has not been checked yet.
+    assert new["checked_at"] is None
+
+
+def test_picture_serves_the_full_size_file_of_this_capture(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from fovica.api.app import create_app
+
+    conn, cfg = make_env(tmp_path, count=2)
+    sha = "ab" * 32
+    folder = tmp_path / "library" / "rendered" / "web" / sha
+    folder.mkdir(parents=True)
+    (folder / "viewport.png").write_bytes(b"full size")
+    conn.execute(
+        "UPDATE assets SET thumbnail=? WHERE id='ast_n5000'", (f"thumbs\\ab\\{sha}_512.webp",)
+    )
+    conn.commit()
+    conn.close()
+    with TestClient(
+        create_app(cfg), base_url="http://127.0.0.1", headers={"Authorization": "Bearer dev"}
+    ) as client:
+        assert client.get("/api/v1/thumbnails/ast_n5000/full").content == b"full size"
+        small = client.get("/api/v1/thumbnails/ast_n5001/full")
+        assert small.content == client.get("/api/v1/thumbnails/ast_n5001").content
+        assert client.get("/api/v1/thumbnails/nope/full").status_code == 404

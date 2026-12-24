@@ -31,7 +31,7 @@ def _client(cfg):
 
     from fovica.api.app import create_app
 
-    return TestClient(create_app(cfg))
+    return TestClient(create_app(cfg), base_url="http://127.0.0.1")
 
 
 def test_analysis_returns_latest_run_and_hypotheses(env):

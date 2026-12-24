@@ -84,20 +84,20 @@
 :root[data-theme='dark'] {
   color-scheme: dark;
 
-  --bg: #070708;
-  --surface: #0c0c0e;
-  --surface-2: #141417;
+  --bg: #101014;
+  --surface: #16161b;
+  --surface-2: #1e1e25;
   --ink: #f2f1f4;
   --ink-2: #a6a4ae;
   /* 4.6:1 or better on --bg, --surface and --surface-2 (A-008). */
-  --ink-3: #807e8c;
+  --ink-3: #8b8997;
   --line: rgba(255, 255, 255, 0.1);
   --line-strong: rgba(255, 255, 255, 0.18);
   --line-control: rgba(255, 255, 255, 0.24);
 
-  --signal: #7c5cff;
+  --signal: #8466ff;
   --signal-hi: #a78bfa;
-  --signal-soft: rgba(124, 92, 255, 0.14);
+  --signal-soft: rgba(132, 102, 255, 0.14);
   --signal-glow: rgba(167, 139, 250, 0.4);
 
   --scrim: rgba(0, 0, 0, 0.62);

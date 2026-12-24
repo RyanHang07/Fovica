@@ -11,6 +11,8 @@ export interface AnswerCardProps {
   onOpen: (assetId: string) => void
   /** Append a facet value to the query and re-run the answer. */
   onRefine: (text: string) => void
+  /** Rename the group this answer belongs to. An empty name restores its own. */
+  onRename: (id: string, name: string) => void
   /** Hide the sheet; the mosaic keeps its space until the query clears. */
   onHide: () => void
 }
@@ -43,9 +45,10 @@ function joinQuery(query: string, text: string): string {
   return `${base} ${text}`
 }
 
-export function AnswerCard({ result, assets, onOpen, onRefine, onHide }: AnswerCardProps) {
+export function AnswerCard({ result, assets, onOpen, onRefine, onRename, onHide }: AnswerCardProps) {
   const [nearOpen, setNearOpen] = useState(false)
   const [sourcesOpen, setSourcesOpen] = useState(false)
+  const [renaming, setRenaming] = useState(false)
 
   const byId = useMemo(() => new Map(assets.map((asset) => [asset.id, asset])), [assets])
   const members = useMemo(
@@ -87,7 +90,23 @@ export function AnswerCard({ result, assets, onOpen, onRefine, onHide }: AnswerC
             { value: result.stats.origins, label: 'origins' },
           ]
 
-  const answerTitle = result.winner?.name ?? result.title ?? 'Answer'
+  const winner = result.winner ?? null
+  const answerTitle = winner?.name ?? result.title ?? 'Answer'
+
+  const embeddingState = result.meta?.embedding ?? 'local'
+  const similarity = (value: number) => `${Math.round(value * 100)}%`
+  const embeddingStatus =
+    embeddingState === 'ready'
+      ? result.meta?.avg_similarity !== undefined
+        ? `Similarity ready · avg ${similarity(result.meta.avg_similarity)} · max ${similarity(result.meta.max_similarity ?? result.meta.avg_similarity)}`
+        : 'Similarity ready'
+      : embeddingState === 'loading' || embeddingState === 'idle'
+        ? 'Similarity warming · lexical results complete'
+        : embeddingState === 'failed'
+          ? 'Similarity unavailable · lexical results only'
+          : embeddingState === 'off'
+            ? 'Similarity off · lexical results only'
+            : 'Local lexical match · similarity not used'
 
   return (
     <section className="ans-card" aria-label="Answer">
@@ -108,7 +127,45 @@ export function AnswerCard({ result, assets, onOpen, onRefine, onHide }: AnswerC
 
       <div className="ans-body">
         <div className="ans-title-row">
-          <h2 className="ans-title">{answerTitle}</h2>
+          {winner && renaming ? (
+            <input
+              className="fld-cluster-rename"
+              defaultValue={winner.name}
+              aria-label={`Rename ${winner.name}`}
+              maxLength={80}
+              autoFocus
+              onFocus={(event) => event.currentTarget.select()}
+              onBlur={(event) => {
+                if (event.currentTarget.value.trim() !== winner.name) {
+                  onRename(winner.id, event.currentTarget.value)
+                }
+                setRenaming(false)
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') event.currentTarget.blur()
+                if (event.key === 'Escape') {
+                  event.stopPropagation()
+                  event.currentTarget.value = winner.name
+                  setRenaming(false)
+                }
+              }}
+            />
+          ) : (
+            <h2 className="ans-title">
+              {winner ? (
+                <button
+                  type="button"
+                  className="ans-title-button"
+                  title="Rename this group"
+                  onClick={() => setRenaming(true)}
+                >
+                  {answerTitle}
+                </button>
+              ) : (
+                answerTitle
+              )}
+            </h2>
+          )}
           <div className="ans-counts">
             {counts.map((count) => (
               <span className="ans-count" key={count.label}>
@@ -147,6 +204,11 @@ export function AnswerCard({ result, assets, onOpen, onRefine, onHide }: AnswerC
         </div>
 
         <p className="ans-confidence">{result.confidence}</p>
+
+        <p className="ans-embedding" data-state={embeddingState}>
+          <span className="ans-embedding-dot" aria-hidden="true" />
+          {embeddingStatus}
+        </p>
 
         {result.evidence.length ? (
           <ul className="ans-evidence" role="list">

@@ -168,71 +168,82 @@ def gate_of(errors: list[str]) -> str:
 # Only facts that a deterministic extractor measured can beat a hypothesis.
 # The OS/2 classes are numbers; the agent speaks words.
 
-_WIDTH_WORDS = {"condensed": range(1, 4), "extended": range(6, 10)}
-_WEIGHT_WORDS = {
-    "light": (lambda value: value < 350),
-    "bold": (lambda value: 550 <= value <= 750),
-    "black": (lambda value: value > 750),
+_CLASS_WORDS = {
+    "width_class": {
+        "condensed": lambda value: 1 <= value <= 3,
+        "extended": lambda value: 6 <= value <= 9,
+    },
+    # 800 is sold as ExtraBold, so both words describe it fairly.
+    "weight_class": {
+        "light": lambda value: value < 350,
+        "bold": lambda value: 550 <= value <= 850,
+        "black": lambda value: value > 750,
+    },
 }
+_CLASS_AXIS = {"width_class": "wdth", "weight_class": "wght"}
 
 
-def _int_value(value: str) -> int | None:
+def _int_value(value) -> int | None:
     try:
         return int(float(value))
     except (TypeError, ValueError):
         return None
 
 
+def class_word(fact_name: str, fact_value) -> str | None:
+    """The type_style word a measured class stands for, if it has one."""
+    number = _int_value(fact_value)
+    if number is None:
+        return None
+    for word, matches in _CLASS_WORDS.get(fact_name, {}).items():
+        if matches(number):
+            return word
+    return None
+
+
+def measured_classes(facts: list[dict]) -> dict[str, int]:
+    """The width and weight the picture was drawn at.
+
+    A variable font file reports its default instance, which is often its
+    thinnest, not the one in the specimen. The recorded instance wins; without
+    one, a class the font can vary says nothing about the picture.
+    """
+    values: dict[str, str] = {}
+    axes: set[str] = set()
+    for fact in facts:
+        name = fact.get("name")
+        if name == "axis":
+            axes.add(str(fact.get("value")).split(":", 1)[0])
+        elif name:
+            values.setdefault(name, fact.get("value"))
+    measured: dict[str, int] = {}
+    for name, axis in _CLASS_AXIS.items():
+        number = _int_value(values.get(f"rendered_{name}"))
+        if number is None and axis not in axes:
+            number = _int_value(values.get(name))
+        if number is not None:
+            measured[name] = number
+    return measured
+
+
 def fact_conflicts(asset_id: str, facts: list[dict], claims: dict[str, list[dict]]) -> list[dict]:
     """Pairs where a measured fact overrides a type_style hypothesis."""
-    width = None
-    weight = None
-    for fact in facts:
-        if fact.get("name") == "width_class":
-            width = _int_value(fact.get("value"))
-        elif fact.get("name") == "weight_class":
-            weight = _int_value(fact.get("value"))
-
-    expected: dict[str, tuple[str, str]] = {}
-    if width is not None:
-        for word, values in _WIDTH_WORDS.items():
-            if width in values:
-                expected[word] = ("width_class", str(width))
-                break
-    if weight is not None:
-        for word, matches in _WEIGHT_WORDS.items():
-            if matches(weight):
-                expected[word] = ("weight_class", str(weight))
-                break
-
-    if not expected:
-        return []
-
+    measured = measured_classes(facts)
     conflicts: list[dict] = []
     for claim in claims.get("type_style", []):
         value = claim.get("value")
-        if value not in {"condensed", "extended", "light", "bold", "black"}:
-            continue
-        # A fact about width says nothing about a weight word, and vice versa.
-        if value in {"condensed", "extended"}:
-            if width is None:
+        for name, number in measured.items():
+            # A fact about width says nothing about a weight word, and vice versa.
+            matches = _CLASS_WORDS[name].get(value)
+            if matches is None or matches(number) or class_word(name, number) is None:
                 continue
-            fact = expected.get("condensed") or expected.get("extended")
-        else:
-            if weight is None:
-                continue
-            fact = expected.get("light") or expected.get("bold") or expected.get("black")
-        if fact is None:
-            continue
-        if value in expected:
-            continue
-        conflicts.append(
-            {
-                "asset_id": asset_id,
-                "facet": "type_style",
-                "fact_name": fact[0],
-                "fact_value": fact[1],
-                "hypothesis_value": value,
-            }
-        )
+            conflicts.append(
+                {
+                    "asset_id": asset_id,
+                    "facet": "type_style",
+                    "fact_name": name,
+                    "fact_value": str(number),
+                    "hypothesis_value": value,
+                }
+            )
     return conflicts

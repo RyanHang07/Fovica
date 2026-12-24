@@ -13,9 +13,13 @@ from enrich_fixture import make_env
 from fake_agent import run_session
 from fovica.api.app import create_app
 from fovica.db.connection import open_db
+from fovica.settings import set_local_only
 
 
-def start_server(cfg):
+def start_server(cfg, local_only=False):
+    conn = open_db(cfg.db_path)
+    set_local_only(conn, local_only)
+    conn.close()
     app = create_app(cfg)
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -89,6 +93,22 @@ def test_stdio_shim_labels_twenty_assets(tmp_path):
 def test_unreachable_sidecar_returns_fovica_unavailable(tmp_path):
     summary = run_session(tmp_path / "missing-runtime.json", expect_unavailable=True)
     assert summary["unavailable"] is True
+
+
+def test_local_only_tells_the_agent_to_stop(tmp_path, monkeypatch):
+    from fovica.mcp import server as shim
+
+    conn, cfg = make_env(tmp_path, count=1)
+    conn.close()
+    server, port, thread = start_server(cfg, local_only=True)
+    try:
+        monkeypatch.setenv("FOVICA_RUNTIME", str(write_runtime(tmp_path, port)))
+        result = shim.call_tool("fovica_next_batch", {})
+    finally:
+        stop_server(server, thread)
+    assert result["isError"] is True
+    assert result["content"][0]["text"].startswith("FOVICA_LOCAL_ONLY")
+    assert len(result["content"]) == 1
 
 
 def test_partial_acceptance_over_stdio(tmp_path):

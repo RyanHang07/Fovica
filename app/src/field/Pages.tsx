@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from 'react'
+import type { LibrarySort } from '../lib/librarySort'
+import type { ReactNode } from 'react'
 import type { Asset, Edge, EnrichmentStatus } from '../types'
 import { KIND_FILTERS, type KindFilter } from './kind'
 import { Mosaic } from './Mosaic'
@@ -38,14 +39,12 @@ export const PAGE_TITLE: Record<NavPage, string> = {
   settings: 'Settings',
 }
 
-export type LibrarySort = 'relevant' | 'shuffled' | 'recent'
-
 export type LibraryStatus = 'all' | 'new' | 'enriched' | 'review' | 'failed'
 
 const SORTS: Array<{ id: LibrarySort; label: string }> = [
+  { id: 'recent', label: 'Latest' },
   { id: 'relevant', label: 'Relevant' },
   { id: 'shuffled', label: 'Shuffled' },
-  { id: 'recent', label: 'Recent' },
 ]
 
 const STATUS_FILTERS: Array<{ id: LibraryStatus; label: string }> = [
@@ -204,22 +203,19 @@ export function LibraryPage({
 }
 
 /** Clusters: one section per group, PebbloScope "community" style. Clicking a
- *  name lights that cluster on the map; double-clicking renames it. */
+ *  name lights that cluster on the map; its answer renames it. */
 export function ClustersPage({
   regions,
   assets,
   litRegion,
   onAsk,
-  onRename,
   ...tiles
 }: TileHandlers & {
   regions: Array<{ id: string; name: string; count: number }>
   assets: Asset[]
   litRegion: string | null
   onAsk: (name: string) => void
-  onRename: (id: string, name: string) => void
 }) {
-  const [editing, setEditing] = useState<string | null>(null)
   return (
     <section className="fld-page fld-page--clusters" aria-label="Clusters">
       <div className="fld-page-scroll">
@@ -233,35 +229,14 @@ export function ClustersPage({
               aria-label={region.name}
             >
               <header className="fld-cluster-head">
-                {editing === region.id ? (
-                  <input
-                    className="fld-cluster-rename"
-                    defaultValue={region.name}
-                    aria-label={`Rename ${region.name}`}
-                    autoFocus
-                    onBlur={(event) => {
-                      onRename(region.id, event.currentTarget.value)
-                      setEditing(null)
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter') event.currentTarget.blur()
-                      if (event.key === 'Escape') {
-                        event.stopPropagation()
-                        setEditing(null)
-                      }
-                    }}
-                  />
-                ) : (
-                  <button
-                    type="button"
-                    className="fld-cluster-name"
-                    onClick={() => onAsk(region.name)}
-                    onDoubleClick={() => setEditing(region.id)}
-                    title="Show on the map · double-click to rename"
-                  >
-                    {region.name}
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="fld-cluster-name"
+                  onClick={() => onAsk(region.name)}
+                  title="Show on the map"
+                >
+                  {region.name}
+                </button>
                 <span className="fld-cluster-count">{region.count}</span>
               </header>
               <Mosaic assets={members} density="strip" {...tiles} />
